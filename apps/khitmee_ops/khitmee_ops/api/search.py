@@ -3,6 +3,8 @@ import threading
 import time
 from array import array
 from bisect import bisect_right
+from functools import lru_cache
+from itertools import islice
 
 import frappe
 from frappe import _
@@ -16,6 +18,7 @@ except ImportError:  # pragma: no cover - offline unit tests exercise the pure-P
 	def fold_text(text):
 		return str(text or "").casefold()
 
+from khitmee_ops.api import edge_bridge
 from khitmee_ops.api.payloads import public_item_row
 
 # Strict allowlist of public searchable Item fields. Supplier, valuation, purchase-rate
@@ -185,7 +188,7 @@ def _fold_search_text(value):
 
 
 def _load_item_catalog_rows():
-	return frappe.db.sql(
+	rows = frappe.db.sql(
 		"""
 		SELECT
 			item.name,
@@ -211,17 +214,31 @@ def _load_item_catalog_rows():
 		""",
 		as_dict=False,
 	)
+	barcode_rows = frappe.db.sql(
+		"""
+		SELECT parent, barcode
+		FROM `tabItem Barcode`
+		WHERE parentfield = 'barcodes'
+		ORDER BY parent, barcode
+		""",
+		as_dict=False,
+	)
+	barcodes_by_parent = {}
+	for parent, barcode in barcode_rows:
+		if parent and barcode:
+			barcodes_by_parent.setdefault(parent, []).append(barcode)
+	return [tuple(row) + (tuple(barcodes_by_parent.get(row[0], ())),) for row in rows]
 
 
 def _catalog_row_values(source_row):
 	if hasattr(source_row, "get"):
 		return tuple(source_row.get(fieldname) for fieldname in (
-			"name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text"
+			"name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text", "barcodes"
 		))
 	values = tuple(source_row or ())
-	if len(values) < 8:
-		values = values + (None,) * (8 - len(values))
-	return values[:8]
+	if len(values) < 9:
+		values = values + (None,) * (9 - len(values))
+	return values[:9]
 
 
 def _build_item_catalog(rows):
@@ -240,7 +257,7 @@ def _build_item_catalog(rows):
 	prepared = []
 	exact_barcode_map = {}
 	for source_row in rows or []:
-		name_value, item_code, item_name, stock_uom, item_group, brand, barcode, barcode_text = _catalog_row_values(source_row)
+		name_value, item_code, item_name, stock_uom, item_group, brand, barcode, barcode_text, barcode_values = _catalog_row_values(source_row)
 		name = str(name_value or item_code or "")
 		if not name:
 			continue
@@ -253,7 +270,7 @@ def _build_item_catalog(rows):
 		barcode = str(barcode or "")
 		barcode_text = str(barcode_text or "")
 
-		barcodes = barcode_text.split()
+		barcodes = [str(value or "") for value in (barcode_values or ()) if str(value or "")]
 		if barcode and barcode not in barcodes:
 			barcodes.insert(0, barcode)
 		for barcode_value in barcodes:
@@ -299,7 +316,7 @@ def _build_item_catalog(rows):
 
 	if sep is None:
 		catalog["fallback_entries"] = prepared
-		return catalog
+		return _with_rank_cache(catalog)
 
 	search_parts = []
 	prefix_parts = []
@@ -324,6 +341,17 @@ def _build_item_catalog(rows):
 	catalog["search_starts"] = search_starts
 	catalog["prefix_blob"] = "".join(prefix_parts)
 	catalog["prefix_starts"] = prefix_starts
+	return _with_rank_cache(catalog)
+
+
+def _with_rank_cache(catalog):
+	rank_view = catalog.copy()
+
+	@lru_cache(maxsize=128)
+	def rank(term, limit):
+		return tuple(_rank_snapshot(rank_view, term, limit))
+
+	catalog["rank"] = rank
 	return catalog
 
 
@@ -370,7 +398,7 @@ def _catalog_item_matches_term(catalog, item_code, folded_term):
 		starts = catalog["search_starts"]
 		blob = catalog["search_blob"]
 		end = starts[index + 1] if index + 1 < len(starts) else len(blob)
-		return needle in blob[starts[index] : end]
+		return blob.find(needle, starts[index], end) >= 0
 
 	entry = catalog["fallback_entries"][index]
 	return any(needle in value for value in entry[2])
@@ -687,6 +715,12 @@ def _fts_item_candidates(term):
 def _ranked_item_codes(term, limit, catalog=None, folded_term=None):
 	catalog = catalog if catalog is not None else _get_item_catalog()
 	folded_term = _fold_search_text(term) if folded_term is None else folded_term
+	if folded_term and len(folded_term) <= 128 and 1 <= limit <= 25 and "rank" in catalog:
+		return list(catalog["rank"](folded_term, limit))
+	return _rank_snapshot(catalog, folded_term, limit)
+
+
+def _rank_snapshot(catalog, folded_term, limit):
 	cap = max(limit * 4, limit)
 	if not folded_term:
 		return catalog["names"][:cap]
@@ -747,6 +781,19 @@ def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=Non
 	purchase-rate and supplier fields are never selected or returned.
 	"""
 	_require_counter_user()
+	if edge_bridge.edge_enabled_for("search"):
+		edge_payload = edge_bridge.dispatch_search_items(
+			frappe,
+			q=q,
+			warehouse=warehouse,
+			price_list=price_list,
+			limit=limit,
+			customer=customer,
+			uom=uom,
+			include_rates=_search_include_rates(include_rates),
+		)
+		if edge_payload is not None:
+			return edge_payload
 	_validate_warehouse(warehouse)
 
 	term = str(q or "").strip()
@@ -762,11 +809,12 @@ def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=Non
 	candidate_codes = _permitted_catalog_item_codes(
 		_ranked_item_codes(term, limit, catalog=catalog, folded_term=folded_term)
 	)
-	metadata = [
-		row
-		for row in _catalog_item_metadata(catalog, candidate_codes)
-		if _catalog_item_matches_term(catalog, row.item_code, folded_term)
-	][:limit]
+	visible = (
+		code
+		for code in candidate_codes
+		if _catalog_item_matches_term(catalog, code, folded_term)
+	)
+	metadata = _catalog_item_metadata(catalog, islice(visible, limit))
 	if include_rates:
 		_fetch_rates_and_quantities(metadata, warehouse, price_list, customer=customer, uom=uom)
 	else:

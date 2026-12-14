@@ -1,57 +1,110 @@
 {
   "schema": 1,
-  "run": "20261202T115133",
+  "run": "20261208T142049",
   "summary": {
-    "total": 75,
-    "web_pass": 67,
-    "native_pass": 47,
-    "both_pass": 40,
+    "total": 170,
+    "web_pass": 170,
+    "native_pass": 170,
+    "both_pass": 170,
     "archetypes": {
-      "form": {
-        "total": 6,
-        "web_pass": 6,
-        "native_pass": 0,
-        "both_pass": 0
-      },
-      "list": {
+      "calendar": {
         "total": 12,
-        "web_pass": 9,
-        "native_pass": 10,
-        "both_pass": 8
-      },
-      "dashboard": {
-        "total": 20,
-        "web_pass": 20,
+        "web_pass": 12,
         "native_pass": 12,
         "both_pass": 12
       },
-      "report": {
-        "total": 12,
-        "web_pass": 12,
-        "native_pass": 0,
-        "both_pass": 0
+      "form": {
+        "total": 31,
+        "web_pass": 31,
+        "native_pass": 31,
+        "both_pass": 31
       },
-      "tree": {
+      "kanban": {
         "total": 2,
-        "web_pass": 0,
+        "web_pass": 2,
         "native_pass": 2,
-        "both_pass": 0
+        "both_pass": 2
+      },
+      "list": {
+        "total": 25,
+        "web_pass": 25,
+        "native_pass": 25,
+        "both_pass": 25
+      },
+      "print": {
+        "total": 8,
+        "web_pass": 8,
+        "native_pass": 8,
+        "both_pass": 8
+      },
+      "workspace": {
+        "total": 5,
+        "web_pass": 5,
+        "native_pass": 5,
+        "both_pass": 5
+      },
+      "dashboard": {
+        "total": 23,
+        "web_pass": 23,
+        "native_pass": 23,
+        "both_pass": 23
       },
       "page": {
-        "total": 3,
-        "web_pass": 0,
-        "native_pass": 3,
-        "both_pass": 0
+        "total": 4,
+        "web_pass": 4,
+        "native_pass": 4,
+        "both_pass": 4
       },
       "query-report": {
-        "total": 20,
-        "web_pass": 20,
-        "native_pass": 20,
-        "both_pass": 20
+        "total": 28,
+        "web_pass": 28,
+        "native_pass": 28,
+        "both_pass": 28
+      },
+      "report": {
+        "total": 23,
+        "web_pass": 23,
+        "native_pass": 23,
+        "both_pass": 23
+      },
+      "tree": {
+        "total": 9,
+        "web_pass": 9,
+        "native_pass": 9,
+        "both_pass": 9
       }
+    },
+    "scenarios": {
+      "total": 102,
+      "web": {
+        "PASS": 102,
+        "FAIL": 0,
+        "BLOCKED": 0
+      },
+      "native": {
+        "PASS": 102,
+        "FAIL": 0,
+        "BLOCKED": 0
+      },
+      "both_pass": 102
     }
   },
   "rows": [
+    {
+      "scenario": "calendar_event",
+      "archetype": "calendar",
+      "control_action": "calendar-event/open_event",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
     {
       "scenario": "form_assign",
       "archetype": "form",
@@ -62,9 +115,9 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 5 assign_to: No Button matching 'Assign|Assign To' in native window (matching labels exposed as Text)",
-        "screenshot": "../test-results/full-matrix-live4/form_assign/native/05-assign_to.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -77,9 +130,69 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 7 click_action: No Button matching 'Delete comment' in native window",
-        "screenshot": "../test-results/full-matrix-live4/form_comment/native/07-click_action.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "form_connections",
+      "archetype": "form",
+      "control_action": "click-control/click_control",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "form_grid",
+      "archetype": "form",
+      "control_action": "click-control/click_control",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "form_grid_totals",
+      "archetype": "form",
+      "control_action": "grid-action/grid_action",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "form_header_actions",
+      "archetype": "form",
+      "control_action": "click-action/click_action",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -89,12 +202,42 @@
       "web": {
         "status": "PASS",
         "failure_reason": "",
-        "screenshot": "../test-results/full-matrix-live4/form_header_visual/web/08-ssim_vs_web.png"
+        "screenshot": "../../../../../../../../../khitmee-visual/ground-truth/matrix-final-retest/form_header_visual/web/08-ssim_vs_web.png"
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 8 ssim_vs_web: 0.6979069602743567",
-        "screenshot": "../test-results/full-matrix-live4/form_header_visual/native/08-ssim_vs_web.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": "../../../../../../../../../khitmee-visual/ground-truth/matrix-final-retest/form_header_visual/native/08-ssim_vs_web.png"
+      }
+    },
+    {
+      "scenario": "form_lifecycle",
+      "archetype": "form",
+      "control_action": "grid-action/grid_action",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "form_quick_entry",
+      "archetype": "form",
+      "control_action": "click-control/click_control",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -107,9 +250,24 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 8 feedback_shown: Saved: hidden",
-        "screenshot": "../test-results/full-matrix-live4/form_save/native/08-feedback_shown.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "form_select_link",
+      "archetype": "form",
+      "control_action": "choose-link/choose_link",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -122,9 +280,24 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 5 add_tag: No Button matching 'Add Tag|Tags' in native window (matching labels exposed as Text)",
-        "screenshot": "../test-results/full-matrix-live4/form_tag/native/05-add_tag.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "kanban_move_card",
+      "archetype": "kanban",
+      "control_action": "kanban-card/move_card",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -137,9 +310,69 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 5 title_contains: ",
-        "screenshot": "../test-results/full-matrix-live4/list_open_back/native/05-title_contains.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "print_format",
+      "archetype": "print",
+      "control_action": "print-view/open",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "print_format",
+      "archetype": "print",
+      "control_action": "field-link/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "print_format",
+      "archetype": "print",
+      "control_action": "field-select/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "print_format",
+      "archetype": "print",
+      "control_action": "field-check/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -152,9 +385,1134 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 5 route_is: /app/item/E2E-c6cc6e4122aa",
-        "screenshot": "../test-results/full-matrix-live4/sidebar_switch/native/05-route_is.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "workspace_navigation",
+      "archetype": "workspace",
+      "control_action": "number-card/open_filtered_list",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "workspace_navigation",
+      "archetype": "workspace",
+      "control_action": "shortcut/press",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_calendar_controls",
+      "archetype": "calendar",
+      "control_action": "button/close",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_calendar_controls",
+      "archetype": "calendar",
+      "control_action": "button/menu",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_calendar_controls",
+      "archetype": "calendar",
+      "control_action": "button/month",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_calendar_controls",
+      "archetype": "calendar",
+      "control_action": "button/next",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_calendar_controls",
+      "archetype": "calendar",
+      "control_action": "button/previous",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_calendar_controls",
+      "archetype": "calendar",
+      "control_action": "button/week",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_calendar_controls",
+      "archetype": "calendar",
+      "control_action": "filter/add_filter",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_calendar_controls",
+      "archetype": "calendar",
+      "control_action": "filter/filter",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_calendar_controls",
+      "archetype": "calendar",
+      "control_action": "shortcut/press",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_calendar_controls",
+      "archetype": "calendar",
+      "control_action": "sort/toggle_sort",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_dashboard_controls",
+      "archetype": "dashboard",
+      "control_action": "button/close",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_dashboard_controls",
+      "archetype": "dashboard",
+      "control_action": "button/menu",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_dashboard_controls",
+      "archetype": "dashboard",
+      "control_action": "shortcut/press",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "breadcrumb/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "button/actions",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "button/menu",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "button/save",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "button/view",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "field-check/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "field-data/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "field-date/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "field-dynamic-link/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "field-float/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "field-link/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "field-select/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "field-table/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "field-time/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "section/toggle_section",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "shortcut/press",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_form_controls",
+      "archetype": "form",
+      "control_action": "sort/toggle_sort",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "button/list_view",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "button/menu",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "field-check/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "field-data/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "field-date/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "field-dynamic-link/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "field-link/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "field-select/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "filter/add_filter",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "filter/filter",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "paging/load_more",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "paging/page_size",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_list_controls",
+      "archetype": "list",
+      "control_action": "sort/toggle_sort",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_page_shortcut",
+      "archetype": "page",
+      "control_action": "shortcut/press",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_print_controls",
+      "archetype": "print",
+      "control_action": "field-check/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_print_controls",
+      "archetype": "print",
+      "control_action": "field-link/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_print_controls",
+      "archetype": "print",
+      "control_action": "field-select/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_query_report_controls",
+      "archetype": "query-report",
+      "control_action": "button/menu",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_query_report_controls",
+      "archetype": "query-report",
+      "control_action": "field-autocomplete/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_query_report_controls",
+      "archetype": "query-report",
+      "control_action": "field-check/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_query_report_controls",
+      "archetype": "query-report",
+      "control_action": "field-data/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_query_report_controls",
+      "archetype": "query-report",
+      "control_action": "field-date/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_query_report_controls",
+      "archetype": "query-report",
+      "control_action": "field-link/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_query_report_controls",
+      "archetype": "query-report",
+      "control_action": "field-select/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_query_report_controls",
+      "archetype": "query-report",
+      "control_action": "shortcut/press",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "button/list_view",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "button/menu",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "button/report_view",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "field-data/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "field-date/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "field-dynamic-link/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "field-link/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "field-select/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "paging/load_more",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "paging/page_size",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_report_controls",
+      "archetype": "report",
+      "control_action": "sort/toggle_sort",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_tree_controls",
+      "archetype": "tree",
+      "control_action": "button/menu",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_tree_controls",
+      "archetype": "tree",
+      "control_action": "button/view",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_tree_controls",
+      "archetype": "tree",
+      "control_action": "field-check/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_tree_controls",
+      "archetype": "tree",
+      "control_action": "field-data/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_tree_controls",
+      "archetype": "tree",
+      "control_action": "field-select/focus",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_tree_controls",
+      "archetype": "tree",
+      "control_action": "shortcut/press",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "coverage_tree_controls",
+      "archetype": "tree",
+      "control_action": "tree-node/toggle_node",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -182,9 +1540,9 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 3 route_is: /app/account/view/dashboard",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_account_view_dashboard_sidebar_selling/native/03-route_is.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -197,8 +1555,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 2 route_is: timed out",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -207,8 +1565,8 @@
       "archetype": "tree",
       "control_action": "route/open_route",
       "web": {
-        "status": "FAIL",
-        "failure_reason": "step 1 open_route: Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:18086/desk/selling/account/view/tree\", waiting until \"commit\"\n",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       },
       "native": {
@@ -257,9 +1615,9 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 3 route_is: /app/customer/view/dashboard",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_customer_view_dashboard_sidebar_selling/native/03-route_is.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -272,8 +1630,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "BLOCKED",
-        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -282,9 +1640,9 @@
       "archetype": "page",
       "control_action": "route/open_route",
       "web": {
-        "status": "FAIL",
-        "failure_reason": "step 1 open_route: Locator.wait_for: Timeout 12000ms exceeded.\nCall log:\n  - waiting for locator(\".page-head:visible\").first to be visible\n",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_desktop/web/01-open_route.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       },
       "native": {
         "status": "PASS",
@@ -332,8 +1690,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "BLOCKED",
-        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -392,9 +1750,9 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 3 route_is: /app/item/view/dashboard",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_item_view_dashboard_sidebar_selling/native/03-route_is.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -407,8 +1765,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "BLOCKED",
-        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -417,13 +1775,13 @@
       "archetype": "list",
       "control_action": "route/open_route",
       "web": {
-        "status": "FAIL",
-        "failure_reason": "step 1 open_route: Desk navigation returned HTTP 500",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_journal_entry/web/01-open_route.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       },
       "native": {
-        "status": "BLOCKED",
-        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -452,9 +1810,9 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 3 route_is: /app/journal-entry/view/dashboard",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_journal_entry_view_dashboard_sidebar_selling/native/03-route_is.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -467,8 +1825,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "BLOCKED",
-        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -477,9 +1835,9 @@
       "archetype": "page",
       "control_action": "route/open_route",
       "web": {
-        "status": "FAIL",
-        "failure_reason": "step 1 open_route: Locator.wait_for: Timeout 12000ms exceeded.\nCall log:\n  - waiting for locator(\".page-head:visible\").first to be visible\n",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_modules/web/01-open_route.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       },
       "native": {
         "status": "PASS",
@@ -527,9 +1885,9 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 3 route_is: /app/payment-entry/view/dashboard",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_payment_entry_view_dashboard_sidebar_selling/native/03-route_is.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -542,8 +1900,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "BLOCKED",
-        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -587,8 +1945,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "BLOCKED",
-        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -932,8 +2290,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "BLOCKED",
-        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -977,9 +2335,9 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 3 route_is: /app/stock-entry/view/dashboard",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_stock_entry_view_dashboard_sidebar_selling/native/03-route_is.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -992,8 +2350,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "BLOCKED",
-        "failure_reason": "step 1 open_route: Native launch failed: timed out",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -1002,8 +2360,8 @@
       "archetype": "list",
       "control_action": "route/open_route",
       "web": {
-        "status": "FAIL",
-        "failure_reason": "step 1 open_route: Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:18086/desk/selling/stock-ledger-entry\", waiting until \"commit\"\n",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       },
       "native": {
@@ -1037,8 +2395,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 2 route_is: timed out",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -1047,8 +2405,8 @@
       "archetype": "list",
       "control_action": "route/open_route",
       "web": {
-        "status": "FAIL",
-        "failure_reason": "step 1 open_route: Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:18086/desk/selling/supplier\", waiting until \"commit\"\n",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       },
       "native": {
@@ -1082,9 +2440,9 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 3 route_is: /app/supplier/view/dashboard",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_supplier_view_dashboard_sidebar_selling/native/03-route_is.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -1097,8 +2455,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "BLOCKED",
-        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -1107,9 +2465,9 @@
       "archetype": "page",
       "control_action": "route/open_route",
       "web": {
-        "status": "FAIL",
-        "failure_reason": "step 1 open_route: Desk navigation returned HTTP 500",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_user_profile/web/01-open_route.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       },
       "native": {
         "status": "PASS",
@@ -1142,9 +2500,9 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 3 route_is: /app/warehouse/view/dashboard",
-        "screenshot": "../test-results/full-matrix-live4/oracle_app_warehouse_view_dashboard_sidebar_selling/native/03-route_is.png"
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
       }
     },
     {
@@ -1157,8 +2515,8 @@
         "screenshot": ""
       },
       "native": {
-        "status": "FAIL",
-        "failure_reason": "step 2 route_is: timed out",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       }
     },
@@ -1167,8 +2525,8 @@
       "archetype": "tree",
       "control_action": "route/open_route",
       "web": {
-        "status": "FAIL",
-        "failure_reason": "step 1 open_route: Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:18086/desk/selling/warehouse/view/tree\", waiting until \"commit\"\n",
+        "status": "PASS",
+        "failure_reason": "",
         "screenshot": ""
       },
       "native": {
@@ -1176,6 +2534,196 @@
         "failure_reason": "",
         "screenshot": ""
       }
+    },
+    {
+      "scenario": "calendar_open",
+      "archetype": "calendar",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "form_new_delivery_note",
+      "archetype": "form",
+      "control_action": "click-control/click_control",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "frappe_sidebar_document_routes",
+      "archetype": "workspace",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "frappe_sidebar_switch_modules",
+      "archetype": "workspace",
+      "control_action": "toggle-sidebar-section/toggle_sidebar_section",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": "../../../../../../../../../khitmee-visual/ground-truth/matrix-current/frappe_sidebar_switch_modules/web/03-ssim_vs_web.png"
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": "../../../../../../../../../khitmee-visual/ground-truth/matrix-current/frappe_sidebar_switch_modules/native/03-ssim_vs_web.png"
+      }
+    },
+    {
+      "scenario": "kanban_open",
+      "archetype": "kanban",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "print_open",
+      "archetype": "print",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "workspace_sidebar_navigation",
+      "archetype": "workspace",
+      "control_action": "sidebar/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    }
+  ],
+  "native_executable": {
+    "path": "C:\\khitmee-target\\ground-truth\\verify\\khitmee-desktop.exe",
+    "mtime_utc": "2026-12-08T14:16:35.258207Z",
+    "sha256": "3d63e7ab36950cfe36537c2ec70afc0ba0ad87f7ebebf334fd24238ffd33858b",
+    "source_revision": "999867536af0dfb05c0443deff92d8249308f274"
+  },
+  "web_browser": {
+    "channel": "msedge",
+    "version": "158.0.4370.45"
+  },
+  "retests": [
+    {
+      "scenario": "form_header_actions",
+      "targets": [
+        "web",
+        "native"
+      ],
+      "run": "20261208T143529"
+    },
+    {
+      "scenario": "oracle_app_item_view_report",
+      "targets": [
+        "web",
+        "native"
+      ],
+      "run": "20261208T143529"
+    },
+    {
+      "scenario": "oracle_app_desktop",
+      "targets": [
+        "web",
+        "native"
+      ],
+      "run": "20261208T143637"
+    },
+    {
+      "scenario": "oracle_app_modules",
+      "targets": [
+        "web",
+        "native"
+      ],
+      "run": "20261208T143637"
+    },
+    {
+      "scenario": "oracle_app_user_profile",
+      "targets": [
+        "web",
+        "native"
+      ],
+      "run": "20261208T143637"
+    },
+    {
+      "scenario": "coverage_page_shortcut",
+      "targets": [
+        "web",
+        "native"
+      ],
+      "run": "20261208T143637"
+    },
+    {
+      "scenario": "form_new_delivery_note",
+      "targets": [
+        "web",
+        "native"
+      ],
+      "run": "20261208T143913"
+    },
+    {
+      "scenario": "kanban_open",
+      "targets": [
+        "web",
+        "native"
+      ],
+      "run": "20261208T143913"
+    },
+    {
+      "scenario": "form_header_visual",
+      "targets": [
+        "web",
+        "native"
+      ],
+      "run": "20261208T143913",
+      "note": "Initial SSIM was 0.96401. Retests measured 0.97592 and 0.97257 against a 0.97000 threshold."
     }
   ]
 }

@@ -12,9 +12,9 @@ from tempfile import TemporaryDirectory
 import time
 from http.client import HTTPConnection, HTTPException
 from urllib.error import URLError
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
-from drivers import ActionError, SetupError, canonical_route, desk_slug, numeric_value, route_parts, until
+from drivers import PAGE_SLUGS, ActionError, SetupError, canonical_route, desk_slug, numeric_value, route_parts, until
 
 
 class Mcp:
@@ -37,7 +37,8 @@ class Mcp:
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         tool = params.get("name") if method == "tools/call" else None
-        timeout = 12 if tool in {"click_element", "dispatch_key_event", "invoke_accessibility_action"} else 3
+        interactive = {"click_element", "dispatch_key_event", "drag_element", "invoke_accessibility_action"}
+        timeout = 12 if tool in interactive else 3
         self.connection.timeout = timeout
         if self.connection.sock is not None:
             self.connection.sock.settimeout(timeout)
@@ -131,6 +132,8 @@ WORKSPACE_SLUGS = {
     "payroll", "projects", "quality-management", "selling", "setup", "stock", "support",
 }
 
+PAYMENT_RECONCILIATION = "Payment Reconciliation"
+
 VIEW_SCREENS = {
     "calendar": "calendar",
     "dashboard": "dashboard",
@@ -163,13 +166,15 @@ def launch_environment(route):
         return env
 
     slug = parts[0]
-    if len(parts) == 1 and slug in WORKSPACE_SLUGS:
+    if len(parts) == 1 and slug in WORKSPACE_SLUGS | PAGE_SLUGS:
         return {**env, "route": canonical_route(route)}
     doctype = humanize_slug(slug)
     env["doctype"] = doctype
     if len(parts) >= 3 and parts[1] == "view":
         view = parts[2]
         env["screen"] = VIEW_SCREENS.get(view, "frappe-list")
+        if view == "kanban" and len(parts) > 3:
+            env["route"] = canonical_route(route)
     elif len(parts) >= 2:
         env["screen"] = "frappe-form"
         if parts[1] == "new":
@@ -205,21 +210,25 @@ def retryable_launch_setup(message):
     return any(fragment in message for fragment in LAUNCH_RETRYABLE_FRAGMENTS)
 
 
-def wait_for_tcp_port(port, process, timeout=20):
-    """Wait for a child-process TCP listener with bounded exponential backoff."""
+def connect_mcp(port, process, timeout=20):
     deadline = time.monotonic() + timeout
     delay = 0.05
     while True:
         if process.poll() is not None:
             raise SetupError(f"Native process exited with code {process.returncode}")
+        client = Mcp(port)
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.25):
-                return True
-        except OSError:
+            client.initialize()
+            return client
+        except MCP_TRANSIENT_ERRORS as error:
+            client.close()
             if time.monotonic() >= deadline:
-                return False
+                raise SetupError(f"Native Slint MCP did not initialize: {type(error).__name__}") from error
             time.sleep(delay)
             delay = min(delay * 2, 0.5)
+        except Exception:
+            client.close()
+            raise
 
 
 class NativeDriver:
@@ -253,7 +262,10 @@ class NativeDriver:
         launch = launch_environment(route)
         fixtures = set(self.context.get("fixtures", {}).values())
         fixtures.add(self.context.get("document"))
-        if launch["document"] and launch["document"] not in fixtures:
+        reconciliation = launch["screen"] == "frappe-form" and (
+            launch["doctype"] == launch["document"] == PAYMENT_RECONCILIATION
+        )
+        if launch["document"] and launch["document"] not in fixtures and not reconciliation:
             raise ActionError("Native form launch requires a disposable fixture document")
         self.builder_heading = (
             f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
@@ -298,7 +310,7 @@ class NativeDriver:
             "KHITMEE_STATE_DIR": self.scratch.name,
             "APPDATA": os.path.join(self.scratch.name, "appdata"),
         }
-        route = launch.get("route")
+        route = launch.get("route") or launch.get("new_route")
         if route:
             env.pop("KHITMEE_INITIAL_SCREEN", None)
         if launch["doctype"]:
@@ -308,25 +320,17 @@ class NativeDriver:
         if launch["report"]:
             env["KHITMEE_REPORT_NAME"] = launch["report"]
         argv = [str(self.executable)]
-        if launch.get("new_route"):
-            env.pop("KHITMEE_INITIAL_SCREEN", None)
-            argv.append(launch["new_route"])
+        if route:
+            argv.append(quote(route, safe="/?=&"))
         try:
             self.process = subprocess.Popen(
-                [*argv, *([route] if route and route not in argv else [])], env=env, cwd=self.executable.parent,
+                argv, env=env, cwd=self.executable.parent,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         except OSError as error:
             self.close()
             raise SetupError(f"Native executable could not start: {error}") from error
-        self.mcp = Mcp(port)
-
-        if not wait_for_tcp_port(port, self.process, timeout=20):
-            raise SetupError("Native Slint MCP port did not open")
-        try:
-            self.mcp.initialize()
-        except MCP_TRANSIENT_ERRORS as error:
-            raise SetupError(f"Native Slint MCP did not initialize: {type(error).__name__}") from error
+        self.mcp = connect_mcp(port, self.process)
         self.window = self.wait_for_authenticated_window(timeout=25)
         if self.window is None:
             raise SetupError("Native app did not expose an authenticated window via Slint MCP")
@@ -704,9 +708,17 @@ class NativeDriver:
             self.click_form_control("Create " + label, "Button")
             return
         if label == "Close Error":
-            close = next((element for element in self.tree() if element.get("accessibleLabel") == label), None)
+            if card := self.context.get("kanban_open_card"):
+                self.find(re.escape(card), "Button", timeout=25)
+
+            def error_control():
+                return next((element for element in self.tree() if element.get("accessibleLabel") == label), None)
+
+            close = error_control()
             if close:
                 self.click(close)
+                if not until(lambda: error_control() is None):
+                    raise ActionError("The native Error dialog stayed open")
             return
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
@@ -736,6 +748,12 @@ class NativeDriver:
     def grid_action(self, table, label, operation, row=1, field=None, value=None):
         if operation == "add":
             self.click_form_control(label + " Add Row", "Button")
+        elif operation == "link" and (table, field, value) == ("taxes", "account_head", self.context.get("tax_account")):
+            if route_parts(self.route()) != ["sales-order", self.context.get("order")]:
+                raise ActionError("Account selection requires the disposable Sales Order")
+            self.click_form_control(f"Edit Account Head row {row}", "Button")
+            self.input("Search Account", value)
+            self.click_current(lambda: self.named_action(value, {"ListItem"}))
         elif operation == "link":
             route = route_parts(self.route())
             if route not in (["delivery-note", "new"], ["delivery-note", "New Delivery Note"]) or (
@@ -743,15 +761,16 @@ class NativeDriver:
             ) != ("items", "item_code", self.context["document"]):
                 raise ActionError("Item selection requires a disposable Delivery Note")
             self.named_action("Save document", {"Button"}, timeout=20, require_enabled=True)
-            self.click_form_control(label + " Add Row", "Button")
-            self.click_form_control(f"Edit {label} row {row}", "Button")
-            self.click_current(lambda: self.named_action("Search Item Code", {"Button"}))
+            edit = f"Edit Item Code row {row}"
+            if not any(element.get("accessibleRole") == "Button" for element in self.named_controls(edit)):
+                self.click_form_control(label + " Add Row", "Button")
+            self.click_form_control(edit, "Button")
             self.input("Search Item", value)
             self.click_current(lambda: self.named_action(value, {"ListItem"}))
-            self.click_current(lambda: self.named_action("Done", {"Button"}, require_enabled=True))
         elif operation == "inline":
             field_label = {
-                "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity", "rate": "Rate",
+                "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity",
+                "rate": "Tax Rate" if table == "taxes" else "Rate",
             }[field]
             name = f"{field_label} row {row}"
             self.click_current(
@@ -909,11 +928,25 @@ class NativeDriver:
             raise ActionError(f"Kanban card {card} did not become visible in its lane")
         lane = self.find(re.escape(column), "GroupBox")
         origin, size = lane["absolutePosition"], lane["size"]
+        source_x = source["absolutePosition"]["x"] + source["size"]["width"] / 2
+        source_bottom = source["absolutePosition"]["y"] + source["size"]["height"]
+        lane_x = origin["x"] + size["width"] / 2
         self.mcp.call("drag_element", elementHandle=source["handle"], target={
-            "x": origin["x"] + size["width"] / 2,
-            # Drop in the empty lower part of the lane rather than on its first card.
-            "y": origin["y"] + max(56, size["height"] - 24),
+            "x": origin["x"] + (24 if source_x < lane_x else size["width"] - 24),
+            "y": min(source_bottom + 24, origin["y"] + size["height"] - 24),
         })
+
+        def moved():
+            return any(
+                label(element) == card
+                and (element.get("accessibleRole") or "").casefold() == "button"
+                and origin["x"] <= element["absolutePosition"]["x"] + element["size"]["width"] / 2
+                <= origin["x"] + size["width"]
+                for element in self.tree()
+            )
+
+        if not until(moved, timeout=15):
+            raise ActionError(f"Kanban card {card} did not move to {column}")
 
     def kanban_lane_containing(self, element):
         center = element["absolutePosition"]["x"] + element["size"]["width"] / 2
@@ -943,7 +976,7 @@ class NativeDriver:
             ))
             return
         labels = {
-            "Save": "Save document", "Remove tag": "Remove tag e2e-test",
+            "Save": "Save document", "Remove tag": f"Remove tag {self.context.get('tag', 'e2e-test')}",
             "Remove assignment": "Remove Administrator",
         }
         self.click_current(lambda: self.named_action(
@@ -958,6 +991,11 @@ class NativeDriver:
     def add_comment(self, text):
         self.input("Add comment", text, body=True)
         self.press("Enter")
+        if not until(lambda: any(
+            item.get("accessibleRole") == "TextInput" and not item.get("accessibleValue")
+            for item in self.named_controls("Add comment")
+        )):
+            raise ActionError("The native comment draft did not clear after posting")
 
     def assign_to(self, user):
         self.click(self.find("Assign To", "Button"))
@@ -1002,7 +1040,8 @@ class NativeDriver:
             return f"{doctype} form (title not visible)"
 
         if (header := self.form_header(tree)) and (name := header.get("accessibleValue")):
-            return f"/app/{desk_slug(name)}"
+            path = f"/app/{desk_slug(name)}"
+            return f"{path}/{name}" if name == PAYMENT_RECONCILIATION else path
 
         if "FrappeReportView" in types:
             reports_index = next((index for index, crumb in enumerate(crumbs) if crumb == "Reports"), None)

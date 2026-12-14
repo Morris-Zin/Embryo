@@ -17,6 +17,10 @@ from urllib.request import HTTPCookieProcessor, Request, build_opener
 from zoneinfo import ZoneInfo
 
 
+FIXTURE_ID = re.compile(r"e2e-(?:parity-)?[a-f0-9]{12}", re.IGNORECASE)
+TODO_FIXTURE_ID = re.compile(FIXTURE_ID.pattern + r"(?:-[a-z]+)?", re.IGNORECASE)
+
+
 @dataclass(frozen=True)
 class Credentials:
     url: str
@@ -210,7 +214,7 @@ class Bench:
 
     @contextmanager
     def delivery_note_draft(self, customer, item):
-        if not re.fullmatch(r"e2e-[a-f0-9]{12}", customer, flags=re.IGNORECASE):
+        if not FIXTURE_ID.fullmatch(customer):
             raise ValueError("Expected a disposable Delivery Note customer")
         if self.delivery_notes_for_customer(customer):
             raise RuntimeError("The disposable customer already has a Delivery Note")
@@ -237,7 +241,7 @@ class Bench:
             if error.status == 404:
                 return
             raise
-        if not name.startswith("E2E-") or item["item_name"] != name:
+        if not FIXTURE_ID.fullmatch(name) or item["item_name"] != name:
             raise RuntimeError(f"Item {name} does not match the disposable fixture")
         for row in self.comments(name, comment):
             self.delete("Comment", row["name"])
@@ -252,8 +256,9 @@ class Bench:
         raise RuntimeError(f"Disposable Item {name} still exists after deletion")
 
     @contextmanager
-    def test_tag(self):
-        tag = "e2e-test"
+    def test_tag(self, tag="e2e-test"):
+        if tag != "e2e-test" and not FIXTURE_ID.fullmatch(tag):
+            raise ValueError("Expected a disposable tag name")
         existed = self.rows("Tag", [["name", "=", tag]], limit=1)
         try:
             yield
@@ -264,7 +269,7 @@ class Bench:
 
     @contextmanager
     def fixture(self, name, description, comment, stock=False):
-        if not re.fullmatch(r"E2E-[a-f0-9]{12}", name):
+        if not FIXTURE_ID.fullmatch(name):
             raise ValueError("Expected a unique E2E Item code")
         existing = self.rows("Item", [["name", "=", name]], limit=1)
         if existing:
@@ -292,7 +297,7 @@ class Bench:
 
     @contextmanager
     def customer_fixture(self, name):
-        if not re.fullmatch(r"e2e-[a-f0-9]{12}", name):
+        if not FIXTURE_ID.fullmatch(name):
             raise ValueError("Expected a unique disposable customer name")
         filters = [["customer_name", "=", name]]
         if self.rows("Customer", filters, limit=1):
@@ -309,7 +314,7 @@ class Bench:
 
     @contextmanager
     def todo_fixture(self, token, *, status="Open", due_date=None):
-        if not re.fullmatch(r"e2e-[a-f0-9]{12}(?:-[a-z]+)?", token):
+        if not TODO_FIXTURE_ID.fullmatch(token):
             raise ValueError("Expected a unique disposable ToDo token")
         filters = [["description", "like", f"%{token}%"]]
         if self.rows("ToDo", filters, limit=1):
@@ -330,10 +335,10 @@ class Bench:
 
     @contextmanager
     def kanban_fixture(self, token):
-        if not re.fullmatch(r"e2e-[a-f0-9]{12}", token):
+        if not FIXTURE_ID.fullmatch(token):
             raise ValueError("Expected a unique disposable Kanban token")
-        suffix = token.removeprefix("e2e-")
-        board_name = f"e2e-kanban-{suffix}"
+        prefix, suffix = token.rsplit("-", 1)
+        board_name = f"{prefix}-kanban-{suffix}"
         board_path = self.resource("Kanban Board", board_name)
         try:
             self.get("Kanban Board", board_name)
@@ -377,7 +382,7 @@ class Bench:
 
     @contextmanager
     def sales_order_fixture(self, token, item, customer, *, tax_rate=None):
-        if not re.fullmatch(r"e2e-[a-f0-9]{12}", token):
+        if not FIXTURE_ID.fullmatch(token):
             raise ValueError("Expected a unique disposable order token")
         filters = [["po_no", "=", token]]
         if self.rows("Sales Order", filters, limit=1):
@@ -428,9 +433,9 @@ class Bench:
             yield doc["name"]
         finally:
             for row in self.rows("Sales Order", filters, ("name", "docstatus")):
+                if not row["name"].startswith(token + "-"):
+                    raise RuntimeError("Unexpected order in fixture cleanup")
                 if row["docstatus"] == 1:
-                    if not row["name"].startswith(token + "-"):
-                        raise RuntimeError("Unexpected submitted order in fixture cleanup")
                     self.request("POST", "/api/method/frappe.client.cancel",
                                  data={"doctype": "Sales Order", "name": row["name"]})
                 self.delete("Sales Order", row["name"])

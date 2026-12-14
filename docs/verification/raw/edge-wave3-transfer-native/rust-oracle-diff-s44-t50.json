@@ -1,0 +1,116 @@
+{
+  "site": "bench-loadtest.localhost",
+  "edge_url": "http://w3-transfer-candidate:8088",
+  "mode": "rollback",
+  "report_session_mode": "reuse",
+  "voucher_oracle": "Python voucher API, edge bridge disabled, pre-rollback SQL readback",
+  "voucher_response_scope": "internal rollback payload adapted to Frappe envelope",
+  "sections": [
+    "voucher"
+  ],
+  "cases": [
+    {
+      "section": "voucher",
+      "case": "pos_cash_3L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 814.9,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "price_override_rounding_4L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 226.2,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "credit_sale_3L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 221.5,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "direct_transfer_50L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1673.0,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "against_equivalence": [
+        {
+          "kind": "against_equivalence",
+          "field": "tabGL Entry.against",
+          "rust_against": "Stock - Dist Hub 1 - KMD",
+          "oracle_against": "Stock - Shop 2 - KMD",
+          "accepted_accounts": {
+            "rust": [
+              "Stock - Dist Hub 1 - KMD",
+              "Stock - Shop 2 - KMD"
+            ],
+            "oracle": [
+              "Stock - Dist Hub 1 - KMD",
+              "Stock - Shop 2 - KMD"
+            ]
+          },
+          "stock_adjustment_account": {
+            "rust": "Stock Adjustment - KMD",
+            "oracle": "Stock Adjustment - KMD"
+          }
+        }
+      ],
+      "execution_claim": "native_match"
+    }
+  ],
+  "passed": true,
+  "execution_claim_counts": {
+    "native_match": 4
+  },
+  "persisted_write_check": {
+    "before": {
+      "tabSales Invoice": 360035,
+      "tabStock Entry": 16523,
+      "tabKhitmee Idempotency Log": 0,
+      "tabGL Entry": 2974528,
+      "tabStock Ledger Entry": 1207912,
+      "tabUser": 8,
+      "tabUser Permission": 0
+    },
+    "after": {
+      "tabSales Invoice": 360035,
+      "tabStock Entry": 16523,
+      "tabKhitmee Idempotency Log": 0,
+      "tabGL Entry": 2974528,
+      "tabStock Ledger Entry": 1207912,
+      "tabUser": 8,
+      "tabUser Permission": 0
+    },
+    "deltas": {
+      "tabSales Invoice": 0,
+      "tabStock Entry": 0,
+      "tabKhitmee Idempotency Log": 0,
+      "tabGL Entry": 0,
+      "tabStock Ledger Entry": 0,
+      "tabUser": 0,
+      "tabUser Permission": 0
+    },
+    "missing_tables": [],
+    "persisted_writes": 0,
+    "ok": true
+  },
+  "total_elapsed_s": 5.549
+}

@@ -747,6 +747,34 @@ class OracleCacheAndTimingTests(unittest.TestCase):
             self.assertEqual(cached_cols, cols)
             self.assertEqual(cached_rows, rows)
 
+    def test_oracle_cache_preserves_python_value_types(self):
+        from datetime import date as _date, datetime as _datetime, timedelta as _timedelta
+        from decimal import Decimal as _Decimal
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache = perf_parity.ParityOracleCache(tmpdir)
+            key = self._sample_key()
+            cols = [{"fieldname": "posting_date", "fieldtype": "Date"}]
+            rows = [
+                {"posting_date": _date(2026, 11, 26), "posting_time": _timedelta(seconds=3723, microseconds=5), "modified": _datetime(2026, 11, 26, 1, 2, 3, 4), "amount": _Decimal("1.230"), "qty": 2.5, "label": "2026-11-26", "pair": (1, "a"), "nested": [_date(2026, 1, 1)]},
+                ["2026-11-26", _date(2026, 11, 26), None, True],
+            ]
+            cache.put(key, cols, rows)
+            cached_cols, cached_rows = cache.get(key)
+            self.assertEqual(cached_cols, cols)
+            self.assertEqual(cached_rows, rows)
+            for field, expected in rows[0].items():
+                self.assertIs(type(cached_rows[0][field]), type(expected))
+            self.assertIs(type(cached_rows[1][0]), str)
+            self.assertIs(type(cached_rows[1][1]), _date)
+
+    def test_oracle_cache_refuses_unencodable_values(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache = perf_parity.ParityOracleCache(tmpdir)
+            for bad in (object(), float("nan"), {perf_parity.ORACLE_TYPE_TAG: "date", "v": "2026-01-01"}):
+                with self.assertRaises(perf_parity.OracleCacheDriftError):
+                    cache.put(self._sample_key(), [], [{"x": bad}])
+
     def test_oracle_cache_fails_closed_on_drift_and_tampering(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             cache = perf_parity.ParityOracleCache(tmpdir)
@@ -943,6 +971,23 @@ class OracleCacheAndTimingTests(unittest.TestCase):
             external_manifest.write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaises(perf_parity.OracleCacheDriftError):
                 cache.get(key)
+
+    def test_pinned_replay_rejects_a_self_consistent_replacement(self):
+        with tempfile.TemporaryDirectory() as td:
+            directory = Path(td) / "cache"
+            manifest = Path(td) / "trust" / "manifest.json"
+            writer = perf_parity.ParityOracleCache(directory, manifest)
+            key = self._sample_key()
+            writer.put(key, WAREHOUSE_COLUMNS, warehouse_group_rows())
+            pin = perf_parity.compute_file_sha256(manifest)
+            reader = perf_parity.ParityOracleCache(directory, manifest, manifest_sha256=pin)
+            self.assertIsNotNone(reader.get(key))
+            with self.assertRaises(perf_parity.OracleCacheDriftError):
+                reader.put(key, WAREHOUSE_COLUMNS, [])
+            writer.put(key, WAREHOUSE_COLUMNS, [])
+            self.assertIsNotNone(writer.get(key))  # all internal hashes still agree
+            with self.assertRaises(perf_parity.OracleCacheDriftError):
+                reader.get(key)
 
     def test_capture_db_fingerprint_tracks_repost_sle_sums_and_table_watermarks(self):
         class FakeDB:

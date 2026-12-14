@@ -1,3 +1,5 @@
+import { UnreconcileDialog, UnreconcileRow } from "unreconcile.slint";
+import { ReportChartDialog, ReportChartAxis, ReportDashboardDialog } from "report_chart_dialog.slint";
 import { AboutSlint, CheckBox, ComboBox, LineEdit, ListView } from "std-widgets.slint";
 import "fonts/Inter-400.ttf";
 import "fonts/Inter-420.ttf";
@@ -7,12 +9,13 @@ import "fonts/Inter-700.ttf";
 import { DateText, Design, Theme } from "theme.slint";
 import { BrowserButton, DeskAlertHost, DeskRequestProgress, NavPill, PanelBox, PrintRadio } from "design-system.slint";
 import { DeskNotificationsDropdown } from "notifications.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
-import { FrappeFormView, FrappeFormPanel } from "frappe_form.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeFilterField, FrappeGroupByField, FrappeGroupByOption, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
+import { FrappeFormView, FrappeFormPanel, PaymentAmountEdit } from "frappe_form.slint";
 import { FrappeNamedField } from "frappe.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceChartCard, WorkspaceRow, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
-import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
-import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
+import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView, ReportGroupingControls } from "frappe_report.slint";
+import { ReportChartPlot } from "report_chart.slint";
+import { FrappeGroupFieldEditor, FrappeGroupFieldChoice, UpdateItemsDialog, UpdateItemsRow, FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel, FrappeMessageDialog } from "frappe_dialogs.slint";
 import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView, ViewErrorDialog } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
 import { DeskSidebarModule, DeskSidebarRow } from "desk_sidebar.slint";
@@ -33,6 +36,7 @@ export component AppWindow inherits Window {
     callback frappe-grid-add(string);
     callback frappe-grid-open(string, int);
     callback frappe-grid-edit(string, int, string, string);
+    callback frappe-grid-link-search(string, int, string);
     callback frappe-grid-move(string, int, int);
     callback frappe-grid-select(string, int, bool);
     callback frappe-grid-delete-selected(string);
@@ -41,12 +45,26 @@ export component AppWindow inherits Window {
     callback frappe-link-search(string, string, string, string);
     callback frappe-dashboard-link(string, string, bool);
     callback frappe-dashboard-create(string, string);
+    callback frappe-party-overview-changed(string, string);
+    callback party-card-action(string, string, string);
     in property <[string]> frappe-form-actions: [];
     in property <[string]> frappe-form-custom-buttons;
     in property <[string]> frappe-form-view-actions;
     in property <[string]> frappe-form-create-actions;
     in property <[string]> frappe-form-grouped-actions;
+    in property <[string]> frappe-form-status-actions;
     in property <[string]> frappe-form-source-actions;
+    in-out property <string> frappe-source-type;
+    in property <bool> frappe-source-direct;
+    in property <[FrappeDialogField]> frappe-source-fields;
+    in property <[FrappeDialogField]> frappe-source-rows;
+    in property <bool> frappe-source-more;
+    in property <bool> frappe-source-filter-open;
+    in property <[string]> frappe-source-filter-fields;
+    in property <[string]> frappe-source-custom-filters;
+    in property <string> frappe-source-child-type;
+    in property <bool> frappe-source-can-merge-taxes;
+    callback frappe-source-event(string, string, string);
     in property <bool> frappe-form-create-primary;
     in property <bool> frappe-form-new;
     in property <bool> frappe-form-single;
@@ -129,7 +147,7 @@ export component AppWindow inherits Window {
     in property <[DeskSidebarModule]> desk-sidebar-dock;
     in property <[DeskSidebarModule]> desk-sidebar-apps;
     callback desk-sidebar-app-selected(string);
-    callback desk-sidebar-module-selected(string);
+    callback desk-sidebar-module-selected(string, string, string);
     callback desk-sidebar-row-selected(int, bool);
     in property <bool> shell-busy: false;
     in-out property <string> fixture-note: "Fixture catalog: deterministic qualification data";
@@ -187,6 +205,16 @@ export component AppWindow inherits Window {
     in-out property <bool> frappe-tree-include-disabled;
     in property <string> frappe-tree-company: "";
     in property <[FrappeFilterField]> frappe-filter-fields: [];
+    in property <[FrappeGroupFieldChoice]> frappe-group-editor-choices: [];
+    in property <[FrappeGroupFieldChoice]> frappe-group-editor-matches: [];
+    in-out property <bool> frappe-group-editor-open: false;
+    in property <bool> frappe-group-editor-saving: false;
+    in property <string> frappe-group-editor-error: "";
+    in property <[FrappeGroupByField]> frappe-group-fields: [];
+    in property <[FrappeGroupByOption]> frappe-group-source-options: [];
+    in property <[FrappeGroupByOption]> frappe-group-options: [];
+    in property <string> frappe-open-group-field: "";
+    in property <bool> frappe-group-options-loading: false;
     in property <[FrappeNamedField]> frappe-applied-filters: [];
     in property <[FrappeNamedField]> frappe-list-filter-choices: [];
     in property <[string]> frappe-list-filter-labels: [];
@@ -204,6 +232,7 @@ export component AppWindow inherits Window {
     in property <[FrappeSectionBreak]> frappe-section-breaks: [];
     in property <[FrappeSection]> frappe-form-sections: [];
     in property <[FrappeField]> frappe-form-fields: [];
+    in property <string> frappe-focus-field;
     in property <[FrappeDescriptionBlock]> frappe-description-blocks: [];
     in property <[FrappeChildTable]> frappe-child-tables: [];
     in property <[FrappeChildColumn]> frappe-child-columns: [];
@@ -222,6 +251,7 @@ export component AppWindow inherits Window {
     in property <bool> frappe-show-avatar: false;
     in property <bool> frappe-show-submit-banner: false;
     in property <string> frappe-banner-text: "";
+    in property <string> frappe-reconciliation-job: "";
     in property <[string]> frappe-form-tags: [];
     in-out property <string> frappe-comment-draft: "";
     in property <bool> frappe-form-busy: false;
@@ -229,6 +259,9 @@ export component AppWindow inherits Window {
     in property <bool> frappe-show-primary-action: true;
     in property <bool> frappe-show-form-sidebar: true;
     in property <[FrappeFormPanel]> frappe-form-panels: [];
+    in property <length> frappe-party-item-rule-search-y: -1px;
+    in property <string> frappe-party-item-rule-query;
+    callback frappe-party-item-rule-search(string);
     in property <image> frappe-form-avatar-image;
     in property <bool> frappe-form-has-avatar-image;
     in property <string> frappe-form-modified-by;
@@ -277,6 +310,7 @@ export component AppWindow inherits Window {
     in property <string> report-module-title: "Reports";
     in property <string> report-name: "Report";
     in property <string> report-type: "Query Report";
+    in property <bool> report-uses-local-excel;
     in property <string> report-meta-subtitle: "";
     in property <bool> report-is-loading: false;
     in property <string> report-error-message: "";
@@ -289,6 +323,7 @@ export component AppWindow inherits Window {
     in property <string> report-builder-doctype;
     in property <string> report-builder-sort-label;
     in property <int> report-builder-filter-count;
+    in property <ReportGroupingControls> report-builder-grouping;
     in property <bool> report-builder-has-more;
     in property <string> report-filter-choice-key;
     in property <[string]> report-filter-choices;
@@ -296,6 +331,32 @@ export component AppWindow inherits Window {
     in property <[ReportFilterItem]> report-filters: [];
     in property <[ReportSummaryCard]> report-summary-cards: [];
     in property <[ReportGridColumn]> report-columns: [];
+    in property <ReportChartPlot> report-chart;
+    in property <bool> report-can-set-chart;
+    in property <bool> report-can-create-card;
+    in property <bool> report-has-dashboard-chart;
+    in-out property <string> report-dashboard-dialog;
+    in property <string> report-dashboard-error;
+    in property <[string]> report-dashboard-functions;
+    in property <[string]> report-dashboard-choices;
+    in-out property <string> report-dashboard-link;
+    callback open-report-dashboard(bool);
+    callback search-report-dashboard(string);
+    callback save-report-dashboard(string, string, int, string);
+    callback go-to-report-dashboard(string);
+    in-out property <bool> chart-dialog-open;
+    in property <[string]> chart-dialog-labels;
+    in property <[string]> chart-dialog-numbers;
+    in property <[string]> chart-dialog-kinds;
+    in property <[ReportChartAxis]> chart-dialog-axes;
+    in property <ReportChartPlot> chart-dialog-preview;
+    in property <string> chart-dialog-error;
+    in property <int> chart-dialog-label-index;
+    in property <int> chart-dialog-kind-index;
+    callback edit-report-chart();
+    callback change-report-chart-rows(int);
+    callback edit-report-chart-axis(int, int, string);
+    callback apply-report-chart(int, int, bool);
     in property <[ReportGridRow]> report-rows: [];
     in property <[ReportGridCell]> report-cells: [];
     in property <[ReportTotalCell]> report-total-cells: [];
@@ -311,17 +372,75 @@ export component AppWindow inherits Window {
     property <length> link-popup-anchor-x;
     property <length> link-popup-anchor-y;
     in property <bool> link-popup-allow-create: false;
+    in property <bool> link-popup-allow-clear: false;
     in-out property <bool> quick-entry-open: false;
+    in property <string> payment-outstanding-action;
+    in property <bool> unreconcile-open;
+    in property <[UnreconcileRow]> unreconcile-rows;
+    in property <bool> unreconcile-all-checked;
+    callback unreconcile-event(string, int);
+    in property <bool> update-items-open;
+    in property <[UpdateItemsRow]> update-items-rows;
+    in property <[FrappeDialogField]> update-items-fields;
+    in property <int> update-items-row: -1;
+    in-out property <bool> update-items-confirm;
     in property <string> quick-entry-doctype: "";
+    in property <string> quick-entry-prompt-title: "";
+    in property <string> quick-entry-prompt-action: "";
     in property <[FrappeDialogField]> quick-entry-fields: [];
     in property <string> quick-entry-error: "";
     in property <bool> quick-entry-busy: false;
     in-out property <bool> child-modal-open: false;
     in property <string> child-modal-title: "";
+    in property <string> child-modal-table: "";
     in property <int> child-modal-row-index: 0;
     in property <int> child-modal-total-rows: 0;
     in property <[FrappeDialogField]> child-modal-fields: [];
     in property <bool> child-modal-read-only: false;
+    in property <bool> item-uom-lookup-pending: false;
+    in-out property <bool> payment-schedule-dialog-open: false;
+    in property <bool> request-transit-open: false;
+    in property <string> request-transit-warehouse;
+    in property <[FrappeDialogField]> request-transit-fields;
+    callback request-transit-event(string, string);
+    in property <bool> procurement-dialog-open: false;
+    in property <bool> procurement-dialog-busy: false;
+    in property <string> procurement-dialog-title;
+    in property <[FrappeDialogField]> procurement-dialog-fields;
+    callback procurement-event(string, string, string);
+    in property <[FrappeDialogField]> payment-schedule-fields: [];
+    callback payment-schedule-toggled(string, bool);
+    callback payment-schedule-confirmed();
+    callback payment-schedule-cancelled();
+    in-out property <bool> delivery-date-dialog-open: false;
+    in property <[FrappeDialogField]> delivery-date-fields;
+    callback delivery-date-toggled(string, bool);
+    callback delivery-date-confirmed();
+    in-out property <bool> purchase-return-prompt-open: false;
+    in-out property <bool> item-stock-dialog-open: false;
+    in property <string> item-stock-dialog-title;
+    in property <string> item-stock-dialog-error;
+    in property <string> item-stock-dialog-max;
+    in property <string> item-stock-selected-target;
+    in property <[FrappeDialogField]> item-stock-dialog-fields: [];
+    callback item-stock-dialog-edit(string, string);
+    callback item-stock-dialog-search(string);
+    callback item-stock-dialog-save();
+    in property <string> item-valuation-cancel-value: "";
+    callback item-valuation-decided(bool);
+    in-out property <bool> item-opening-stock-open: false;
+    in property <[FrappeDialogField]> item-opening-stock-fields: [];
+    in property <string> item-opening-stock-error: "";
+    callback item-opening-stock-edited(string, string);
+    callback item-opening-stock-save();
+    callback item-opening-stock-full();
+    in-out property <bool> customer-credit-open: false;
+    in property <string> customer-credit-company;
+    in property <[FrappeDialogField]> customer-credit-fields: [];
+    in property <string> customer-credit-error: "";
+    callback customer-credit-edited(string, string);
+    callback customer-credit-save();
+    callback purchase-return-decided(bool);
     in-out property <bool> confirm-dialog-open: false;
     in property <string> confirm-dialog-title: "Confirm Action";
     in property <string> confirm-dialog-message: "";
@@ -330,6 +449,12 @@ export component AppWindow inherits Window {
     in property <string> confirm-dialog-action-kind: "delete";
     in property <bool> confirm-dialog-destructive: true;
     in property <bool> confirm-dialog-busy: false;
+    in-out property <bool> frappe-message-open: false;
+    in property <string> frappe-message-title: "Message";
+    in property <string> frappe-message-text: "";
+    in-out property <string> created-order-doctype;
+    in-out property <[string]> created-order-names;
+    callback created-order-picked(string);
     in-out property <bool> comment-panel-open: false;
     in-out property <int> comment-panel-tab: 0;
     in property <[FrappeCommentItem]> comment-panel-comments: [];
@@ -439,6 +564,12 @@ export component AppWindow inherits Window {
     callback frappe-nav-selected(int);
     callback frappe-filter-edited(string);
     callback frappe-filter-field-edited(string, string);
+    callback frappe-group-editor-search(string);
+    callback frappe-group-editor-toggle(string, bool);
+    callback frappe-group-editor-save();
+    callback frappe-group-opened(string);
+    callback frappe-group-search-edited(string);
+    callback frappe-group-option-selected(string, string);
     callback frappe-sort-column(int);
     callback frappe-open-row(string);
     callback frappe-select-row(string);
@@ -459,6 +590,7 @@ export component AppWindow inherits Window {
     callback frappe-back-to-list();
     callback frappe-tab-selected(int);
     callback frappe-section-toggled(string);
+    in-out property <PaymentAmountEdit> pending-payment-amount-edit;
     callback frappe-field-edited(string, string);
     callback frappe-link-opened(string, string);
     callback frappe-primary-action();
@@ -483,7 +615,14 @@ export component AppWindow inherits Window {
     callback workspace-shortcut-clicked(int, string, string, string);
     callback workspace-number-card-clicked(string, string);
     callback workspace-link-clicked(string, string, string);
-    callback workspace-chart-clicked(string);
+    callback workspace-chart-clicked(string, bool);
+    callback workspace-chart-filters(string);
+    callback workspace-chart-filter-edit(string, string);
+    callback workspace-chart-filter-save();
+    callback workspace-chart-filter-close();
+    in property <string> workspace-chart-filter-title;
+    in property <string> workspace-chart-filter-error;
+    in property <[FrappeDialogField]> workspace-chart-filter-fields;
     callback awesomebar-open-requested();
     callback workspace-refresh-clicked();
     callback workspace-logout-clicked();
@@ -524,7 +663,7 @@ export component AppWindow inherits Window {
     callback report-sort-column(int);
     callback report-builder-page-changed(int);
     callback report-builder-load-more();
-    callback report-builder-group-chosen(string);
+    callback report-builder-group-chosen(int, int, int);
     callback report-filter-link-chosen(string, string);
     callback report-cell-link-clicked(string, string);
     callback report-visible-rows(int, int);
@@ -535,12 +674,22 @@ export component AppWindow inherits Window {
     callback link-popup-option-selected(string);
     callback link-popup-dismissed();
     callback link-popup-create-requested();
+    callback update-items-select(int);
+    callback update-items-add();
+    callback update-items-delete();
+    callback update-items-edit(string, string);
+    callback update-items-search(string, string);
+    callback update-items-submit(bool);
+    callback update-items-close();
     callback quick-entry-field-edited(string, string);
+    callback stock-selector-field-committed(string);
     callback quick-entry-link-search-requested(string, string);
     callback quick-entry-save-clicked();
     callback quick-entry-edit-full-form-clicked();
     callback quick-entry-cancelled();
     callback child-modal-field-edited(string, string);
+    callback child-modal-field-accepted(string, string);
+    callback child-modal-field-committed(string, string);
     callback child-modal-link-search-requested(string, string);
     callback child-modal-add-row-clicked();
     callback child-modal-delete-row-clicked();
@@ -568,7 +717,8 @@ export component AppWindow inherits Window {
     callback kanban-add-clicked(string);
     callback kanban-board-selected(string);
     callback kanban-card-opened(string);
-    callback kanban-card-moved(string, string, string);
+    callback kanban-card-moved(string, string, string, float);
+    callback kanban-card-positioned(int, int, float);
     callback kanban-refresh-clicked();
     callback calendar-prev-period();
     callback calendar-next-period();
@@ -618,7 +768,7 @@ export component AppWindow inherits Window {
     callback invoice-back-to-list();
 
     property <bool> desk-shortcuts: root.current-screen >= 5 && root.current-screen != 8;
-    property <bool> desk-modal-open: root.startup-connecting || root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open;
+    property <bool> desk-modal-open: (root.current-screen == 9 && root.workspace-chart-filter-title != "") || root.chart-dialog-open || root.report-dashboard-dialog != "" || root.frappe-group-editor-open || root.startup-connecting || root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open || root.frappe-message-open || root.purchase-return-prompt-open || root.unreconcile-open || root.update-items-open || root.payment-schedule-dialog-open || root.item-opening-stock-open || root.item-valuation-cancel-value != "" || root.customer-credit-open || root.item-stock-dialog-open || root.delivery-date-dialog-open;
     property <bool> desk-new-available: root.current-screen == 5 || root.current-screen == 6
         || root.current-screen == 7 || root.current-screen == 12 || root.current-screen == 13;
 
@@ -638,8 +788,12 @@ export component AppWindow inherits Window {
             if event.text == Key.Escape {
                 if root.awesomebar-open { root.awesomebar-close-requested(); return accept; }
                 if root.link-popup-open { root.link-popup-dismissed(); return accept; }
+                if root.frappe-source-direct { root.frappe-source-event("close", "", ""); return accept; }
+                if root.request-transit-open { root.request-transit-event("close", ""); return accept; }
+                if root.procurement-dialog-open && !root.procurement-dialog-busy { root.procurement-event("close", "", ""); return accept; }
                 if root.comment-panel-open { root.comment-panel-open = false; return accept; }
             }
+            if root.frappe-source-direct { return reject; }
             if !event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
             if event.modifiers.shift {
                 if !root.awesomebar-open && (event.text == "r" || event.text == "R") {
@@ -802,6 +956,11 @@ export component AppWindow inherits Window {
         row-count: root.frappe-list-row-count;
         visible-rows(first, size) => { root.frappe-list-visible-rows(first, size); }
         filters: root.frappe-filter-fields;
+        group-fields: root.frappe-group-fields;
+        group-options: root.frappe-group-options;
+        group-search-available: root.frappe-group-source-options.length > 0;
+        open-group-field: root.frappe-open-group-field;
+        group-options-loading: root.frappe-group-options-loading;
         applied-filters: root.frappe-applied-filters;
         filter-choices: root.frappe-list-filter-choices;
         filter-labels: root.frappe-list-filter-labels;
@@ -822,6 +981,9 @@ export component AppWindow inherits Window {
         nav-selected(index) => { root.frappe-nav-selected(index); }
         filter-edited(text) => { root.frappe-filter-edited(text); }
         filter-field-edited(key, text) => { root.frappe-filter-field-edited(key, text); }
+        group-opened(field) => { root.frappe-group-opened(field); }
+        group-search-edited(text) => { root.frappe-group-search-edited(text); }
+        group-option-selected(field, value) => { root.frappe-group-option-selected(field, value); }
         clear-filters => { root.frappe-clear-filters(); }
         change-sort(field) => { root.frappe-change-sort(field); }
         sort-column(index) => { root.frappe-sort-column(index); }
@@ -875,12 +1037,25 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 6: FrappeFormView {
+        pending-payment-amount-edit <=> root.pending-payment-amount-edit;
         actions: root.frappe-form-actions;
         custom-buttons: root.frappe-form-custom-buttons;
         view-actions: root.frappe-form-view-actions;
         create-actions: root.frappe-form-create-actions;
         grouped-actions: root.frappe-form-grouped-actions;
+        status-actions: root.frappe-form-status-actions;
         source-actions: root.frappe-form-source-actions;
+        source-type <=> root.frappe-source-type;
+        source-direct: root.frappe-source-direct;
+        source-fields: root.frappe-source-fields;
+        source-rows: root.frappe-source-rows;
+        source-more: root.frappe-source-more;
+        source-filter-open: root.frappe-source-filter-open;
+        source-filter-fields: root.frappe-source-filter-fields;
+        source-custom-filters: root.frappe-source-custom-filters;
+        source-child-type: root.frappe-source-child-type;
+        source-can-merge-taxes: root.frappe-source-can-merge-taxes;
+        source-event(action, key, value) => { root.frappe-source-event(action, key, value); }
         create-primary: root.frappe-form-create-primary;
         new-document: root.frappe-form-new;
         single-doctype: root.frappe-form-single;
@@ -921,6 +1096,7 @@ export component AppWindow inherits Window {
         section-breaks: root.frappe-section-breaks;
         sections: root.frappe-form-sections;
         fields: root.frappe-form-fields;
+        focus-field: root.frappe-focus-field;
         description-blocks: root.frappe-description-blocks;
         child-tables: root.frappe-child-tables;
         child-columns: root.frappe-child-columns;
@@ -939,6 +1115,7 @@ export component AppWindow inherits Window {
         show-avatar: root.frappe-show-avatar;
         show-submit-banner: root.frappe-show-submit-banner;
         banner-text: root.frappe-banner-text;
+        reconciliation-job: root.frappe-reconciliation-job;
         tags: root.frappe-form-tags;
         comment-draft <=> root.frappe-comment-draft;
         collaboration-actions-enabled: true;
@@ -947,6 +1124,9 @@ export component AppWindow inherits Window {
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;
         panels: root.frappe-form-panels;
+        party-item-rule-search-y: root.frappe-party-item-rule-search-y;
+        party-item-rule-query: root.frappe-party-item-rule-query;
+        party-item-rule-search(query) => { root.frappe-party-item-rule-search(query); }
         avatar-image: root.frappe-form-avatar-image;
         has-avatar-image: root.frappe-form-has-avatar-image;
         modified-by: root.frappe-form-modified-by;
@@ -964,6 +1144,8 @@ export component AppWindow inherits Window {
         }
         dashboard-link(target, field, report) => { root.frappe-dashboard-link(target, field, report); }
         dashboard-create(target, field) => { root.frappe-dashboard-create(target, field); }
+        party-overview-changed(field, value) => { root.frappe-party-overview-changed(field, value); }
+        party-card-action(target, record, action) => { root.party-card-action(target, record, action); }
         primary-action => { root.frappe-primary-action(); }
         previous-document => { root.frappe-previous-document(); }
         next-document => { root.frappe-next-document(); }
@@ -975,6 +1157,11 @@ export component AppWindow inherits Window {
         grid-add(key) => { root.frappe-grid-add(key); }
         grid-open(key, row) => { root.frappe-grid-open(key, row); }
         grid-edit(table, row, field, value) => { root.frappe-grid-edit(table, row, field, value); }
+        grid-link-search(table, row, field, anchor-x, anchor-y) => {
+            root.link-popup-anchor-x = anchor-x;
+            root.link-popup-anchor-y = anchor-y;
+            root.frappe-grid-link-search(table, row, field);
+        }
         grid-move(table, row, offset) => { root.frappe-grid-move(table, row, offset); }
         grid-select(table, row, selected) => { root.frappe-grid-select(table, row, selected); }
         grid-delete-selected(table) => { root.frappe-grid-delete-selected(table); }
@@ -1055,7 +1242,8 @@ export component AppWindow inherits Window {
         shortcut-clicked(index, t, to, dv) => { root.workspace-shortcut-clicked(index, t, to, dv); }
         number-card-clicked(name, dt) => { root.workspace-number-card-clicked(name, dt); }
         link-clicked(t, to, options) => { root.workspace-link-clicked(t, to, options); }
-        chart-clicked(name) => { root.workspace-chart-clicked(name); }
+        chart-clicked(name, source) => { root.workspace-chart-clicked(name, source); }
+        chart-filters(name) => { root.workspace-chart-filters(name); }
         refresh-clicked => { root.workspace-refresh-clicked(); }
     }
 
@@ -1070,6 +1258,7 @@ export component AppWindow inherits Window {
         module-title: root.report-module-title;
         report-name: root.report-name;
         report-type: root.report-type;
+        uses-local-excel: root.report-uses-local-excel;
         meta-subtitle: root.report-meta-subtitle;
         is-loading: root.report-is-loading;
         error-message: root.report-error-message;
@@ -1082,8 +1271,9 @@ export component AppWindow inherits Window {
         builder-doctype: root.report-builder-doctype;
         builder-sort-label: root.report-builder-sort-label;
         builder-filter-count: root.report-builder-filter-count;
+        grouping: root.report-builder-grouping;
         add-clicked => { root.frappe-add-clicked(); }
-        group-chosen(field) => { root.report-builder-group-chosen(field); }
+        group-chosen(field, function, number) => { root.report-builder-group-chosen(field, function, number); }
         builder-page-size: root.report-builder-page-size;
         builder-has-more: root.report-builder-has-more;
         builder-page-changed(size) => { root.report-builder-page-changed(size); }
@@ -1094,6 +1284,12 @@ export component AppWindow inherits Window {
         filter-choice-key: root.report-filter-choice-key;
         filter-choices: root.report-filter-choices;
         summary-cards: root.report-summary-cards;
+        chart: root.report-chart;
+        can-set-chart: root.report-can-set-chart;
+        can-create-card: root.report-can-create-card;
+        has-dashboard-chart: root.report-has-dashboard-chart;
+        add-to-dashboard(card) => { root.open-report-dashboard(card); }
+        edit-chart => { root.edit-report-chart(); }
         columns: root.report-columns;
         rows: root.report-rows;
         cells: root.report-cells;
@@ -1164,7 +1360,8 @@ export component AppWindow inherits Window {
         view-selected(v) => { root.frappe-view-selected(v); }
         board-selected(b) => { root.kanban-board-selected(b); }
         card-opened(name) => { root.kanban-card-opened(name); }
-        card-moved(name, from-col, to-col) => { root.kanban-card-moved(name, from-col, to-col); }
+        card-moved(name, from-col, to-col, y) => { root.kanban-card-moved(name, from-col, to-col, y); }
+        card-positioned(lane, card, midpoint) => { root.kanban-card-positioned(lane, card, midpoint); }
         refresh-clicked => { root.kanban-refresh-clicked(); }
         filter-changed(key, text) => { root.kanban-filter-changed(key, text); }
         add-clicked(column) => { root.kanban-add-clicked(column); }
@@ -1281,7 +1478,7 @@ export component AppWindow inherits Window {
         desk-sidebar-dock: root.desk-sidebar-dock;
         desk-sidebar-apps: root.desk-sidebar-apps;
         desk-sidebar-app-selected(path) => { root.desk-sidebar-app-selected(path); }
-        desk-sidebar-module-selected(name) => { root.desk-sidebar-module-selected(name); }
+        desk-sidebar-module-selected(name, link-type, link-to) => { root.desk-sidebar-module-selected(name, link-type, link-to); }
         desk-sidebar-row-selected(index, expanded) => { root.desk-sidebar-row-selected(index, expanded); }
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
@@ -1345,15 +1542,82 @@ export component AppWindow inherits Window {
         closed => { root.view-error-closed(); }
     }
 
+    if root.frappe-group-editor-open: FrappeGroupFieldEditor {
+        width: parent.width; height: parent.height;
+        choices: root.frappe-group-editor-matches;
+        saving: root.frappe-group-editor-saving;
+        error-message: root.frappe-group-editor-error;
+        search(text) => { root.frappe-group-editor-search(text); }
+        toggle(key, checked) => { root.frappe-group-editor-toggle(key, checked); }
+        save => { root.frappe-group-editor-save(); }
+        close => {
+            root.frappe-group-editor-open = false;
+            root.focus-desk-shortcuts();
+        }
+    }
+
     // Shard 3 Modal Overlays
+    if root.workspace-chart-filter-title != "" && root.current-screen == 9: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height; open: true;
+        title: root.workspace-chart-filter-title;
+        error-message: root.workspace-chart-filter-error;
+        fields: root.workspace-chart-filter-fields;
+        primary-label: "Set"; selection-dialog: true;
+        field-edited(key, value) => { root.workspace-chart-filter-edit(key, value); }
+        save-clicked => { root.workspace-chart-filter-save(); }
+        cancelled => { root.workspace-chart-filter-close(); }
+    }
+
+    if root.chart-dialog-open && root.current-screen == 10: ReportChartDialog {
+        width: parent.width; height: parent.height;
+        labels: root.chart-dialog-labels;
+        numbers: root.chart-dialog-numbers;
+        kinds: root.chart-dialog-kinds;
+        axes: root.chart-dialog-axes;
+        preview: root.chart-dialog-preview;
+        error: root.chart-dialog-error;
+        label-index: root.chart-dialog-label-index;
+        kind-index: root.chart-dialog-kind-index;
+        edit-axis(row, index, color) => { root.edit-report-chart-axis(row, index, color); }
+        change-rows(row) => { root.change-report-chart-rows(row); }
+        apply(x, kind, preview) => { root.apply-report-chart(x, kind, preview); }
+        close => { root.chart-dialog-open = false; }
+        add-to-dashboard => { root.chart-dialog-open = false; root.open-report-dashboard(false); }
+    }
+
+    if root.report-dashboard-dialog != "" && root.current-screen == 10: ReportDashboardDialog {
+        width: parent.width; height: parent.height;
+        card: root.report-dashboard-dialog == "Card";
+        numbers: root.chart-dialog-numbers;
+        functions: root.report-dashboard-functions;
+        dashboards: root.report-dashboard-choices;
+        error: root.report-dashboard-error;
+        search(query) => { root.search-report-dashboard(query); }
+        save(name, dashboard, field, operation) => { root.save-report-dashboard(name, dashboard, field, operation); }
+        close => { root.report-dashboard-dialog = ""; }
+    }
+
     if root.quick-entry-open: FrappeQuickEntryDialog {
         width: parent.width; height: parent.height;
         open: root.quick-entry-open;
         doctype: root.quick-entry-doctype;
+        property <bool> exchange-account: root.payment-outstanding-action == "Please Specify Account";
+        stock-selector: root.quick-entry-doctype == "Add Serial / Batch Bundle";
+        title: root.quick-entry-prompt-title != "" ? root.quick-entry-prompt-title
+            : self.stock-selector ? root.quick-entry-doctype : self.exchange-account ? root.payment-outstanding-action : root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
+        primary-label: root.quick-entry-prompt-action != "" ? root.quick-entry-prompt-action
+            : self.stock-selector ? root.quick-entry-doctype : self.exchange-account ? "Submit" : root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
+        primary-enabled: root.quick-entry-prompt-action != "Create Variants";
+        selection-dialog: root.payment-outstanding-action != "" || root.quick-entry-prompt-title != "";
+        alternate-items: root.quick-entry-doctype == "Select Alternate Item";
+        secondary-label: root.quick-entry-doctype == "Map Raw Materials to Finished Goods" ? "Auto Assign"
+            : self.selection-dialog && !self.stock-selector ? "" : "Edit Full Form";
         fields: root.quick-entry-fields;
+        description: root.quick-entry-prompt-title == "Select Attribute Values" ? "Select at least one attribute value." : "";
         error-message: root.quick-entry-error;
         busy: root.quick-entry-busy;
         field-edited(k, v) => { root.quick-entry-field-edited(k, v); }
+        field-committed(k) => { if self.stock-selector { root.stock-selector-field-committed(k); } }
         link-search-requested(k, dt) => { root.quick-entry-link-search-requested(k, dt); }
         save-clicked => { root.quick-entry-save-clicked(); }
         edit-full-form-clicked => { root.quick-entry-edit-full-form-clicked(); }
@@ -1367,8 +1631,13 @@ export component AppWindow inherits Window {
         row-index: root.child-modal-row-index;
         total-rows: root.child-modal-total-rows;
         fields: root.child-modal-fields;
-        read-only: root.child-modal-read-only;
+        read-only: root.child-modal-read-only || (root.frappe-form-busy
+            && (root.frappe-document-doctype == "Stock Entry" || root.frappe-document-doctype == "Journal Entry"
+                || (root.frappe-document-doctype == "Item"
+                    && !(root.child-modal-table == "uoms" && root.item-uom-lookup-pending))));
         field-edited(k, v) => { root.child-modal-field-edited(k, v); }
+        field-accepted(k, v) => { root.child-modal-field-accepted(k, v); }
+        field-committed(k, v) => { root.child-modal-field-committed(k, v); }
         link-search-requested(k, dt) => { root.child-modal-link-search-requested(k, dt); }
         add-row-clicked => { root.child-modal-add-row-clicked(); }
         delete-row-clicked => { root.child-modal-delete-row-clicked(); }
@@ -1379,8 +1648,93 @@ export component AppWindow inherits Window {
         closed => { root.child-modal-closed(); }
     }
 
+    if root.unreconcile-open: UnreconcileDialog {
+        width: parent.width; height: parent.height;
+        rows: root.unreconcile-rows;
+        all-checked: root.unreconcile-all-checked;
+        event(action, index) => { root.unreconcile-event(action, index); }
+    }
+    if root.update-items-open: UpdateItemsDialog {
+        width: parent.width; height: parent.height;
+        rows: root.update-items-rows;
+        fields: root.update-items-fields;
+        row-index: root.update-items-row;
+        select-row(index) => { root.update-items-select(index); }
+        add-row => { root.update-items-add(); }
+        delete-row => { root.update-items-delete(); }
+        edit-field(key, value) => { root.update-items-edit(key, value); }
+        search-field(key, target) => { root.update-items-search(key, target); }
+        submit => { root.update-items-submit(false); }
+        closed => { root.update-items-close(); }
+    }
+    if root.update-items-confirm: FrappeConfirmDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Confirm";
+        message: "The reserved stock will be released when you update items. Are you certain you wish to proceed?";
+        confirm-label: "Yes";
+        cancel-label: "No";
+        confirmed(kind) => { root.update-items-submit(true); }
+        cancelled => { root.update-items-confirm = false; }
+    }
+
+    if root.frappe-source-direct: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: root.frappe-source-type == "Timesheet" ? "Fetch Timesheet" : root.frappe-source-type == "Product Bundle"
+            ? "Get Items from Product Bundle" : "Get Items from BOM";
+        primary-label: root.frappe-source-type == "Timesheet" ? "Get Timesheets"
+            : root.frappe-doctype-title == "Stock Entry" ? "Get Items from BOM" : "Get Items";
+        selection-dialog: true;
+        busy: root.frappe-form-busy;
+        fields: root.frappe-source-fields;
+        field-edited(key, value) => { root.frappe-source-event("filter", key, value); }
+        link-search-requested(key, target) => { root.frappe-source-event("link", key, ""); }
+        save-clicked => { root.frappe-source-event("submit", "", ""); }
+        cancelled => { root.frappe-source-event("close", "", ""); }
+    }
+
+    if root.request-transit-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "In Transit Transfer";
+        primary-label: "Create Stock Entry";
+        selection-dialog: true;
+        fields: root.request-transit-fields;
+        field-edited(key, value) => { root.request-transit-event("edit", value); }
+        link-search-requested(key, target) => { root.request-transit-event("lookup", ""); }
+        save-clicked => { root.request-transit-event("submit", ""); }
+        cancelled => { root.request-transit-event("close", ""); }
+    }
+    if root.item-stock-dialog-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: root.item-stock-dialog-title;
+        primary-label: "Create Stock Entry";
+        selection-dialog: true;
+        fields: root.item-stock-dialog-fields;
+        error-message: root.item-stock-dialog-error;
+        busy: root.frappe-form-busy;
+        field-edited(key, value) => { root.item-stock-dialog-edit(key, value); }
+        link-search-requested(key, target) => { root.item-stock-dialog-search(key); }
+        save-clicked => { root.item-stock-dialog-save(); }
+        cancelled => { if !root.frappe-form-busy { root.item-stock-dialog-open = false; } }
+    }
+    if root.procurement-dialog-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: root.procurement-dialog-title;
+        primary-label: "Create Purchase Order";
+        selection-dialog: true;
+        busy: root.procurement-dialog-busy;
+        fields: root.procurement-dialog-fields;
+        field-edited(key, value) => { if !self.busy { root.procurement-event("edit", key, value); } }
+        link-search-requested(key, target) => { if !self.busy { root.procurement-event("lookup", key, ""); } }
+        save-clicked => { root.procurement-event("submit", "", ""); }
+        cancelled => { if !self.busy { root.procurement-event("close", "", ""); } }
+    }
     if root.link-popup-open: FrappeLinkAutocompletePopup {
-        property <bool> centered: root.quick-entry-open || root.child-modal-open;
+        property <bool> centered: root.quick-entry-open || root.child-modal-open || root.update-items-open || root.frappe-source-type != "" || root.item-stock-dialog-open || root.request-transit-open || root.procurement-dialog-open;
         x: self.centered ? (parent.width - self.width) / 2 : clamp(root.link-popup-anchor-x, 8px, parent.width - self.width - 8px);
         y: self.centered ? max(16px, (parent.height - self.height) / 2)
             : (root.link-popup-anchor-y + self.height < parent.height
@@ -1395,8 +1749,79 @@ export component AppWindow inherits Window {
         query-edited(q) => { root.link-popup-query-edited(q); }
         option-selected(v) => { root.link-popup-option-selected(v); }
         allow-create: root.link-popup-allow-create;
+        allow-clear: root.link-popup-allow-clear;
         create-requested => { root.link-popup-create-requested(); }
         dismissed => { root.link-popup-dismissed(); }
+    }
+
+    if root.payment-schedule-dialog-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Select Payment Schedule";
+        primary-label: "Create Payment Request";
+        selection-dialog: true;
+        fields: root.payment-schedule-fields;
+        field-edited(key, value) => { root.payment-schedule-toggled(key, value == "1"); }
+        save-clicked => { root.payment-schedule-confirmed(); }
+        cancelled => { root.payment-schedule-cancelled(); }
+    }
+    if root.delivery-date-dialog-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Select Items based on Delivery Date";
+        primary-label: "Select";
+        selection-dialog: true;
+        fields: root.delivery-date-fields;
+        field-edited(key, value) => { root.delivery-date-toggled(key, value == "1"); }
+        save-clicked => { root.delivery-date-confirmed(); }
+        cancelled => { root.delivery-date-dialog-open = false; }
+    }
+    if root.purchase-return-prompt-open: FrappeConfirmDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Return Qty";
+        check-label: "Return Qty from Rejected Warehouse";
+        checked: true;
+        confirm-label: "Make Return Entry";
+        destructive: false;
+        confirmed => { root.purchase-return-decided(self.checked); }
+        cancelled => { root.purchase-return-prompt-open = false; }
+    }
+
+    if root.item-valuation-cancel-value != "": FrappeConfirmDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Change Valuation Method";
+        message: "Changing the valuation method to Moving Average will affect new transactions. Backdated entries can cause earlier FIFO entries to be reposted and change closing balances.\n\nYou cannot switch this item back to FIFO afterward.\n\nDo you want to change valuation method?";
+        confirm-label: "Yes";
+        cancel-label: "No";
+        destructive: false;
+        confirmed => { root.item-valuation-decided(true); }
+        cancelled => { root.item-valuation-decided(false); }
+    }
+    if root.item-opening-stock-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Add Opening Stock";
+        fields: root.item-opening-stock-fields;
+        error-message: root.item-opening-stock-error;
+        busy: root.frappe-form-busy;
+        field-edited(key, value) => { root.item-opening-stock-edited(key, value); }
+        edit-full-form-clicked => { root.item-opening-stock-full(); }
+        save-clicked => { root.item-opening-stock-save(); }
+        cancelled => { if !root.frappe-form-busy { root.item-opening-stock-open = false; } }
+    }
+    if root.customer-credit-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Set Credit Limit";
+        description: "Applies to " + root.customer-credit-company + ". Set to 0 to use the Customer Group or Company credit limit, if set.";
+        selection-dialog: true;
+        fields: root.customer-credit-fields;
+        error-message: root.customer-credit-error;
+        field-edited(key, value) => { root.customer-credit-edited(key, value); }
+        save-clicked => { root.customer-credit-save(); }
+        cancelled => { root.customer-credit-open = false; }
     }
 
     if root.confirm-dialog-open: FrappeConfirmDialog {
@@ -1411,6 +1836,25 @@ export component AppWindow inherits Window {
         busy: root.confirm-dialog-busy;
         confirmed(kind) => { root.confirm-dialog-confirmed(kind); }
         cancelled => { root.confirm-dialog-cancelled(); }
+    }
+
+    FrappeMessageDialog {
+        width: parent.width; height: parent.height;
+        open <=> root.frappe-message-open;
+        title: root.frappe-message-title;
+        message: root.frappe-message-text;
+        links: root.created-order-names;
+        link-picked(name) => { root.created-order-picked(name); }
+        action-label: root.report-dashboard-link;
+        action => {
+            root.go-to-report-dashboard(root.report-dashboard-link);
+            root.report-dashboard-link = "";
+        }
+        closed => {
+            root.report-dashboard-link = "";
+            root.created-order-doctype = "";
+            root.created-order-names = [];
+        }
     }
 
     if shell-chrome.visible && root.notifications-open: Rectangle {

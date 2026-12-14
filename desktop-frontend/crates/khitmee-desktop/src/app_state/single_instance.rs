@@ -287,14 +287,21 @@ mod windows_imp {
 
     pub fn forward_to_existing(pipe_name: &str, route: Option<&str>) -> io::Result<()> {
         let pipe_name_wide = wide(pipe_name);
-        let client = match open_client(&pipe_name_wide) {
-            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
-                if unsafe { WaitNamedPipeW(pipe_name_wide.as_ptr(), CONNECT_WAIT_MS) } == 0 {
-                    return Err(last_error());
+        let connect_deadline = Instant::now() + Duration::from_millis(u64::from(CONNECT_WAIT_MS));
+        let client = loop {
+            match open_client(&pipe_name_wide) {
+                Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                    let remaining = connect_deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(error);
+                    }
+                    let wait_ms = u32::try_from(remaining.as_millis()).unwrap_or(CONNECT_WAIT_MS).max(1);
+                    if unsafe { WaitNamedPipeW(pipe_name_wide.as_ptr(), wait_ms) } == 0 {
+                        return Err(last_error());
+                    }
                 }
-                open_client(&pipe_name_wide)?
+                result => break result?,
             }
-            result => result?,
         };
         let bytes = route.unwrap_or("\n").as_bytes();
         let mut primary_pid = 0;

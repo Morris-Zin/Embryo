@@ -1,0 +1,500 @@
+{
+  "schema": "edge-wave3-transfer-native/v1",
+  "generated_at_utc": "2026-12-12T18:16:28Z",
+  "result": "pass",
+  "branch": "t3/w3-transfer-native",
+  "base": {
+    "ref": "perf/edge-wave2",
+    "commit": "7966264e35ed21145839993a892dfa70a1c69943"
+  },
+  "head_before_receipt_commit": "a6702aa17845260e8bf97c0fc3994e018e28be7c",
+  "adr": "docs/adr/0018-material-transfer-adjustment-against-nondeterminism.md",
+  "decision": "ADR-0018 owner-approved option B: deterministic Edge source-account counterpart plus a narrow comparator equivalence class",
+  "implementation_commits": [
+    {
+      "sha": "0b6f8c1140d79f92c9ffcc9a2eb8539b2c4bb4a6",
+      "subject": "Resolve warehouse stock accounts like ERPNext"
+    },
+    {
+      "sha": "fd5ba558a5b41793a4cfd7a75bfe0ab3a012ad29",
+      "subject": "Post proven transfer adjustments natively"
+    },
+    {
+      "sha": "fa5d51022dd64d47127b773d48b11d6f22ae578b",
+      "subject": "Validate transfer adjustment counterpart equivalence"
+    },
+    {
+      "sha": "a6702aa17845260e8bf97c0fc3994e018e28be7c",
+      "subject": "Accept narrow transfer counterpart equivalence"
+    }
+  ],
+  "guard_gap": {
+    "finding": "Edge previously resolved only the warehouse account or company default. ERPNext also inherits the nearest parent warehouse account, and item-wise inventory accounting can select item-level accounts.",
+    "change": "resolve_warehouse_account now uses the warehouse account when present, walks same-company parent warehouses with cycle protection, and then uses the company default inventory account. Missing parents, cycles, cross-company ancestry, and enabled item-wise inventory accounting fail closed.",
+    "affected_paths": [
+      "native sale stock GL",
+      "native Material Transfer stock GL"
+    ],
+    "primary_code": "backend-rust/crates/khitmee-core/src/gate.rs:909",
+    "tests": [
+      "sale_stock_account_inherits_nearest_parent_warehouse_account",
+      "warehouse_account_resolution_fails_closed_on_cycle_or_missing_parent",
+      "item_wise_inventory_accounting_fails_closed_for_sale_and_transfer"
+    ]
+  },
+  "native_transfer_change": {
+    "code": "backend-rust/crates/khitmee-core/src/gl_ple.rs:657",
+    "deterministic_counterpart": "source warehouse stock account",
+    "shape_guard": "exactly one source credit row, one target debit row, and one separate nonzero single-sided stock-adjustment row with distinct source/target/adjustment accounts; adjustment against already resolved to source account",
+    "fallbacks_retained": [
+      "account collisions",
+      "ambiguous warehouse account mappings",
+      "extra costs",
+      "split accounting dimensions",
+      "unexpected GL rows",
+      "any shape outside the proven contract"
+    ],
+    "tests": [
+      "credit and debit residual signs",
+      "same-account transfer",
+      "zero residual transfer",
+      "account collision",
+      "unexpected extra row"
+    ]
+  },
+  "comparator_rule": {
+    "code": "tools/rust_oracle_diff.py:705",
+    "accepted_field": "tabGL Entry.against on the separate nonzero company Stock Adjustment residual row only",
+    "accepted_values": [
+      "source warehouse stock account",
+      "target warehouse stock account"
+    ],
+    "required_conditions": [
+      "submitted direct Material Transfer",
+      "single source/target warehouse pair on header and all detail rows",
+      "two verified distinct resolved stock accounts",
+      "item-wise inventory accounting disabled",
+      "exactly one source-account credit row, one target-account debit row, and one separate nonzero stock-adjustment row",
+      "no additional GL rows",
+      "raw against independently validated on both sides before normalized copies are sorted or compared"
+    ],
+    "exactly_preserved": [
+      "every other field",
+      "every other row",
+      "row counts",
+      "balance checks",
+      "SLE/Bin/PLE/series/idempotency/HTTP comparisons"
+    ],
+    "audit_marker": "against_equivalence",
+    "negative_tests": [
+      "wrong counterpart",
+      "wrong amount",
+      "wrong account",
+      "wrong cost center",
+      "wrong row count",
+      "unrelated voucher type"
+    ]
+  },
+  "offline_gates": {
+    "focused_tests_before_live": {
+      "rust_lib": "46/46 passed",
+      "oracle_vectors": "4/4 passed",
+      "comparator_python": "22/22 passed"
+    },
+    "fast_check": {
+      "command": "python tools/khitmee_dev.py fast-check",
+      "exit_code": 0,
+      "passed_gates": [
+        "autoloop_lint",
+        "bash",
+        "compose",
+        "guardrails",
+        "javascript",
+        "knip",
+        "python",
+        "ruff_and_dev_deps",
+        "zizmor_workflows"
+      ],
+      "elapsed_s": 38.54,
+      "artifact": "docs/verification/raw/edge-wave3-transfer-native/fast-check.stdout.txt",
+      "tree_note": "run after all code and raw evidence files; only this data-only receipt JSON was added afterward"
+    },
+    "cargo_release_workspace": {
+      "command": "docker run --rm -v <repo>/backend-rust:/work -v khitmee-cargo-registry:/usr/local/cargo/registry -v khitmee-w3-transfer-test-target:/target -w /work -e CARGO_BUILD_JOBS=1 khitmee-rust-builder:local bash -lc \"CARGO_TARGET_DIR=/target /usr/local/cargo/bin/cargo test --locked --release --workspace\"",
+      "exit_code": 0,
+      "result_lines": 13,
+      "passed": 165,
+      "failed": 0,
+      "ignored": 7,
+      "artifact": "docs/verification/raw/edge-wave3-transfer-native/cargo-test-release.stdout.txt",
+      "target_volume": "khitmee-w3-transfer-test-target (removed after use)",
+      "cargo_build_jobs": 1
+    }
+  },
+  "private_edge_binaries": {
+    "candidate": {
+      "sha256": "f20ce682342f4eeb0e4e4da59efc0d2e28aadfd4180fe12fc9553f72002e123c",
+      "size_bytes": 8026928,
+      "source_branch": "t3/w3-transfer-native",
+      "effective_source_commit": "a6702aa17845260e8bf97c0fc3994e018e28be7c",
+      "container_verified_sha256": "f20ce682342f4eeb0e4e4da59efc0d2e28aadfd4180fe12fc9553f72002e123c"
+    },
+    "wave2_baseline": {
+      "sha256": "731710364edad12b9da4642634d688922224fa755da1185617f86e5e6f1170a5",
+      "size_bytes": 8019104,
+      "source_commit": "7966264e35ed21145839993a892dfa70a1c69943",
+      "container_verified_sha256": "731710364edad12b9da4642634d688922224fa755da1185617f86e5e6f1170a5"
+    },
+    "build_constraints": [
+      "CARGO_BUILD_JOBS=1",
+      "private Cargo target volumes seeded from edge-wave2-rust-target",
+      "python:3.12-slim runtime containers with memory 128m",
+      "KHITMEE_DB_POOL_MAX=2"
+    ]
+  },
+  "live_rollback_differential": {
+    "script": "docs/verification/raw/edge-wave3-transfer-native/live_wave3.sh",
+    "command_template": "python tools/rust_oracle_diff.py --mode rollback --sections voucher --sizes 3 --transfer-lines <lines> --seed <seed> --edge-url http://w3-transfer-candidate:8088 --parity-token khitmee-local-parity --require-rust-handled --json-out <artifact>",
+    "seeds": [
+      42,
+      43,
+      44
+    ],
+    "transfer_lines": [
+      3,
+      20,
+      50,
+      200
+    ],
+    "rollback_only": true,
+    "require_rust_handled": true,
+    "db_pool_max": 2,
+    "runs": [
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s42-t20.json",
+        "seed": 42,
+        "transfer_lines": 20,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 0,
+        "persisted_writes": 0,
+        "elapsed_s": 8.168
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s42-t200.json",
+        "seed": 42,
+        "transfer_lines": 200,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 1,
+        "persisted_writes": 0,
+        "elapsed_s": 11.359
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s42-t3.json",
+        "seed": 42,
+        "transfer_lines": 3,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 0,
+        "persisted_writes": 0,
+        "elapsed_s": 3.993
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s42-t50.json",
+        "seed": 42,
+        "transfer_lines": 50,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 0,
+        "persisted_writes": 0,
+        "elapsed_s": 5.676
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s43-t20.json",
+        "seed": 43,
+        "transfer_lines": 20,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 1,
+        "persisted_writes": 0,
+        "elapsed_s": 5.277
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s43-t200.json",
+        "seed": 43,
+        "transfer_lines": 200,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 1,
+        "persisted_writes": 0,
+        "elapsed_s": 10.2
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s43-t3.json",
+        "seed": 43,
+        "transfer_lines": 3,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 1,
+        "persisted_writes": 0,
+        "elapsed_s": 4.568
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s43-t50.json",
+        "seed": 43,
+        "transfer_lines": 50,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 0,
+        "persisted_writes": 0,
+        "elapsed_s": 5.769
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s44-t20.json",
+        "seed": 44,
+        "transfer_lines": 20,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 1,
+        "persisted_writes": 0,
+        "elapsed_s": 4.72
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s44-t200.json",
+        "seed": 44,
+        "transfer_lines": 200,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 1,
+        "persisted_writes": 0,
+        "elapsed_s": 9.961
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s44-t3.json",
+        "seed": 44,
+        "transfer_lines": 3,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 1,
+        "persisted_writes": 0,
+        "elapsed_s": 4.193
+      },
+      {
+        "artifact": "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s44-t50.json",
+        "seed": 44,
+        "transfer_lines": 50,
+        "passed": true,
+        "cases": 4,
+        "execution_claim_counts": {
+          "native_match": 4
+        },
+        "transfer_case_passed": true,
+        "transfer_handled_by": "rust",
+        "transfer_diff_count": 0,
+        "against_equivalence_events": 1,
+        "persisted_writes": 0,
+        "elapsed_s": 5.549
+      }
+    ],
+    "totals": {
+      "runs": 12,
+      "voucher_cases": 48,
+      "native_match_cases": 48,
+      "direct_transfer_cases": 12,
+      "direct_transfer_rust": 12,
+      "direct_transfer_passed": 12,
+      "diff_count": 0,
+      "persisted_writes": 0,
+      "against_equivalence_events": 8,
+      "against_event_oracle_values": {
+        "same_as_rust_source": 3,
+        "opposite_warehouse_account": 5
+      }
+    },
+    "evidence_note": "Live adjustment-producing cases include both oracle counterpart outcomes: 3 matched the deterministic Rust source account and 5 chose the opposite warehouse account; all were accepted only through audited against_equivalence normalization."
+  },
+  "perf_parity_voucher": {
+    "command": "python tools/perf_parity.py --require-db --only voucher",
+    "artifact": "docs/verification/raw/edge-wave3-transfer-native/perf-parity-voucher.stdout.txt",
+    "passed": true,
+    "case_count": 4,
+    "differences": 0,
+    "commits": 0,
+    "persisted_writes": 0,
+    "section_elapsed_s": 3.688,
+    "total_elapsed_s": 5.894
+  },
+  "paired_abba_latency": {
+    "script": "docs/verification/raw/edge-wave3-transfer-native/measure_transfer_abba.py",
+    "artifact": "docs/verification/raw/edge-wave3-transfer-native/transfer-abba.json",
+    "pattern": "iteration-even ABBA, iteration-odd BAAB; each arm measured twice per iteration",
+    "timed_window_lock": "/tmp/khitmee-wave2-heavy.lock held only around the ABBA measurement container",
+    "fallback_latency_model": "wave2 guard prework + same-payload ERPNext rollback posting + median measured Edge proxy overhead",
+    "candidate_latency_model": "/internal/parity/submit_transfer native rollback including table snapshot serialization; an upper bound on production latency",
+    "methodological_note": "The fallback estimate omits backend HTTP/application overhead, while candidate internal parity latency includes rollback table-snapshot serialization; both choices make the reported Edge speedup a conservative lower bound.",
+    "failures": [],
+    "persisted_writes": 0,
+    "groups_by_line_count": {
+      "20": {
+        "abba_positions": [
+          0,
+          1,
+          2,
+          3,
+          0,
+          1,
+          2,
+          3
+        ],
+        "baseline_fallback_count": 8,
+        "candidate_native_count": 8,
+        "candidate_native_ms_max": 27.863275001436705,
+        "candidate_native_ms_median": 18.46968699919671,
+        "candidate_native_ms_min": 13.443312000163132,
+        "n_per_arm": 8,
+        "oracle_ms_median": 523.1774470003074,
+        "oracle_sql_count_median": 866.0,
+        "proxy_overhead_ms_median": 0.21630949959217105,
+        "speedup_vs_wave2_fallback": 28.716759955049376,
+        "wave2_fallback_estimated_ms_max": 569.340469501185,
+        "wave2_fallback_estimated_ms_median": 530.3895680008281,
+        "wave2_fallback_estimated_ms_min": 502.699284499613,
+        "wave2_guard_ms_median": 6.325974000901624
+      },
+      "200": {
+        "abba_positions": [
+          0,
+          1,
+          2,
+          3,
+          0,
+          1,
+          2,
+          3
+        ],
+        "baseline_fallback_count": 8,
+        "candidate_native_count": 8,
+        "candidate_native_ms_max": 154.5759580003505,
+        "candidate_native_ms_median": 135.0995820002936,
+        "candidate_native_ms_min": 85.50994399956835,
+        "n_per_arm": 8,
+        "oracle_ms_median": 4771.318129000974,
+        "oracle_sql_count_median": 7886.0,
+        "proxy_overhead_ms_median": 0.2352860001337831,
+        "speedup_vs_wave2_fallback": 35.68215014530154,
+        "wave2_fallback_estimated_ms_max": 5597.892439999669,
+        "wave2_fallback_estimated_ms_median": 4820.643569501954,
+        "wave2_fallback_estimated_ms_min": 4725.243735999356,
+        "wave2_guard_ms_median": 40.068999999675725
+      }
+    }
+  },
+  "cleanup": {
+    "completed": true,
+    "removed_containers": [
+      "khitmee-w3-transfer-edge-candidate",
+      "khitmee-w3-transfer-edge-wave2"
+    ],
+    "removed_volumes": [
+      "khitmee-w3-transfer-target",
+      "khitmee-w3-transfer-baseline-target",
+      "khitmee-w3-transfer-test-target"
+    ],
+    "removed_private_artifact_root": "/srv/khitmee-w3-transfer",
+    "shared_resources_not_removed": [
+      "khitmee-perf containers/volumes/network",
+      "khitmee-oracle containers",
+      "khitmee-erpnext containers",
+      "edge-wave2-rust-target",
+      "khitmee-cargo-registry"
+    ]
+  },
+  "raw_evidence": [
+    "docs/verification/raw/edge-wave3-transfer-native/build_baseline.sh",
+    "docs/verification/raw/edge-wave3-transfer-native/cargo-test-release.stdout.txt",
+    "docs/verification/raw/edge-wave3-transfer-native/fast-check.stdout.txt",
+    "docs/verification/raw/edge-wave3-transfer-native/live_wave3.sh",
+    "docs/verification/raw/edge-wave3-transfer-native/measure_transfer_abba.py",
+    "docs/verification/raw/edge-wave3-transfer-native/perf-parity-voucher.stdout.txt",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s42-t20.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s42-t200.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s42-t3.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s42-t50.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s43-t20.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s43-t200.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s43-t3.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s43-t50.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s44-t20.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s44-t200.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s44-t3.json",
+    "docs/verification/raw/edge-wave3-transfer-native/rust-oracle-diff-s44-t50.json",
+    "docs/verification/raw/edge-wave3-transfer-native/transfer-abba.json"
+  ]
+}

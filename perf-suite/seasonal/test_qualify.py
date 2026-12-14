@@ -1752,6 +1752,33 @@ class QualifyEntryPointTests(unittest.TestCase):
             self.assertEqual(result["verdict"], "NO-GO")
             self.assertIn("full-hour acceptance", " ".join(result["qualification_evidence_problems"]))
 
+    def test_radical_receipts_cannot_qualify_under_the_frozen_guest_envelope(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            for phase in ("before", "after"):
+                path = Path(td) / f"resource-proof-{phase}.json"
+                receipt = json.loads(path.read_bytes())
+                receipt.update(runtime_profile="radical-2gb", passed=True)
+                path.write_text(json.dumps(receipt))
+            result = module.decide(td, 0, "run-1", "acceptance")
+            self.assertTrue(result["workload_passed"])
+            self.assertFalse(result["qualified_passed"])
+            self.assertNotEqual(result["exit_code"], 0)
+            self.assertIn("radical-2gb", " ".join(result["qualification_evidence_problems"]))
+
+            # The high-rate diagnostic runner must emit a NO-GO receipt, not
+            # bail out in argparse or silently restrict the measured rate.
+            status = module.main([
+                "--artifact-dir", td, "--workload-exit", "0", "--run-id", "run-1",
+                "--seasonal-profile", "acceptance", "--steady-rate", "150",
+            ])
+            receipt = json.loads((Path(td) / "final-result.json").read_bytes())
+            self.assertEqual(receipt["requested_steady_rate"], 150)
+            self.assertFalse(receipt["qualified_passed"])
+            self.assertEqual(status, receipt["exit_code"])
+            self.assertNotEqual(status, 0)
+
     def test_postrun_resource_identity_restart_and_oom_delta_invalidates_qualification(self):
         module = self.decision_module()
         with tempfile.TemporaryDirectory() as td:

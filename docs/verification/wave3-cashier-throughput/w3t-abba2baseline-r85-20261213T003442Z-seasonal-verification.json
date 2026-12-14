@@ -1,0 +1,54 @@
+{
+  "background_posting": {
+    "defects": [],
+    "rows": []
+  },
+  "by_type": {
+    "purchase_invoice": {
+      "confirmed": 21,
+      "duplicates": 0,
+      "found": 21,
+      "missing": 0,
+      "started": 21,
+      "unknown": 0
+    },
+    "purchase_receipt": {
+      "confirmed": 21,
+      "duplicates": 0,
+      "found": 21,
+      "missing": 0,
+      "started": 21,
+      "unknown": 0
+    },
+    "sale": {
+      "confirmed": 362,
+      "duplicates": 0,
+      "found": 362,
+      "missing": 0,
+      "started": 362,
+      "unknown": 0
+    },
+    "transfer": {
+      "confirmed": 43,
+      "duplicates": 0,
+      "found": 43,
+      "missing": 0,
+      "started": 43,
+      "unknown": 0
+    }
+  },
+  "completed": 447,
+  "defects": [],
+  "k6_log_sha256": "6d8b56f5be5e72ea001b68b4815f3441dfb12edd1292952594e918518df38d86",
+  "lost_ack_observed": 4,
+  "passed": true,
+  "reconciled_completed": 2,
+  "rejected": 0,
+  "retried_completed": 4,
+  "run_id": "w3t-abba2baseline-r85-20261213T003442Z",
+  "run_prefix": "K6S-c5315c1c04-",
+  "started": 447,
+  "unknown": 0,
+  "verifier": "independent-direct-mariadb-readonly",
+  "warnings": []
+}

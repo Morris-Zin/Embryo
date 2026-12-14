@@ -280,7 +280,11 @@ pub(crate) fn frappe_matching_bracket_end(expression: &str, open: char, close: c
     None
 }
 
-pub(crate) fn frappe_array_values(expression: &str, doc: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
+fn frappe_array_values_with_parent(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> Option<Vec<serde_json::Value>> {
     let end = frappe_matching_bracket_end(expression, '[', ']')?;
     if end != expression.len() - 1 {
         return None;
@@ -291,11 +295,19 @@ pub(crate) fn frappe_array_values(expression: &str, doc: &serde_json::Value) -> 
     }
     Some(frappe_split_top_level(inner, ",")
         .into_iter()
-        .map(|part| frappe_condition_value(part, doc))
+        .map(|part| frappe_condition_value_with_parent(part, doc, parent))
         .collect())
 }
 
-pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Value) -> Option<serde_json::Value> {
+pub(crate) fn frappe_array_values(expression: &str, doc: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
+    frappe_array_values_with_parent(expression, doc, doc)
+}
+
+fn frappe_array_member_search_with_parent(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> Option<serde_json::Value> {
     let end = frappe_matching_bracket_end(expression, '[', ']')?;
     let inner = &expression[1..end];
     let values = if inner.trim().is_empty() {
@@ -303,13 +315,13 @@ pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Val
     } else {
         frappe_split_top_level(inner, ",")
             .into_iter()
-            .map(|part| frappe_condition_value(part, doc))
+            .map(|part| frappe_condition_value_with_parent(part, doc, parent))
             .collect::<Vec<_>>()
     };
     let suffix = &expression[end + 1..];
     for (method, returns_index) in [(".includes(", false), (".indexOf(", true)] {
         if let Some(argument) = suffix.strip_prefix(method).and_then(|value| value.strip_suffix(')')) {
-            let needle = frappe_condition_value(argument, doc);
+            let needle = frappe_condition_value_with_parent(argument, doc, parent);
             let position = values.iter().position(|value| frappe_condition_equal(value, &needle, false));
             return Some(if returns_index {
                 serde_json::json!(position.map(|index| index as i64).unwrap_or(-1))
@@ -321,7 +333,15 @@ pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Val
     None
 }
 
-pub(crate) fn frappe_condition_value(expression: &str, doc: &serde_json::Value) -> serde_json::Value {
+pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Value) -> Option<serde_json::Value> {
+    frappe_array_member_search_with_parent(expression, doc, doc)
+}
+
+fn frappe_condition_value_with_parent(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> serde_json::Value {
     let expression = frappe_strip_outer_parens(expression).trim().trim_end_matches(';').trim();
     if let Some(text) = expression.strip_prefix('\'').and_then(|value| value.strip_suffix('\''))
         .or_else(|| expression.strip_prefix('"').and_then(|value| value.strip_suffix('"')))
@@ -341,32 +361,57 @@ pub(crate) fn frappe_condition_value(expression: &str, doc: &serde_json::Value) 
         return serde_json::json!(number);
     }
     if expression.starts_with('[') {
-        if let Some(result) = frappe_array_member_search(expression, doc) {
+        if let Some(result) = frappe_array_member_search_with_parent(expression, doc, parent) {
             return result;
         }
-        if let Some(values) = frappe_array_values(expression, doc) {
+        if let Some(values) = frappe_array_values_with_parent(expression, doc, parent) {
             return serde_json::Value::Array(values);
         }
         return serde_json::Value::Null;
     }
-    let path = expression.strip_prefix("doc.").unwrap_or(expression);
+    if expression == "doc" {
+        return doc.clone();
+    }
+    if expression == "parent" {
+        return parent.clone();
+    }
+    let (path, root) = if let Some(path) = expression.strip_prefix("parent.") {
+        (path, parent)
+    } else if let Some(path) = expression.strip_prefix("parent?.") {
+        (path, parent)
+    } else if let Some(path) = expression.strip_prefix("doc.") {
+        (path, doc)
+    } else if let Some(path) = expression.strip_prefix("doc?.") {
+        (path, doc)
+    } else {
+        (expression, doc)
+    };
     if path.contains('(') || path.contains(')') || path.contains('[') || path.contains(']') {
         return serde_json::Value::Null;
     }
-    let mut value = doc.clone();
+    let mut value = std::borrow::Cow::Borrowed(root);
     for part in path.replace("?.", ".").split('.') {
-        if part == "length" {
-            let length = match &value {
+        value = if part == "length" {
+            let length = match value.as_ref() {
                 serde_json::Value::Array(items) => items.len(),
                 serde_json::Value::String(text) => text.chars().count(),
                 _ => 0,
             };
-            value = serde_json::json!(length);
+            std::borrow::Cow::Owned(serde_json::json!(length))
         } else {
-            value = value.get(part).cloned().unwrap_or(serde_json::Value::Null);
-        }
+            match value {
+                std::borrow::Cow::Borrowed(current) => current.get(part)
+                    .map_or(std::borrow::Cow::Owned(serde_json::Value::Null), std::borrow::Cow::Borrowed),
+                std::borrow::Cow::Owned(current) => std::borrow::Cow::Owned(
+                    current.get(part).cloned().unwrap_or(serde_json::Value::Null)),
+            }
+        };
     }
-    value
+    value.into_owned()
+}
+
+pub(crate) fn frappe_condition_value(expression: &str, doc: &serde_json::Value) -> serde_json::Value {
+    frappe_condition_value_with_parent(expression, doc, doc)
 }
 
 pub(crate) fn frappe_condition_equal(left: &serde_json::Value, right: &serde_json::Value, strict: bool) -> bool {
@@ -385,7 +430,11 @@ pub(crate) fn frappe_condition_equal(left: &serde_json::Value, right: &serde_jso
     frappe_compare_text(Some(left)) == frappe_compare_text(Some(right))
 }
 
-pub(crate) fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> Option<bool> {
+fn frappe_eval_in_list_with_parent(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> Option<bool> {
     let inner = expression.strip_prefix("in_list(")?.strip_suffix(')')?;
     let parts = frappe_split_top_level(inner, ",");
     if parts.len() != 2 {
@@ -395,33 +444,45 @@ pub(crate) fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> 
     let values = frappe_split_top_level(list_text, ",")
         .into_iter()
         .filter(|part| !part.trim().is_empty())
-        .map(|part| frappe_condition_value(part, doc))
+        .map(|part| frappe_condition_value_with_parent(part, doc, parent))
         .collect::<Vec<_>>();
-    let needle = frappe_condition_value(parts[1], doc);
+    let needle = frappe_condition_value_with_parent(parts[1], doc, parent);
     Some(values.iter().any(|value| frappe_condition_equal(value, &needle, false)))
 }
 
-pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_json::Value) -> bool {
-    let normalized_source = frappe_normalize_js_idioms(expression, doc, &std::collections::HashMap::new());
+pub(crate) fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> Option<bool> {
+    frappe_eval_in_list_with_parent(expression, doc, doc)
+}
+
+pub(crate) fn frappe_eval_condition_expression_with_parent(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> bool {
+    let mut evaluation_locals = std::collections::HashMap::new();
+    if expression.contains("includes") {
+        evaluation_locals.insert("parent".to_owned(), parent.clone());
+    }
+    let normalized_source = frappe_normalize_js_idioms(expression, doc, &evaluation_locals);
     let expression = frappe_strip_outer_parens(&normalized_source).trim().trim_end_matches(';').trim();
     if expression.is_empty() {
         return false;
     }
     let alternatives = frappe_split_top_level(expression, "||");
     if alternatives.len() > 1 {
-        return alternatives.iter().any(|part| frappe_eval_condition_expression(part, doc));
+        return alternatives.iter().any(|part| frappe_eval_condition_expression_with_parent(part, doc, parent));
     }
     let requirements = frappe_split_top_level(expression, "&&");
     if requirements.len() > 1 {
-        return requirements.iter().all(|part| frappe_eval_condition_expression(part, doc));
+        return requirements.iter().all(|part| frappe_eval_condition_expression_with_parent(part, doc, parent));
     }
     if let Some(inner) = expression.strip_prefix('!') {
         if !inner.trim_start().starts_with('=') {
-            return !frappe_eval_condition_expression(inner, doc);
+            return !frappe_eval_condition_expression_with_parent(inner, doc, parent);
         }
     }
     if expression.starts_with("in_list(") && expression.ends_with(')') {
-        return frappe_eval_in_list(expression, doc).unwrap_or(false);
+        return frappe_eval_in_list_with_parent(expression, doc, parent).unwrap_or(false);
     }
     if expression.contains(".every(") {
         static CHILD_FIELD_EVERY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -437,8 +498,8 @@ pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_jso
     for operator in ["===", "!==", "==", "!=", ">=", "<=", ">", "<"] {
         let parts = frappe_split_top_level(expression, operator);
         if parts.len() == 2 {
-            let left = frappe_condition_value(parts[0], doc);
-            let right = frappe_condition_value(parts[1], doc);
+            let left = frappe_condition_value_with_parent(parts[0], doc, parent);
+            let right = frappe_condition_value_with_parent(parts[1], doc, parent);
             let equal = frappe_condition_equal(&left, &right, matches!(operator, "===" | "!=="));
             return match operator {
                 "==" | "===" => equal,
@@ -463,12 +524,49 @@ pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_jso
             };
         }
     }
-    frappe_truthy(Some(&frappe_condition_value(expression, doc)))
+    frappe_js_truthy(&frappe_condition_value_with_parent(expression, doc, parent))
+}
+
+pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_json::Value) -> bool {
+    frappe_eval_condition_expression_with_parent(expression, doc, doc)
+}
+
+fn frappe_js_direct_truthy(value: Option<&serde_json::Value>) -> bool {
+    match value {
+        Some(serde_json::Value::Bool(flag)) => *flag,
+        Some(serde_json::Value::Number(number)) => number.as_f64().unwrap_or(0.0) != 0.0,
+        Some(serde_json::Value::String(text)) => !text.is_empty(),
+        Some(serde_json::Value::Array(rows)) => !rows.is_empty(),
+        Some(serde_json::Value::Object(_)) => true,
+        Some(serde_json::Value::Null) | None => false,
+    }
+}
+
+pub(crate) fn frappe_mandatory_depends_on(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> bool {
+    let expression = expression.trim().trim_end_matches(';').trim();
+    if expression.is_empty() {
+        return false;
+    }
+    if let Some(eval_expression) = expression.strip_prefix("eval:") {
+        return frappe_eval_condition_expression_with_parent(eval_expression.trim(), doc, parent);
+    }
+    frappe_js_direct_truthy(doc.get(expression))
 }
 
 pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
-    if frappe_boolish(field.get("reqd")) {
-        return true;
+    if field["fieldname"] == "represents_company" {
+        match doc["doctype"].as_str() {
+            Some("Customer") => return frappe_boolish(doc.get("is_internal_customer")),
+            Some("Supplier") => return frappe_boolish(doc.get("is_internal_supplier")),
+            _ => {}
+        }
+    }
+    if doc["doctype"] == "Item" && field["fieldname"] == "asset_naming_series" {
+        return frappe_truthy(doc.get("is_fixed_asset")) && frappe_truthy(doc.get("auto_create_assets"));
     }
     // oracle semantics: mandatory_depends_on eval-expressions make the asterisk conditional
     // on live document state (e.g. Onboarding Step module_onboarding when action == "Complete Onboarding").
@@ -477,23 +575,205 @@ pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json:
         .and_then(|value| value.as_str())
         .filter(|value| !value.trim().is_empty())
     {
-        let expression = expression.trim().trim_start_matches("eval:").trim().trim_end_matches(';');
-        return frappe_eval_condition_expression(expression, doc);
+        return frappe_mandatory_depends_on(expression, doc, doc);
     }
-    false
+    frappe_boolish(field.get("reqd"))
+}
+
+fn frappe_field_has_mandatory_value(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    let Some(fieldname) = field.get("fieldname").and_then(|value| value.as_str()) else {
+        return true;
+    };
+    let fieldtype = field.get("fieldtype").and_then(|value| value.as_str()).unwrap_or_default();
+    let value = doc.get(fieldname);
+    if matches!(fieldtype, "Table" | "Table MultiSelect") {
+        return value.and_then(serde_json::Value::as_array).is_some_and(|rows| !rows.is_empty());
+    }
+    match value {
+        Some(serde_json::Value::Null) | None => false,
+        Some(serde_json::Value::String(text)) => !text.trim().is_empty(),
+        Some(_) => true,
+    }
+}
+
+fn frappe_docfield_label(field: &serde_json::Value) -> String {
+    let fieldname = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
+    field
+        .get("label")
+        .and_then(|value| value.as_str())
+        .filter(|label| !label.trim().is_empty())
+        .unwrap_or_else(|| fieldname)
+        .replace('_', " ")
+}
+
+fn frappe_row_ranges(mut rows: Vec<i64>) -> Vec<String> {
+    rows.sort_unstable();
+    rows.dedup();
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < rows.len() {
+        let start = rows[index];
+        let mut end = start;
+        while index + 1 < rows.len() && rows[index + 1] == end + 1 {
+            index += 1;
+            end = rows[index];
+        }
+        ranges.push(if start == end { start.to_string() } else { format!("{start}-{end}") });
+        index += 1;
+    }
+    ranges
+}
+
+fn frappe_comma_and(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        _ => format!("{} and {}", parts[..parts.len() - 1].join(", "), parts[parts.len() - 1]),
+    }
+}
+
+const SERVER_FILLED_MANDATORY: &[(&str, &str)] = &[
+    ("Payment Entry", "source_exchange_rate"),
+    ("Payment Entry", "target_exchange_rate"),
+];
+
+fn frappe_payment_received_amount_follows_paid(document: &serde_json::Value) -> bool {
+    let text = |key: &str| document.get(key).and_then(|value| value.as_str()).unwrap_or_default();
+    text("payment_type") != "Internal Transfer"
+        && text("paid_from_account_currency") == text("paid_to_account_currency")
+}
+
+fn frappe_mandatory_left_to_server(doctype: &str, field: &serde_json::Value, document: &serde_json::Value) -> bool {
+    let fieldname = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
+    frappe_boolish(field.get("read_only"))
+        || SERVER_FILLED_MANDATORY.contains(&(doctype, fieldname))
+        || (doctype == "Payment Entry"
+            && fieldname == "received_amount"
+            && frappe_payment_received_amount_follows_paid(document))
+}
+
+pub(crate) fn frappe_missing_mandatory_lines(
+    metadata_payload: &serde_json::Value,
+    doctype: &str,
+    document: &serde_json::Value,
+) -> Vec<String> {
+    if document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 2 {
+        return Vec::new();
+    }
+    let Some(meta) = frappe_root_meta(metadata_payload, doctype) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    let mut parent_missing = Vec::new();
+    for field in frappe_fields(&meta) {
+        if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold")
+            || frappe_mandatory_left_to_server(doctype, field, document)
+        {
+            continue;
+        }
+        if frappe_field_required(field, document) && !frappe_field_has_mandatory_value(field, document) {
+            parent_missing.push(format!("{} is required.", frappe_docfield_label(field)));
+        }
+    }
+    if frappe_truthy(document.get("__islocal"))
+        && meta.get("autoname").and_then(|value| value.as_str()) == Some("Prompt")
+        && document.get("__newname").and_then(|value| value.as_str()).unwrap_or_default().is_empty()
+    {
+        parent_missing.insert(0, "Name is required.".to_owned());
+    }
+    lines.extend(parent_missing);
+
+    for table in frappe_fields(&meta).iter().filter(|field| {
+        matches!(field.get("fieldtype").and_then(|value| value.as_str()), Some("Table" | "Table MultiSelect"))
+    }) {
+        let Some(table_fieldname) = table.get("fieldname").and_then(|value| value.as_str()) else { continue };
+        let Some(child_doctype) = table.get("options").and_then(|value| value.as_str()) else { continue };
+        let Some(child_meta) = frappe_root_meta(metadata_payload, child_doctype) else { continue };
+        let rows = document.get(table_fieldname).and_then(|value| value.as_array()).cloned().unwrap_or_default();
+        if rows.is_empty() {
+            continue;
+        }
+        let mut grouped: Vec<(String, Vec<i64>)> = Vec::new();
+        for (row_index, row) in rows.iter().enumerate() {
+            let row_number = row.get("idx").and_then(|value| value.as_i64()).unwrap_or(row_index as i64 + 1);
+            for field in frappe_fields(&child_meta) {
+                if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold")
+                    || frappe_mandatory_left_to_server(child_doctype, field, row)
+                {
+                    continue;
+                }
+                let depends = field.get("mandatory_depends_on").and_then(|value| value.as_str());
+                let required = if let Some(expression) = depends.filter(|expression| !expression.trim().is_empty()) {
+                    frappe_mandatory_depends_on(expression, row, document)
+                } else {
+                    frappe_boolish(field.get("reqd"))
+                };
+                if required && !frappe_field_has_mandatory_value(field, row) {
+                    let label = frappe_docfield_label(field);
+                    if let Some((_, row_numbers)) = grouped.iter_mut().find(|(existing, _)| existing == &label) {
+                        row_numbers.push(row_number);
+                    } else {
+                        grouped.push((label, vec![row_number]));
+                    }
+                }
+            }
+        }
+        let table_label = frappe_docfield_label(table);
+        for (field_label, row_numbers) in grouped {
+            let row_count = row_numbers.len();
+            if row_count == rows.len() {
+                lines.push(format!("In {table_label}, {field_label} is required in every row."));
+            } else if row_count == 1 {
+                lines.push(format!("In {table_label}, {field_label} is required in row {}.", row_numbers[0]));
+            } else {
+                let ranges = frappe_row_ranges(row_numbers);
+                if ranges.len() <= 10 {
+                    lines.push(format!(
+                        "In {table_label}, {field_label} is required in rows {}.",
+                        frappe_comma_and(&ranges)
+                    ));
+                } else {
+                    lines.push(format!(
+                        "In {table_label}, {field_label} is required in {} rows.",
+                        row_count
+                    ));
+                }
+            }
+        }
+    }
+    lines
+}
+
+pub(crate) fn show_missing_fields_dialog(app: &AppWindow, lines: &[String]) {
+    if lines.is_empty() {
+        return;
+    }
+    app.set_frappe_form_save_failed(true);
+    app.set_frappe_message_title("Missing Fields".into());
+    app.set_frappe_message_text(format!(
+        "Please fill the following mandatory fields before saving:\n\n{}",
+        lines.iter().map(|line| format!("• {line}")).collect::<Vec<_>>().join("\n")
+    ).into());
+    app.set_frappe_message_open(true);
+}
+
+pub(crate) fn missing_mandatory_lines_for_open_form(
+    state: &PilotState,
+    doctype: &str,
+    document: &serde_json::Value,
+) -> Vec<String> {
+    state
+        .frappe_metadata
+        .get(doctype)
+        .map(|metadata| frappe_missing_mandatory_lines(metadata, doctype, document))
+        .unwrap_or_default()
 }
 
 // oracle form control rule: Link values display the target document's title_field
 // value when the target doctype opts in via show_title_field_in_link (same rule as
 // list columns) — otherwise the raw docname renders.
-fn load_link_title(
-    metadata: &mut HashMap<String, Option<serde_json::Value>>,
-    boot: Option<&serde_json::Value>,
-    client: &ErpClient,
-    meta: &serde_json::Value,
-    fieldname: &str,
-    raw: &str,
-) -> Option<String> {
+fn link_title_target(boot: Option<&serde_json::Value>, meta: &serde_json::Value, fieldname: &str, raw: &str) -> Option<String> {
     if raw.trim().is_empty() {
         return None;
     }
@@ -507,9 +787,11 @@ fn load_link_title(
             return None;
         }
     }
-    let target_meta = metadata.entry(target.clone())
-        .or_insert_with(|| client.doctype_metadata(&target).ok().and_then(|payload| frappe_root_meta(&payload, &target)))
-        .as_ref()?;
+    Some(target)
+}
+
+fn load_link_title(client: &ErpClient, target: &str, target_meta: Option<&serde_json::Value>, raw: &str) -> Option<String> {
+    let target_meta = target_meta?;
     if !frappe_boolish(target_meta.get("show_title_field_in_link")) {
         return None;
     }
@@ -519,7 +801,7 @@ fn load_link_title(
         .filter(|value| !value.trim().is_empty() && *value != "name")?;
     let filters = serde_json::json!([[target, "name", "=", raw]]);
     let payload = client
-        .document_list_raw(target.as_str(), &[title_field.to_owned()], filters, 0, 1, "name asc")
+        .document_list_raw(target, &[title_field.to_owned()], filters, 0, 1, "name asc")
         .ok()?;
     let keys = payload.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
     let title_pos = keys.iter().position(|key| key.as_str() == Some(title_field))?;
@@ -534,7 +816,25 @@ fn load_link_title(
         .map(str::to_owned)
 }
 
+const FORM_EXTRAS_CONCURRENCY: usize = 6;
+
+fn concurrent_map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let work = &work;
+    items.chunks(FORM_EXTRAS_CONCURRENCY).flat_map(|chunk| std::thread::scope(|scope| {
+        let handles = chunk.iter().map(|item| scope.spawn(move || work(item))).collect::<Vec<_>>();
+        handles.into_iter().map(|handle| handle.join().expect("Desk form extras request")).collect::<Vec<_>>()
+    })).collect()
+}
+
 pub(crate) fn frappe_depends_visible(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if doc["doctype"] == super::integration::payment_reconciliation::DOCTYPE {
+        let has_rows = |key: &str| doc[key].as_array().is_some_and(|rows| !rows.is_empty());
+        match field["fieldname"].as_str() {
+            Some("sec_break1") => return has_rows("invoices") || has_rows("payments"),
+            Some("sec_break2") => return has_rows("allocation"),
+            _ => {}
+        }
+    }
     let Some(expression) = field
         .get("depends_on")
         .and_then(|value| value.as_str())
@@ -553,6 +853,18 @@ pub(crate) fn frappe_depends_visible(field: &serde_json::Value, doc: &serde_json
         );
     }
     visible
+}
+
+fn form_field_hidden(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if doc["doctype"] == "Item" && field["fieldname"] == "attributes" {
+        return doc["variant_based_on"] != "Item Attribute"
+            || !(frappe_truthy(doc.get("variant_of")) || frappe_truthy(doc.get("has_variants")));
+    }
+    frappe_boolish(field.get("hidden"))
+}
+
+pub(super) fn item_variant_attributes_locked(doc: &serde_json::Value, table: &str) -> bool {
+    table == "attributes" && doc["doctype"] == "Item" && frappe_truthy(doc.get("variant_of"))
 }
 
 pub(crate) fn frappe_field_supported(fieldtype: &str) -> bool {
@@ -780,7 +1092,7 @@ pub(crate) fn frappe_tab_has_visible_content(fields: &[serde_json::Value], tab_i
         if matches!(fieldtype, "Column Break" | "Fold" | "Page Break") {
             continue;
         }
-        if section_hidden || frappe_boolish(field.get("hidden")) || frappe_field_js_hidden(field, hidden_fields) || !frappe_depends_visible(field, document) {
+        if section_hidden || form_field_hidden(field, document) || frappe_field_js_hidden(field, hidden_fields) || !frappe_depends_visible(field, document) {
             continue;
         }
         if matches!(fieldtype, "Table" | "Table MultiSelect") || frappe_field_supported(fieldtype) {
@@ -800,6 +1112,8 @@ pub(crate) fn frappe_field_is_read_only(
 ) -> bool {
     let fieldname = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
     form_read_only
+        || super::integration::stock_manufacturing::field_read_only(document, fieldname)
+        || super::integration::journal_actions::reversal_field_locked(document, fieldname)
         || frappe_boolish(field.get("read_only"))
         || field
             .get("read_only_depends_on")
@@ -887,6 +1201,9 @@ pub(crate) fn frappe_form_js_hidden_fields(
     company_currency: Option<&str>,
 ) -> std::collections::HashSet<String> {
     let mut hidden = std::collections::HashSet::new();
+    if document["doctype"] == "Stock Entry" && document["purpose"] == "Material Issue" {
+        hidden.extend(["additional_costs", "total_additional_costs", "additional_costs_section"].map(str::to_owned));
+    }
     let mut locals = std::collections::HashMap::new();
     let one_company = boot.and_then(|boot| boot["docs"].as_array()).is_some_and(|docs| {
         docs.iter().filter(|doc| doc["doctype"] == ":Company").take(2).count() == 1
@@ -1130,17 +1447,30 @@ pub(crate) fn append_frappe_child_table(
         .get("fieldname")
         .and_then(|value| value.as_str())
         .unwrap_or("items");
-    let table_read_only = form_read_only || frappe_boolish(table.get("read_only"));
+    let table_read_only = form_read_only || frappe_boolish(table.get("read_only"))
+        || item_variant_attributes_locked(document, table_fieldname)
+        || super::integration::journal_actions::reversal_field_locked(document, table_fieldname);
     let table_title = table.get("label").and_then(|value| value.as_str()).unwrap_or(table_fieldname);
     let child_title = table["label"].as_str().unwrap_or_default();
-    let allow_add = !table_read_only && !frappe_boolish(table.get("cannot_add_rows"));
+    let fixed_rows = super::integration::payment_reconciliation::fixed_table(document, table_fieldname);
+    let allow_add = !fixed_rows && !table_read_only && !frappe_boolish(table.get("cannot_add_rows"))
+        && !super::integration::stock_warehouses::restrict_row_add(document, table_fieldname);
     let selectable = !table_read_only;
     let allow_bulk_edit = frappe_boolish(table.get("allow_bulk_edit"));
     let mut row_count = 0usize;
     if let Some(child_meta) = child_table_meta(metadata_payload, table) {
+        let journal_meta = (document["doctype"] == "Journal Entry" && table_fieldname == "accounts").then(|| {
+            let mut child = child_meta.clone();
+            super::integration::journal_entry::account_fields(document, table_fieldname, &mut child);
+            child
+        });
+        let child_meta = journal_meta.as_ref().unwrap_or(child_meta);
         let in_list = frappe_fields(child_meta)
             .iter()
             .filter(|field| {
+                if document["doctype"] == "Item" && table_fieldname == "attributes" && field["fieldname"] == "attribute_value" {
+                    return item_variant_attributes_locked(document, table_fieldname);
+                }
                 !frappe_boolish(field.get("hidden"))
                     && field
                         .get("fieldname")
@@ -1249,7 +1579,7 @@ pub(crate) fn append_frappe_child_table(
         let mut column_x = grid_x;
         let grid_end = child_x + child_width - 30.0;
         for (_, label, numeric, fieldtype, _, column_width, reqd, _, options, _) in &in_list {
-            let label = if fieldtype == "Currency" && !options.is_empty() {
+            let label = if journal_meta.is_none() && fieldtype == "Currency" && !options.is_empty() {
                 let (code, _) = currency(document, options);
                 if code.is_empty() { label.clone() } else { format!("{label} ({code})") }
             } else {
@@ -1281,7 +1611,7 @@ pub(crate) fn append_frappe_child_table(
                     width: child_width,
                     reorderable: !table_read_only && items.len() > 1,
                     selectable,
-                    selected: false,
+                    selected: fixed_rows && selectable && frappe_truthy(item.get("__checked")),
                 });
                 child_cells.push(FrappeChildCell {
                     row_index: row_index as i32,
@@ -1323,7 +1653,9 @@ pub(crate) fn append_frappe_child_table(
                         field_key: fieldname.clone().into(),
                         label: label.clone().into(),
                         value: crate::frappe_write::state::json_value_to_display_string(item.get(fieldname)).into(),
-                        editable: *editable && cell_x + 24.0 <= grid_end,
+                        editable: *editable && cell_x + 24.0 <= grid_end
+                            && crate::frappe_write::child_table::tax_value_editable(item, fieldname) != Some(false),
+                        link: fieldtype == "Link" && !options.is_empty(),
                         row_index: row_index as i32,
                         x: cell_x,
                         y,
@@ -1356,13 +1688,13 @@ pub(crate) fn append_frappe_child_table(
         show_upload,
         show_download,
         selectable_count: if selectable { row_count as i32 } else { 0 },
-        can_delete: selectable && !frappe_boolish(table.get("cannot_delete_rows")),
+        can_delete: !fixed_rows && selectable && !frappe_boolish(table.get("cannot_delete_rows")),
         x: child_x,
         y: table_y,
         width: child_width,
         height,
         empty: row_count == 0,
-        selected_count: 0,
+        selected_count: child_rows.iter().filter(|row| row.table_key == table_fieldname && row.selected).count() as i32,
     });
     table_y + height + if allow_add || show_upload || show_download { 49.0 } else { 12.0 }
 }
@@ -1507,7 +1839,7 @@ pub(crate) fn frappe_build_tab_layouts(
             let table_section_hidden = current_section
                 .as_ref()
                 .is_some_and(|section| frappe_boolish(section.get("hidden")) || !frappe_depends_visible(section, &document));
-            if !empty_read_only_table && !table_section_hidden && !frappe_boolish(field.get("hidden")) && !frappe_field_js_hidden(&field, Some(&form_js_hidden_fields)) && frappe_depends_visible(&field, &document) {
+            if !empty_read_only_table && !table_section_hidden && !form_field_hidden(&field, document) && !frappe_field_js_hidden(&field, Some(&form_js_hidden_fields)) && frappe_depends_visible(&field, &document) {
                 current_table.push(field.clone());
             }
             continue;
@@ -1520,7 +1852,8 @@ pub(crate) fn frappe_build_tab_layouts(
             .and_then(|value| value.as_str())
             .and_then(|value| value.strip_prefix("field:"))
             .unwrap_or_default();
-        let is_saved_autoname_target = !autoname_target.is_empty()
+        let is_saved_autoname_target = !frappe_truthy(document.get("__islocal"))
+            && !autoname_target.is_empty()
             && field.get("fieldname").and_then(|value| value.as_str()) == Some(autoname_target)
             && document
                 .get(autoname_target)
@@ -1633,15 +1966,49 @@ pub(crate) fn edit_frappe_form_field(
         show_frappe_form_error(app, "Edit", "Open the document before editing.");
         return false;
     };
+    let previous_code = doc["item_code"].as_str().unwrap_or_default().to_owned();
     if !set_edited_field(doc, key, fieldtype, text) {
         return false;
     }
+    match (doc["doctype"].as_str(), key) {
+        (Some("Supplier"), "is_internal_supplier") if !frappe_boolish(doc.get(key)) => {
+            doc["represents_company"] = serde_json::json!("");
+            doc["companies"] = serde_json::json!([]);
+        }
+        (Some("Customer"), "loyalty_program") if frappe_truthy(doc.get(key)) => {
+            doc["loyalty_program_tier"] = serde_json::Value::Null;
+        }
+        (Some("Item Attribute"), "numeric_values") if frappe_truthy(doc.get(key)) => {
+            doc["item_attribute_values"] = serde_json::json!([]);
+        }
+        _ => {}
+    }
+    if doc["doctype"] == "Item" {
+        let item_name = doc["item_name"].as_str().unwrap_or_default();
+        match key {
+            "item_code" if item_name.is_empty() || item_name == previous_code => {
+                doc["item_name"] = doc["item_code"].clone();
+            }
+            "is_stock_item" if !frappe_truthy(doc.get("is_stock_item")) => clear_item_tracking(doc),
+            "stock_uom" => {
+                doc["uoms"] = serde_json::json!([]);
+            }
+            _ => {}
+        }
+    }
+    doc["__unsaved"] = serde_json::json!(1);
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     if app.get_frappe_primary_action_text() == "Submit" {
         app.set_frappe_primary_action_text("Save".into());
     }
     true
+}
+
+pub(super) fn clear_item_tracking(doc: &mut serde_json::Value) {
+    for field in ["has_serial_no", "has_batch_no", "create_new_batch"] {
+        doc[field] = serde_json::json!(0);
+    }
 }
 
 pub(crate) fn show_frappe_form_error(app: &AppWindow, action: &str, message: &str) {
@@ -1686,6 +2053,12 @@ pub(crate) fn save_frappe_form(
     if app.get_frappe_form_busy() || desk.write.state.confirm_dialog.open {
         return;
     }
+    if active_frappe_doctype(state) == super::integration::payment_reconciliation::DOCTYPE {
+        return;
+    }
+    if super::integration::payment_outstanding::save_pending_amount(app, state, desk) {
+        return;
+    }
     let doctype = active_frappe_doctype(state).to_owned();
     let name = state.frappe_current_document.clone();
     let action = app.get_frappe_primary_action_text();
@@ -1711,6 +2084,13 @@ pub(crate) fn save_frappe_form(
         set_form_feedback(app, state, "No changes in document");
         return;
     }
+    if let Some(document) = state.frappe_current_document_payload.as_ref().filter(|doc| form_document_matches(doc, &doctype, &name)) {
+        let missing = missing_mandatory_lines_for_open_form(state, &doctype, document);
+        if !missing.is_empty() {
+            show_missing_fields_dialog(app, &missing);
+            return;
+        }
+    }
     let Some(client) = state.erp_client.clone() else {
         show_frappe_form_error(app, action, "ERP login failed.");
         show_alert("Sign in to save the document", "red");
@@ -1731,19 +2111,25 @@ pub(crate) fn save_frappe_form(
                     fields.insert("__unsaved".to_owned(), serde_json::json!(1));
                 }
             }
-            let saved = khitmee_erp::views::retry_when_busy(|| {
-                if new_document {
-                    client.save_new_doc(&doc)
+            let (saved, feedback) = khitmee_erp::views::retry_when_busy(|| {
+                if doctype == "Stock Entry" && frappe_truthy(doc.get("apply_putaway_rule")) {
+                    if new_document {
+                        doc["docstatus"] = serde_json::json!(0);
+                        doc["__islocal"] = serde_json::json!(1);
+                    }
+                    client.savedocs_with_feedback(&doc, action)
+                } else if new_document {
+                    client.save_new_doc(&doc).map(|doc| (doc, serde_json::Value::Null))
                 } else {
-                    client.savedocs(&doc, action)
+                    client.savedocs(&doc, action).map(|doc| (doc, serde_json::Value::Null))
                 }
             }).map_err(|err| khitmee_erp::friendly_message(err.as_ref()))?;
             let saved_name = saved.get("name").and_then(serde_json::Value::as_str)
                 .filter(|name| !name.is_empty()).unwrap_or(&name).to_owned();
-            Ok(((doctype.clone(), saved_name.clone()), (doctype, saved_name, saved)))
+            Ok(((doctype.clone(), saved_name.clone()), (doctype, saved_name, saved, feedback)))
         },
         move |app, state, desk, result| match result {
-            Ok((doctype, name, saved)) => {
+            Ok((doctype, name, saved, feedback)) => {
                 if name.is_empty() {
                     app.set_frappe_form_save_failed(true);
                     let message = "The server did not return the saved document.";
@@ -1766,6 +2152,7 @@ pub(crate) fn save_frappe_form(
                 app.invoke_focus_desk_shortcuts();
                 set_form_feedback(app, state, confirmation);
                 show_alert(confirmation, "green");
+                super::integration::stock_warehouses::show_putaway_feedback(app, &feedback);
             }
             Err(message) => {
                 app.set_frappe_form_save_failed(true);
@@ -1903,12 +2290,26 @@ pub(super) struct FormExtras {
     link_titles: HashMap<String, (String, String)>,
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
-    customer_companies: Option<serde_json::Value>,
+    pub(super) party_overview_request: Option<u64>,
+    pub(super) customer_companies: Option<serde_json::Value>,
+    pub(super) party_overview: Option<super::integration::party_overview::Overview>,
+    pub(super) item_prices: Option<serde_json::Value>,
+    pub(super) item_price_filters: Option<(String, serde_json::Value)>,
+    pub(super) item_stock_rows: Vec<serde_json::Value>,
+    pub(super) item_stock_loaded: bool,
+    pub(super) item_stock_more: bool,
     frequently_ordered_items: Option<serde_json::Value>,
-    party_specific_items: Option<serde_json::Value>,
+    pub(super) party_specific_items: Option<serde_json::Value>,
+    pub(super) party_rule_list: super::integration::party_items::RuleList,
+    pub(super) item_asset_naming_series: Option<String>,
+    pub(super) variant_settings_item_meta: Option<serde_json::Value>,
+    pub(super) received_sales_order_items: Option<serde_json::Value>,
+    pub(super) revaluation_action: Option<super::integration::exchange_rate_revaluation::JournalAction>,
+    can_unreconcile: bool,
+    pub(super) dimensions: Option<super::integration::accounting_dimensions::Dimensions>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
     /// document read used for the form does not carry it.
-    onload: Option<serde_json::Value>,
+    pub(super) onload: Option<serde_json::Value>,
 }
 
 struct LoadedForm {
@@ -1917,7 +2318,17 @@ struct LoadedForm {
     document: serde_json::Value,
     boot: Option<serde_json::Value>,
     stale_metadata: bool,
+    round_row_wise_tax: Option<bool>,
+    journal_refresh: (bool, Option<String>),
     extras: FormExtras,
+}
+
+pub(super) fn fetch_round_row_wise_tax(client: &ErpClient) -> Option<bool> {
+    let settings = client.post_method(
+        "erpnext.controllers.taxes_and_totals.get_rounding_tax_settings",
+        &serde_json::json!({}),
+    ).ok()?;
+    (!settings.is_null()).then(|| frappe_boolish(Some(&settings)))
 }
 
 pub(super) fn form_is_fresh(state: &PilotState, doctype: &str, name: &str) -> bool {
@@ -1930,6 +2341,168 @@ pub(super) fn form_is_fresh(state: &PilotState, doctype: &str, name: &str) -> bo
 
 pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &str) {
     refresh_frappe_form_with_document(app, state, document_name, None);
+}
+
+struct FormLoadRequest {
+    target: String,
+    name: String,
+    pending: Option<serde_json::Value>,
+    loaded: Option<serde_json::Value>,
+    metadata: Option<serde_json::Value>,
+    boot: Option<serde_json::Value>,
+    dimensions: Option<super::integration::accounting_dimensions::Dimensions>,
+    dirty: bool,
+    refresh_journal: bool,
+    hide_empty: Option<bool>,
+    defaults: khitmee_erp::sysdefaults::SysDefaults,
+}
+
+fn load_form(client: &ErpClient, request: FormLoadRequest) -> Result<Option<LoadedForm>, String> {
+    use super::integration::{exchange_rate_revaluation, journal_entry, payment_reconciliation};
+    let FormLoadRequest { target, name, pending, loaded, metadata, boot, dimensions, dirty, refresh_journal, hide_empty, defaults } = request;
+    let name = if name.is_empty() && pending.is_none() {
+        let Some(name) = super::integration::form_document_fallback(client, &target) else {
+            return Ok(None);
+        };
+        name
+    } else {
+        name
+    };
+    let fetch_document = loaded.is_none() && !name.is_empty() && !(dirty && pending.is_some());
+    let (target_ref, name_ref) = (target.as_str(), name.as_str());
+    std::thread::scope(|scope| {
+        let boot_request = scope.spawn(move || super::boot::route_boot(client, boot));
+        let dimensions_request = scope.spawn(move || dimensions.or_else(|| {
+            super::integration::accounting_dimensions::load(client, target_ref)
+        }));
+        let document_request = fetch_document.then(|| scope.spawn(move || khitmee_erp::views::retry_when_busy(|| {
+            if target_ref == payment_reconciliation::DOCTYPE {
+                client.load_single_doc(target_ref).map(|bundle| bundle.doc)
+            } else if matches!(target_ref, "Sales Order" | "Item Variant Settings") {
+                client.load_doc_with_info(target_ref, name_ref).map(|bundle| bundle.doc)
+            } else {
+                client.get_document(target_ref, name_ref)
+            }
+        })));
+        let metadata_result = if name.is_empty() && metadata.is_none() {
+            khitmee_erp::views::retry_when_busy(|| client.post_method(
+                "frappe.desk.form.load.getdoctype",
+                &serde_json::json!({"doctype": target, "with_parent": 1}),
+            )).map(|metadata| (metadata, false))
+                .or_else(|_| super::route_cache::load_metadata(client, &target, None))
+        } else {
+            super::route_cache::load_metadata(client, &target, metadata)
+        };
+        let (metadata, stale_metadata) = metadata_result
+            .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
+        let meta = frappe_root_meta(&metadata, &target)
+            .ok_or_else(|| format!("Could not load {target} metadata."))?;
+        let boot = boot_request.join().expect("Desk boot request");
+        let round_row_wise_tax_request = {
+            let needed = uses_transaction_controller(&meta)
+                && boot.as_ref().and_then(|boot| boot["sysdefaults"].get("round_row_wise_tax")).is_none();
+            scope.spawn(move || if needed { fetch_round_row_wise_tax(client) } else { None })
+        };
+        let mut document = if let Some(document) = loaded {
+            document
+        } else if name.is_empty() {
+            match pending {
+                Some(doc) if doc.get("name").and_then(serde_json::Value::as_str).is_some_and(|name| !name.is_empty()) => doc,
+                seed => {
+                    let transaction = super::transaction_defaults::supported(&target);
+                    let overrides = if transaction { None } else { seed.as_ref() };
+                    let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, overrides);
+                    if target == "Journal Entry" && doc["naming_series"].is_null() {
+                        if let Some(series) = frappe_fields(&meta).iter().find(|field| {
+                            field["fieldname"] == "naming_series" && field["fieldtype"] == "Select"
+                                && !frappe_boolish(field.get("no_default"))
+                        }).and_then(|field| field["options"].as_str())
+                            .filter(|options| !matches!(*options, "" | "[Select]" | "Loading..."))
+                        {
+                            doc["naming_series"] = series.split('\n').next().unwrap_or_default().into();
+                        }
+                    }
+                    if matches!(target.as_str(), "Customer" | "Supplier") {
+                        doc["represents_company"] = "".into();
+                    }
+                    if transaction {
+                        super::transaction_defaults::initialize(
+                            client, &meta, boot.as_ref().unwrap_or(&serde_json::Value::Null),
+                            seed.as_ref(), &mut doc,
+                        )?;
+                    }
+                    for table in frappe_fields(&meta).iter().filter(|field| {
+                        field["fieldtype"] == "Table" && frappe_boolish(field.get("reqd"))
+                    }) {
+                        let key = table["fieldname"].as_str().unwrap_or_default();
+                        if !key.is_empty() && crate::frappe_write::child_row_count(&doc, key) == 0 {
+                            if let Some(child) = child_table_meta(&metadata, table) {
+                                crate::frappe_write::add_child_row(
+                                    &mut doc, key, table["options"].as_str().unwrap_or_default(), Some(child),
+                                );
+                            }
+                        }
+                    }
+                    if target == "Stock Entry" && super::integration::stock_entry::legacy_tracking_preferred(boot.as_ref()) {
+                        for row in doc["items"].as_array_mut().into_iter().flatten() {
+                            super::integration::stock_entry::inherit_tracking_preference(row, true);
+                        }
+                    }
+                    doc
+                }
+            }
+        } else if dirty && pending.is_some() {
+            pending.unwrap_or_default()
+        } else {
+            let mut document = document_request.expect("saved document request").join().expect("Desk document request")
+                .or_else(|error| pending.ok_or(error))
+                .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
+            if !form_document_matches(&document, &target, &name) {
+                return Err("Desk returned a different document.".into());
+            }
+            if target == payment_reconciliation::DOCTYPE {
+                payment_reconciliation::onload(&mut document, boot.as_ref());
+            }
+            if uses_transaction_controller(&meta) && document.get("__last_sync_on").is_none() {
+                document["__last_sync_on"] = serde_json::json!(
+                    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                );
+            }
+            document
+        };
+        let journal_refresh = if refresh_journal {
+            journal_entry::refresh_draft(client, &mut document, &super::transaction_totals::TransactionSettings {
+                defaults: &defaults, boot: boot.as_ref(), metadata: Some(&metadata),
+            })
+        } else { (false, None) };
+        let needs_company_currency = uses_transaction_controller(&meta) || frappe_fields(&meta).iter().any(|field| {
+            field["collapsible_depends_on"].as_str().map(str::trim)
+                == Some(CURRENCY_SECTION_DEPENDENCY)
+        });
+        let (company_currency, revaluation_action) = std::thread::scope(|inner| {
+            let revaluation = inner.spawn(|| exchange_rate_revaluation::action_on_refresh(client, &document));
+            let company_currency = if needs_company_currency {
+                document["company"].as_str().filter(|company| !company.is_empty()).and_then(|company| {
+                    super::boot::frappe_company_currency(boot.as_ref(), &document).map(str::to_owned)
+                        .or_else(|| client.company_currency(company))
+                        .map(|currency| (company.to_owned(), currency))
+                })
+            } else {
+                None
+            };
+            (company_currency, revaluation.join().expect("Desk revaluation status request"))
+        });
+        let extras = FormExtras {
+            dimensions: dimensions_request.join().expect("Desk accounting dimensions request"),
+            hide_empty_read_only_fields: hide_empty.unwrap_or(true),
+            company_currency,
+            revaluation_action,
+            timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
+            ..FormExtras::default()
+        };
+        let round_row_wise_tax = round_row_wise_tax_request.join().expect("Desk rounding settings request");
+        Ok(Some(LoadedForm { name: name.clone(), metadata, document, boot, stale_metadata, round_row_wise_tax, journal_refresh, extras }))
+    })
 }
 
 pub(crate) fn refresh_frappe_form_with_document(
@@ -1954,106 +2527,29 @@ pub(crate) fn refresh_frappe_form_with_document(
         return;
     };
     let pending = state.frappe_current_document_payload.clone().filter(|_| matching);
-    let draft_before_load = loaded.is_some().then(|| state.frappe_current_document_payload.clone());
+    let refresh_journal = doctype == "Journal Entry" && (!matching || !state.frappe_form_dirty);
+    let draft_before_load = (loaded.is_some() || refresh_journal).then(|| state.frappe_current_document_payload.clone());
+    let dimensions = state.desk_loads.form_extras.as_ref().filter(|_| matching)
+        .and_then(|extras| extras.dimensions.clone());
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
     let dirty = state.frappe_form_dirty;
     let metadata = state.frappe_metadata.get(&doctype).cloned();
     let boot = state.frappe_boot.clone();
+    let defaults = state.sysdefaults.clone();
     let known_sprites = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
     let known_currencies = state.frappe_currency_symbols.keys().cloned().collect::<Vec<_>>();
     let target = doctype.clone();
     let write_revision = state.desk_loads.write_revision;
+    use super::integration::payment_reconciliation;
     super::integration::spawn_desk_load(
         app,
         generation,
-        move || -> Result<Option<LoadedForm>, String> {
-            let name = if name.is_empty() && pending.is_none() {
-                let Some(name) = super::integration::form_document_fallback(&client, &target) else {
-                    return Ok(None);
-                };
-                name
-            } else {
-                name
-            };
-            let metadata_result = if name.is_empty() && metadata.is_none() {
-                khitmee_erp::views::retry_when_busy(|| client.post_method(
-                    "frappe.desk.form.load.getdoctype",
-                    &serde_json::json!({"doctype": target, "with_parent": 1}),
-                )).map(|metadata| (metadata, false))
-                    .or_else(|_| super::route_cache::load_metadata(&client, &target, None))
-            } else {
-                super::route_cache::load_metadata(&client, &target, metadata)
-            };
-            let (metadata, stale_metadata) = metadata_result
-                .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
-            let meta = frappe_root_meta(&metadata, &target)
-                .ok_or_else(|| format!("Could not load {target} metadata."))?;
-            let boot = super::boot::route_boot(&client, boot);
-            let document = if let Some(document) = loaded {
-                document
-            } else if name.is_empty() {
-                match pending {
-                    Some(doc) if doc.get("name").and_then(serde_json::Value::as_str).is_some_and(|name| !name.is_empty()) => doc,
-                    seed => {
-                        let transaction = super::transaction_defaults::supported(&target);
-                        let overrides = if transaction { None } else { seed.as_ref() };
-                        let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, overrides);
-                        if transaction {
-                            super::transaction_defaults::initialize(
-                                &client, &meta, boot.as_ref().unwrap_or(&serde_json::Value::Null),
-                                seed.as_ref(), &mut doc,
-                            )?;
-                        }
-                        for table in frappe_fields(&meta).iter().filter(|field| {
-                            field["fieldtype"] == "Table" && frappe_boolish(field.get("reqd"))
-                        }) {
-                            let key = table["fieldname"].as_str().unwrap_or_default();
-                            if !key.is_empty() && crate::frappe_write::child_row_count(&doc, key) == 0 {
-                                if let Some(child) = child_table_meta(&metadata, table) {
-                                    crate::frappe_write::add_child_row(
-                                        &mut doc, key, table["options"].as_str().unwrap_or_default(), Some(child),
-                                    );
-                                }
-                            }
-                        }
-                        doc
-                    }
-                }
-            } else if dirty && pending.is_some() {
-                pending.unwrap_or_default()
-            } else {
-                let document = khitmee_erp::views::retry_when_busy(|| client.get_document(&target, &name))
-                    .or_else(|error| pending.ok_or(error))
-                    .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
-                if !form_document_matches(&document, &target, &name) {
-                    return Err("Desk returned a different document.".into());
-                }
-                document
-            };
-            let needs_company_currency = uses_transaction_controller(&meta) || frappe_fields(&meta).iter().any(|field| {
-                field["collapsible_depends_on"].as_str().map(str::trim)
-                    == Some(CURRENCY_SECTION_DEPENDENCY)
-            });
-            let company_currency = if needs_company_currency {
-                document["company"].as_str().filter(|company| !company.is_empty()).and_then(|company| {
-                    super::boot::frappe_company_currency(boot.as_ref(), &document).map(str::to_owned)
-                        .or_else(|| client.company_currency(company))
-                        .map(|currency| (company.to_owned(), currency))
-                })
-            } else {
-                None
-            };
-            let extras = FormExtras {
-                hide_empty_read_only_fields: hide_empty.unwrap_or(true),
-                company_currency,
-                timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
-                ..FormExtras::default()
-            };
-            Ok(Some(LoadedForm { name, metadata, document, boot, stale_metadata, extras }))
-        },
+        move || load_form(&client, FormLoadRequest {
+            target, name, pending, loaded, metadata, boot, dimensions, dirty, refresh_journal, hide_empty, defaults,
+        }),
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
-                let LoadedForm { name, metadata, mut document, boot, stale_metadata, extras } = loaded;
+                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, journal_refresh, mut extras } = loaded;
                 // An explicit preview already includes the edits that requested it.
                 // Only keep the dirty payload if it changed during that load.
                 if state.frappe_form_dirty && draft_before_load.as_ref()
@@ -2065,6 +2561,11 @@ pub(crate) fn refresh_frappe_form_with_document(
                     }) {
                         document = edited.clone();
                     }
+                } else if journal_refresh.0 {
+                    state.frappe_form_dirty = true;
+                }
+                if let Some(dimensions) = extras.dimensions.as_mut() {
+                    dimensions.update(&mut document, &metadata);
                 }
                 if stale_metadata {
                     super::route_cache::revalidate_metadata(app, state, doctype.clone(), metadata.clone());
@@ -2073,20 +2574,48 @@ pub(crate) fn refresh_frappe_form_with_document(
                 if state.frappe_boot.is_none() {
                     state.frappe_boot = boot;
                 }
+                if let (Some(boot), Some(round_row_wise_tax)) = (state.frappe_boot.as_mut(), round_row_wise_tax) {
+                    boot["sysdefaults"]["round_row_wise_tax"] = serde_json::json!(round_row_wise_tax);
+                }
                 if matches!(desk.router.current(), Route::Form { name: current, .. } if current.is_empty()) && !name.is_empty() {
                     desk.router.replace_current(Route::Form { doctype: doctype.clone(), name: name.clone() });
                     apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
                 }
                 desk.active_document = name.clone();
+                if dirty && matching {
+                    extras.item_prices = state.desk_loads.form_extras.as_ref().and_then(|current| current.item_prices.clone());
+                    if let Some(current) = state.desk_loads.form_extras.as_ref() {
+                        extras.item_stock_loaded = current.item_stock_loaded;
+                        extras.item_stock_rows.clone_from(&current.item_stock_rows);
+                        extras.item_stock_more = current.item_stock_more;
+                    }
+                    if doctype == "Item" {
+                        extras.onload = state.desk_loads.form_extras.as_ref().and_then(|current| current.onload.clone());
+                    }
+                }
                 state.desk_loads.form_loaded = (state.desk_loads.write_revision == write_revision)
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
                 state.frappe_current_document_payload = Some(document.clone());
+                extras.party_overview = state.desk_loads.form_extras.as_ref().filter(|_| matching)
+                    .and_then(|current| current.party_overview.clone());
                 state.desk_loads.form_extras = Some(extras.clone());
                 state.desk_loads.form_enriched = false;
                 repaint_frappe_form(app, state);
+                if let Some(error) = journal_refresh.1 {
+                    show_alert(error, "red");
+                }
                 crate::runtime::perf_trace::data_applied(app.window());
+                if doctype == payment_reconciliation::DOCTYPE {
+                    payment_reconciliation::refresh(app, state);
+                    return;
+                }
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
+                show_party_overview(app, state);
+                if let Some(tab) = app.get_frappe_form_tabs().row_data(state.frappe_active_tab) {
+                    load_item_stock_panel(app, state, desk, &tab.label);
+                    load_item_price_panel(app, state, desk, &tab.label);
+                }
             }
             Ok(None) => show_form_pick_document_empty_state(app, state, &doctype),
             Err(message) => show_frappe_form_error(app, "Open document", &message),
@@ -2103,16 +2632,20 @@ pub(super) fn complete_cached_form(app: &AppWindow, state: &mut PilotState, doct
         repaint_frappe_form(app, state);
     }
     crate::runtime::perf_trace::data_applied(app.window());
-    if state.desk_loads.form_enriched {
-        return;
+    if !state.desk_loads.form_enriched {
+        if let (Some(document), Some(extras)) = (state.frappe_current_document_payload.clone(), state.desk_loads.form_extras.clone()) {
+            load_deferred_form_data(
+                app, state, doctype.to_owned(), document, extras,
+                state.frappe_icon_sprites.keys().cloned().collect(),
+                state.frappe_currency_symbols.keys().cloned().collect(),
+            );
+        }
     }
-    if let (Some(document), Some(extras)) = (state.frappe_current_document_payload.clone(), state.desk_loads.form_extras.clone()) {
-        load_deferred_form_data(
-            app, state, doctype.to_owned(), document, extras,
-            state.frappe_icon_sprites.keys().cloned().collect(),
-            state.frappe_currency_symbols.keys().cloned().collect(),
-        );
-    }
+    show_party_overview(app, state);
+}
+
+pub(crate) fn show_party_overview(app: &AppWindow, state: &mut PilotState) {
+    super::integration::party_overview::show(app, state);
 }
 
 fn load_deferred_form_data(
@@ -2129,8 +2662,16 @@ fn load_deferred_form_data(
     let Some(meta) = frappe_root_meta(&metadata, &doctype) else { return };
     let boot = state.frappe_boot.clone();
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
+    let settings_item_meta = (doctype == "Item Variant Settings").then(||
+        state.frappe_metadata.get("Item").and_then(|payload| frappe_root_meta(payload, "Item"))
+    ).flatten();
     super::integration::spawn_desk_background(app, &state.desk_loads.form, move || {
         let mut extras = extras;
+        if doctype == "Item Variant Settings" {
+            extras.variant_settings_item_meta = settings_item_meta.or_else(|| {
+                frappe_root_meta(&client.doctype_metadata("Item").ok()?, "Item")
+            });
+        }
         let hide_empty = hide_empty.or_else(|| {
             let settings = client.get_document("System Settings", "System Settings").ok()?;
             settings.get("hide_empty_read_only_fields").map(|value| frappe_boolish(Some(value)))
@@ -2140,9 +2681,27 @@ fn load_deferred_form_data(
         let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &doctype, &known_sprites);
         let (extras, currencies) = load_form_extras(&client, &doctype, &metadata, &meta, &document, boot.as_ref(), &known_currencies, extras);
         (extras, sprites, currencies)
-    }, |app, state, _, (extras, sprites, currencies)| {
+    }, |app, state, _, (mut extras, sprites, currencies)| {
+        if let Some(current) = &state.desk_loads.form_extras {
+            extras.item_asset_naming_series = current.item_asset_naming_series.clone()
+                .or(extras.item_asset_naming_series);
+        }
         state.desk_loads.form_enriched = true;
         state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
+        if let Some(current) = state.desk_loads.form_extras.as_ref() {
+            extras.item_prices = current.item_prices.clone();
+            extras.party_overview_request = current.party_overview_request;
+            extras.customer_companies.clone_from(&current.customer_companies);
+            extras.party_overview.clone_from(&current.party_overview);
+            extras.frequently_ordered_items.clone_from(&current.frequently_ordered_items);
+            extras.party_specific_items.clone_from(&current.party_specific_items);
+            extras.party_rule_list.clone_from(&current.party_rule_list);
+            if current.item_stock_loaded {
+                extras.item_stock_loaded = true;
+                extras.item_stock_rows.clone_from(&current.item_stock_rows);
+                extras.item_stock_more = current.item_stock_more;
+            }
+        }
         if state.desk_loads.form_extras.as_ref() != Some(&extras) || !sprites.is_empty() || !currencies.is_empty() {
             state.frappe_icon_cache.clear();
             state.frappe_icon_sprites.extend(sprites);
@@ -2164,7 +2723,10 @@ fn build_form_panels(
     fields: &[&str],
     doctype: &str,
     doc: &serde_json::Value,
+    meta: &serde_json::Value,
     extras: &FormExtras,
+    boot: Option<&serde_json::Value>,
+    can_write: bool,
     mut y: f32,
 ) -> (Vec<FrappeFormPanel>, f32) {
     if frappe_truthy(doc.get("__islocal")) {
@@ -2172,29 +2734,45 @@ fn build_form_panels(
     }
     let action = |label: &str, target: &str, field: &str, name: &str| FrappeFormPanelAction {
         label: label.into(), target: target.into(), field: field.into(), document: name.into(),
+        menu: Default::default(),
     };
     let mut panels = Vec::new();
     let mut push = |kind: &str, title: &str, description: &str, actions, panel_y: f32, height: f32| {
         panels.push(FrappeFormPanel {
             kind: kind.into(), title: title.into(), description: description.into(),
-            actions: slint_model(actions), y: panel_y, height,
+            actions: slint_model(actions), y: panel_y, height, ..Default::default()
         });
     };
-    if fields.contains(&"overview_html") && doctype == "Customer" {
-        let companies = extras.customer_companies.as_ref().and_then(|value| value.as_array());
-        let has_activity = companies.is_some_and(|companies| !companies.is_empty());
-        let heading = if has_activity { "Customer activity" } else { "No activity yet" };
-        let company_text = companies.into_iter().flatten().filter_map(|row| {
-            row.as_str().or_else(|| row["company"].as_str())
-        }).collect::<Vec<_>>().join(", ");
-        let description = if has_activity { company_text.as_str() } else {
+    let mut overview_details = None;
+    if fields.contains(&"overview_html") && matches!(doctype, "Customer" | "Supplier") {
+        let empty = if doctype == "Customer" {
             "Quotations, orders, invoices and payments for this customer will show up here."
+        } else {
+            "Quotations, orders, bills and payments for this supplier will show up here."
         };
-        push("overview", heading, description, vec![
-            action("New Quotation", "Quotation", "party_name", ""),
-            action("New Sales Order", "Sales Order", "customer", ""),
-        ], y, 194.0);
-        y += 194.0;
+        if let Some(overview) = &extras.party_overview {
+            let name = doc["name"].as_str().unwrap_or_default();
+            let details = overview.project(doctype, name, extras.customer_companies.as_ref(), boot, can_write);
+            let chart_height: f32 = details.charts.iter().map(|chart| {
+                chart.body_height + 38.0 + if chart.subtitle.is_empty() { 0.0 } else { 22.0 }
+                    + if chart.note.is_empty() { 0.0 } else { 26.0 }
+            }).sum();
+            let height = 282.0 + if details.position.row_count() > 0 { 80.0 } else { 0.0 }
+                + if details.pipeline_note.is_empty() { 0.0 } else { 26.0 }
+                + chart_height + 34.0 * details.recent.row_count() as f32;
+            push("party-overview", "Overview", "", Vec::new(), y, height);
+            overview_details = Some(details);
+            y += height;
+        } else if extras.customer_companies.as_ref().and_then(serde_json::Value::as_array).is_some_and(Vec::is_empty) {
+            let actions = super::integration::party_overview::empty_actions(doctype, boot)
+                .map(|target| action(&format!("New {target}"), target, "party_overview_create", "")).collect();
+            push("overview", "No activity yet", empty, actions, y, 194.0);
+            y += 194.0;
+        } else {
+            let title = if extras.customer_companies.is_none() { "Loading overview…" } else { "Could not load overview" };
+            push("overview", title, "", Vec::new(), y, 160.0);
+            y += 160.0;
+        }
     }
     let mut address_height = 0.0f32;
     for (field, list, kind, target, empty) in [
@@ -2205,8 +2783,15 @@ fn build_form_panels(
             let rows = doc["__onload"][list].as_array()
                 .or_else(|| extras.onload.as_ref().and_then(|onload| onload[list].as_array()))
                 .map(Vec::as_slice).unwrap_or_default();
-            let mut actions = rows.iter().filter_map(|row| row["name"].as_str())
-                .map(|name| action(name, target, "", name)).collect::<Vec<_>>();
+            let primary = super::integration::party_cards::primary_name(doc, rows, meta, target);
+            let mut names = rows.iter().filter_map(|row| row["name"].as_str()).collect::<Vec<_>>();
+            names.sort_by_key(|&name| Some(name) != primary);
+            let mut actions = names.into_iter().map(|name| {
+                let mut action = action(name, target, "", name);
+                let primary_label = if Some(name) == primary { "Unset as Primary" } else { "Set as Primary" };
+                action.menu = slint_model(vec!["Edit".into(), primary_label.into(), format!("Unlink {target}").into()]);
+                action
+            }).collect::<Vec<_>>();
             actions.push(action(&format!("New {target}"), target, "links", ""));
             let height = (65.0 + actions.len() as f32 * 33.0).max(162.0);
             push(kind, "", if rows.is_empty() { empty } else { target }, actions, y, height);
@@ -2226,28 +2811,100 @@ No sales orders from this {} yet.", doctype.to_lowercase(), doctype.to_lowercase
 
 {}", doctype.to_lowercase(), names.join(", "))
         };
-        push("items", "Frequently Bought", &description, Vec::new(), y, 218.0);
-        y += 218.0;
+        let orders = if doctype == "Supplier" { "Purchase Order" } else { "Sales Order" };
+        let actions = rows.iter().filter_map(|row| {
+            let name = row["item_code"].as_str().or_else(|| row["name"].as_str())?;
+            let label = row["item_name"].as_str().unwrap_or(name);
+            Some([action(label, "Item", "", name),
+                action(&format!("Orders for {label}"), orders, &format!("orders:{name}"), "")])
+        }).flatten().collect::<Vec<_>>();
+        let height = (114.0 + actions.len() as f32 * 32.0).max(218.0);
+        push("items", "Frequently Bought", &description, actions, y, height);
+        y += height;
     }
     if fields.contains(&"party_specific_items_html") {
         let rows = extras.party_specific_items.as_ref().and_then(|value| value.as_array()).map(Vec::as_slice).unwrap_or_default();
-        let names = rows.iter().filter_map(|row| {
-            let value = row["based_on_value"].as_str()?;
+        let searchable = extras.party_rule_list.search_visible(rows.len());
+        let (visible, total) = extras.party_rule_list.page(rows);
+        let context = if doctype == "Customer" {
+            "When selling to this customer, only these items can be selected."
+        } else {
+            "When buying from this supplier, only these items can be selected."
+        };
+        let status = if rows.is_empty() {
+            if doctype == "Customer" {
+                "No limits set. Every item can be sold to this customer.".into()
+            } else {
+                "No limits set. Every item can be bought from this supplier.".into()
+            }
+        } else if total == 0 {
+            "No matching restrictions.".into()
+        } else if visible.len() < total {
+            format!("Showing {} of {total}", visible.len())
+        } else {
+            String::new()
+        };
+        let mut names = Vec::new();
+        let mut actions = Vec::new();
+        let can = |permission| frappe_boot_user_can(boot, permission, "Party Specific Item");
+        if can("can_create") {
+            actions.push(action("Add", "Party Specific Item", "party", ""));
+        }
+        let more = visible.len() < total;
+        for row in visible {
+            let Some(value) = row["based_on_value"].as_str() else { continue };
             let kind = row["restrict_based_on"].as_str().unwrap_or("Item");
             let label = row["item_name"].as_str().filter(|name| !name.is_empty()).unwrap_or(value);
-            Some(format!("{kind}: {label}"))
-        }).collect::<Vec<_>>();
-        let description = if names.is_empty() {
-            "When selling to this customer, only these items can be selected.
-
-No limits set. Every item can be sold to this customer.".to_owned()
+            if !searchable {
+                names.push(format!("{kind}: {label}"));
+            }
+            actions.push(action(label, kind, "", value));
+            if let Some(name) = row["name"].as_str() {
+                if kind != "Item" && frappe_truthy(row.get("item_count")) {
+                    actions.push(action(&format!("View items in {label}"), "Party Specific Item", &format!("show:{name}"), ""));
+                }
+                if can("can_delete") && !frappe_truthy(row.get("party")) {
+                    actions.push(action(&format!("Remove {label}"), "Party Specific Item", &format!("remove:{name}"), ""));
+                }
+            }
+        }
+        if more {
+            actions.push(action("Load More", "Party Specific Item", "more", ""));
+        }
+        let description = if !names.is_empty() {
+            format!("{context}\n\n{}", names.join(", "))
+        } else if status.is_empty() {
+            context.into()
         } else {
-            format!("When selling to this customer, only these items can be selected.
-
-{}", names.join(", "))
+            format!("{context}\n{status}")
         };
-        push("items", "Customer Specific Items", &description, vec![action("Add", "Party Specific Item", "party", "")], y, 250.0);
-        y += 250.0;
+        let offset = if searchable { 146.0 } else { 114.0 };
+        let height = (offset + actions.len() as f32 * 32.0).max(250.0);
+        let kind = if searchable { "party-item-rules-search" } else { "items" };
+        push(kind, &format!("{doctype} Specific Items"), &description, actions, y, height);
+        y += height;
+    }
+    if doctype == "Item" && fields.contains(&"prices_html") {
+        if let Some(prices) = extras.item_prices.as_ref() {
+            let (price_panels, end) = super::integration::item_prices::panels(doc, prices,
+                frappe_boot_user_can(boot, "can_create", "Item Price"), y);
+            panels.extend(price_panels);
+            y = end;
+        }
+    } else if doctype == "Item Price" && fields.contains(&"bulk_import_help") {
+        push("item-price-import", "", "", vec![action("Import in Bulk", "Data Import", "bulk_import_help", "")], y, 42.0);
+        y += 42.0;
+    }
+    if doctype == "Item" && fields.contains(&"stock_levels_html") && extras.item_stock_loaded {
+        let (stock_panels, end) = super::integration::item_stock::panels(&extras.item_stock_rows,
+            extras.item_stock_more, frappe_boot_user_can(boot, "can_write", "Stock Entry"), y);
+        panels.extend(stock_panels);
+        y = end;
+    }
+    if let Some(details) = overview_details {
+        if let Some(panel) = panels.iter_mut().find(|panel| panel.kind == "party-overview") {
+            panel.party_overview = details;
+        }
     }
     (panels, y)
 }
@@ -2263,93 +2920,158 @@ fn load_form_extras(
     mut extras: FormExtras,
 ) -> (FormExtras, HashMap<String, String>) {
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
-    if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
-        if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
-            .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"))
-        {
-            extras.avatar_bytes = client.get_bytes(path).ok().filter(|bytes| bytes.len() <= 8 * 1024 * 1024).unwrap_or_default();
-        }
-        let has_field = |name: &str| frappe_fields(meta).iter().any(|field| field["fieldname"] == name);
-        if doctype == "Customer" && has_field("overview_html") {
-            extras.customer_companies = client.post_method(
-                "erpnext.selling.doctype.customer.customer_overview.get_customer_companies",
-                &serde_json::json!({"customer": name}),
-            ).ok();
-        }
-        if (has_field("address_html") || has_field("contact_html")) && document.get("__onload").is_none() {
-            extras.onload = client.load_doc_with_info(doctype, name).ok()
-                .and_then(|bundle| bundle.doc.get("__onload").cloned());
-        }
-        // The Items tab's party panels load when that tab opens (load_party_item_panels).
-
-        if let Some(dashboard) = meta.get("__dashboard") {
-            let mut heatmap_targets = Vec::new();
-            for group in dashboard.get("transactions").and_then(|value| value.as_array()).into_iter().flatten() {
-                for target in group.get("items").and_then(|value| value.as_array()).into_iter().flatten().filter_map(|item| item.as_str()) {
-                    if !frappe_boot_user_can(boot, "can_read", target) {
-                        continue;
-                    }
-                    heatmap_targets.push(target);
-                    let field = group.get("fieldnames").and_then(|fields| fields.get(target))
-                        .or_else(|| group.get("fieldname"))
-                        .or_else(|| dashboard.get("fieldname"))
-                        .and_then(|value| value.as_str()).unwrap_or_default();
-                    if !field.is_empty() {
-                        extras.connection_counts.entry((target.to_owned(), field.to_owned())).or_insert_with(|| {
-                            client.document_count_raw(target, serde_json::json!([[target, field, "=", name]])).unwrap_or(0)
-                        });
-                    }
+    let saved = !name.is_empty() && !frappe_truthy(document.get("__islocal"));
+    let mut heatmap_targets = Vec::new();
+    let mut counts = Vec::new();
+    let dashboard = meta.get("__dashboard").filter(|_| saved);
+    if let Some(dashboard) = dashboard {
+        for group in dashboard.get("transactions").and_then(|value| value.as_array()).into_iter().flatten() {
+            for target in group.get("items").and_then(|value| value.as_array()).into_iter().flatten().filter_map(|item| item.as_str()) {
+                if !frappe_boot_user_can(boot, "can_read", target) {
+                    continue;
                 }
-            }
-            if !heatmap_targets.is_empty() && frappe_truthy(dashboard.get("heatmap")) {
-                extras.connection_activity = client.post_method("frappe.desk.notifications.get_open_count",
-                    &serde_json::json!({"doctype": doctype, "name": name, "items": heatmap_targets})).ok();
+                heatmap_targets.push(target);
+                let field = group.get("fieldnames").and_then(|fields| fields.get(target))
+                    .or_else(|| group.get("fieldname"))
+                    .or_else(|| dashboard.get("fieldname"))
+                    .and_then(|value| value.as_str()).unwrap_or_default();
+                let key = (target.to_owned(), field.to_owned());
+                if !field.is_empty() && !extras.connection_counts.contains_key(&key) && !counts.contains(&key) {
+                    counts.push(key);
+                }
             }
         }
     }
-    let mut target_meta = HashMap::new();
-    let mut currencies = HashMap::new();
     let defaults = crate::format::site_sysdefaults();
     let fallback_currency = extras.company_currency.as_ref()
         .filter(|(company, _)| document["company"].as_str() == Some(company.as_str()))
         .map(|(_, code)| code.as_str())
-        .unwrap_or(&defaults.default_currency);
-    let mut load_currency = |row: &serde_json::Value, field: &serde_json::Value| {
-        let options = field["options"].as_str().unwrap_or_default();
-        let code = super::boot::frappe_currency_code(boot, row, document, options, fallback_currency);
-        if !known_currencies.iter().any(|known| known == code)
-            && super::boot::frappe_boot_currency_symbol(boot, code).is_none()
-            && !(code == defaults.default_currency && !defaults.currency_symbol.is_empty())
-        {
-            currencies.entry(code.to_owned()).or_insert_with(|| super::boot::load_currency_symbol(client, code));
-        }
-    };
-    for field in frappe_fields(meta) {
-        let Some(fieldname) = field.get("fieldname").and_then(|value| value.as_str()) else { continue };
-        match field.get("fieldtype").and_then(|value| value.as_str()) {
-            Some("Link") => {
-                let raw = document.get(fieldname).and_then(|value| value.as_str()).unwrap_or_default();
-                if let Some(title) = load_link_title(&mut target_meta, boot, client, meta, fieldname, raw) {
-                    extras.link_titles.insert(fieldname.to_owned(), (raw.to_owned(), title));
+        .unwrap_or(&defaults.default_currency)
+        .to_owned();
+    let mut currency_codes = Vec::<String>::new();
+    let mut link_fields = Vec::new();
+    {
+        let mut want_currency = |row: &serde_json::Value, field: &serde_json::Value| {
+            if super::boot::journal_currency_fallback(boot, document).is_some() {
+                return;
+            }
+            let options = field["options"].as_str().unwrap_or_default();
+            let code = super::boot::frappe_currency_code(boot, row, document, options, &fallback_currency);
+            if !known_currencies.iter().any(|known| known == code)
+                && super::boot::frappe_boot_currency_symbol(boot, code).is_none()
+                && !(code == defaults.default_currency && !defaults.currency_symbol.is_empty())
+                && !currency_codes.iter().any(|known| known == code)
+            {
+                currency_codes.push(code.to_owned());
+            }
+        };
+        for field in frappe_fields(meta) {
+            let Some(fieldname) = field.get("fieldname").and_then(|value| value.as_str()) else { continue };
+            match field.get("fieldtype").and_then(|value| value.as_str()) {
+                Some("Link") => {
+                    let raw = document.get(fieldname).and_then(|value| value.as_str()).unwrap_or_default();
+                    if let Some(target) = link_title_target(boot, meta, fieldname, raw) {
+                        link_fields.push((fieldname, raw, target));
+                    }
                 }
-            }
-            Some("Currency") => {
-                load_currency(document, field);
-            }
-            Some("Table") => {
-                if let (Some(child_meta), Some(rows)) = (child_table_meta(metadata, field), document[fieldname].as_array()) {
-                    for child_field in frappe_fields(child_meta).iter().filter(|child| child["fieldtype"] == "Currency") {
-                        for row in rows {
-                            load_currency(row, child_field);
+                Some("Currency") => want_currency(document, field),
+                Some("Table") => {
+                    if let (Some(child_meta), Some(rows)) = (child_table_meta(metadata, field), document[fieldname].as_array()) {
+                        for child_field in frappe_fields(child_meta).iter().filter(|child| child["fieldtype"] == "Currency") {
+                            for row in rows {
+                                want_currency(row, child_field);
+                            }
                         }
                     }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
-    (extras, currencies)
+    let mut targets = link_fields.iter().map(|(_, _, target)| target.clone()).collect::<Vec<_>>();
+    targets.sort();
+    targets.dedup();
+    let has_field = |field_name: &str| frappe_fields(meta).iter().any(|field| field["fieldname"] == field_name);
+    let avatar_path = form_image_field(meta).and_then(|key| document[key].as_str())
+        .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"));
+    let preload_item = saved && doctype == "Item" && extras.onload.is_none();
+    let address_onload = saved && (has_field("address_html") || has_field("contact_html")) && document.get("__onload").is_none();
+    let heatmap = dashboard.is_some_and(|dashboard| !heatmap_targets.is_empty() && frappe_truthy(dashboard.get("heatmap")));
+    let (singles, count_values, currency_symbols, link_titles) = std::thread::scope(|scope| {
+        let item_price_filters = (doctype == "Item Price").then(|| document["item_code"].as_str().filter(|item| !item.is_empty()))
+            .flatten()
+            .map(|item| scope.spawn(move || super::integration::item_prices::price_list_filters(client, item)
+                .ok().map(|filters| (item.to_owned(), filters))));
+        let asset_series = (doctype == "Item" && frappe_truthy(document.get("is_fixed_asset")))
+            .then(|| scope.spawn(|| super::integration::desk_writes::item_asset_series(client).ok().flatten()));
+        let item_onload = preload_item.then(|| scope.spawn(|| super::integration::item_opening::preload_onload(client, document, boot)));
+        let received = saved.then(|| scope.spawn(|| super::integration::procurement::received_items(client, document, boot)));
+        let unreconcile = saved.then(|| scope.spawn(|| super::integration::unreconcile::has_references(client, document)));
+        let avatar = avatar_path.filter(|_| saved).map(|path| scope.spawn(move || {
+            client.get_bytes(path).ok().filter(|bytes| bytes.len() <= 8 * 1024 * 1024).unwrap_or_default()
+        }));
+        let address = address_onload.then(|| scope.spawn(|| client.load_doc_with_info(doctype, name).ok()
+            .and_then(|bundle| bundle.doc.get("__onload").cloned())));
+        let activity = heatmap.then(|| scope.spawn(|| client.post_method("frappe.desk.notifications.get_open_count",
+            &serde_json::json!({"doctype": doctype, "name": name, "items": heatmap_targets})).ok()));
+        let link_titles = scope.spawn(|| {
+            let target_meta = concurrent_map(&targets, |target| {
+                client.doctype_metadata(target).ok().and_then(|payload| frappe_root_meta(&payload, target))
+            });
+            let target_meta = targets.iter().zip(target_meta).collect::<HashMap<_, _>>();
+            concurrent_map(&link_fields, |(fieldname, raw, target)| {
+                load_link_title(client, target, target_meta.get(target).and_then(Option::as_ref), raw)
+                    .map(|title| (fieldname.to_string(), (raw.to_string(), title)))
+            })
+        });
+        let currency_symbols = scope.spawn(|| concurrent_map(&currency_codes, |code| {
+            (code.clone(), super::boot::load_currency_symbol(client, code))
+        }));
+        let count_values = concurrent_map(&counts, |(target, field)| {
+            client.document_count_raw(target, serde_json::json!([[target, field, "=", name]])).unwrap_or(0)
+        });
+        let singles = (
+            item_price_filters.map(|handle| handle.join().expect("Desk item price request")),
+            asset_series.map(|handle| handle.join().expect("Desk asset series request")),
+            item_onload.map(|handle| handle.join().expect("Desk item onload request")),
+            received.map(|handle| handle.join().expect("Desk received items request")),
+            unreconcile.map(|handle| handle.join().expect("Desk unreconcile request")),
+            avatar.map(|handle| handle.join().expect("Desk avatar request")),
+            address.map(|handle| handle.join().expect("Desk address onload request")),
+            activity.map(|handle| handle.join().expect("Desk open count request")),
+        );
+        (singles, count_values, currency_symbols.join().expect("Desk currency request"), link_titles.join().expect("Desk link title request"))
+    });
+    let (item_price_filters, asset_series, item_onload, received, unreconcile, avatar, address, activity) = singles;
+    if let Some(filters) = item_price_filters {
+        extras.item_price_filters = filters;
+    }
+    if let Some(series) = asset_series {
+        extras.item_asset_naming_series = series;
+    }
+    if let Some(onload) = item_onload {
+        extras.onload = onload;
+    }
+    if let Some(received) = received {
+        extras.received_sales_order_items = received;
+    }
+    if let Some(unreconcile) = unreconcile {
+        extras.can_unreconcile = unreconcile;
+    }
+    if let Some(avatar) = avatar {
+        extras.avatar_bytes = avatar;
+    }
+    if let Some(onload) = address {
+        extras.onload = onload;
+    }
+    extras.connection_counts.extend(counts.into_iter().zip(count_values));
+    if let Some(activity) = activity {
+        extras.connection_activity = activity;
+    }
+    extras.link_titles.extend(link_titles.into_iter().flatten());
+    (extras, currency_symbols.into_iter().collect())
 }
+
 
 const FREQUENTLY_ORDERED_METHOD: &str =
     "erpnext.selling.doctype.party_specific_item.party_specific_item.get_frequently_ordered_items";
@@ -2358,6 +3080,31 @@ const PARTY_SPECIFIC_METHOD: &str =
 
 /// Desk renders the party panels (Frequently Bought, Customer Specific Items) only when their
 /// tab is opened, so their lookups are not part of the form load. Called on tab selection.
+pub(crate) fn load_item_stock_panel(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, tab: &str) {
+    if tab == "Inventory" {
+        super::integration::item_stock::load_panel(app, state, desk, 0);
+    }
+}
+
+pub(super) fn tab_contains(state: &PilotState, tab_label: &str, key: &str) -> bool {
+    let doctype = active_frappe_doctype(state);
+    let Some(meta) = state.frappe_metadata.get(doctype)
+        .and_then(|metadata| super::boot::frappe_root_meta(metadata, doctype)) else { return false; };
+    let mut tab = "Details";
+    for field in frappe_fields(&meta) {
+        if field["fieldtype"] == "Tab Break" {
+            tab = field["label"].as_str().unwrap_or_default();
+        } else if tab == tab_label && field["fieldname"] == key {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn load_item_price_panel(app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers, tab: &str) {
+    super::integration::item_prices::load_panel(app, state, desk, tab);
+}
+
 pub(crate) fn load_party_item_panels(app: &AppWindow, state: &mut PilotState, tab_label: &str) {
     let doctype = active_frappe_doctype(state).to_owned();
     let Some(meta) = state.frappe_metadata.get(&doctype)
@@ -2405,6 +3152,35 @@ pub(crate) fn load_party_item_panels(app: &AppWindow, state: &mut PilotState, ta
         });
     });
 }
+pub(super) fn reveal_form_field(app: &AppWindow, state: &mut PilotState, target: &str) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    let Some(meta) = state.frappe_metadata.get(&doctype)
+        .and_then(|payload| frappe_root_meta(payload, &doctype)) else { return };
+    let mut tab = "Details";
+    let mut section = None;
+    for field in frappe_fields(&meta) {
+        match field["fieldtype"].as_str() {
+            Some("Tab Break") => {
+                tab = field["label"].as_str().unwrap_or("Details");
+                section = None;
+            }
+            Some("Section Break") => section = field["fieldname"].as_str(),
+            _ if field["fieldname"] == target => {
+                if let Some(index) = app.get_frappe_form_tabs().iter().position(|item| item.label == tab) {
+                    state.frappe_active_tab = index;
+                }
+                if let Some(section) = section {
+                    state.frappe_section_overrides.insert((doctype, section.to_owned()), false);
+                }
+                repaint_frappe_form(app, state);
+                app.set_frappe_focus_field(target.into());
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(crate) fn repaint_frappe_form(app: &AppWindow, state: &mut PilotState) {
     render_frappe_form(app, state, false);
 }
@@ -2496,6 +3272,7 @@ fn apply_frappe_form(
     extras: &FormExtras,
     preserve_editors: bool,
 ) {
+    app.set_frappe_focus_field("".into());
     let is_unsaved_new = document_name.is_empty();
     let projected_totals = empty_transaction_totals(meta, document);
     let document = projected_totals.as_ref().unwrap_or(document);
@@ -2505,8 +3282,48 @@ fn apply_frappe_form(
         .map(|(_, currency)| currency.as_str())
         .or_else(|| super::boot::frappe_company_currency(boot.as_ref(), document));
     let fallback_currency = company_currency.unwrap_or(&state.sysdefaults.default_currency).to_owned();
-    let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), document, company_currency);
-    let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
+    let mut form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), document, company_currency);
+    if super::integration::stock_manufacturing::hide_get_items(document) {
+        form_js_hidden_fields.insert("get_items".into());
+    }
+    let mut form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
+    let item_onload = document.get("__onload").or(extras.onload.as_ref());
+    if doctype == "Item" {
+        let defaults = boot.as_ref().map(|boot| &boot["user"]["defaults"]);
+        let item_default = |key: &str| defaults.and_then(|defaults| defaults.get(key))
+            .map(|value| value.as_array().and_then(|values| values.first()).unwrap_or(value));
+        if !khitmee_erp::write_path::value_is_truthy(item_default("enable_serial_and_batch_no_for_item")) {
+            form_js_hidden_fields.extend(["serial_no_series", "batch_number_series", "create_new_batch",
+                "has_expiry_date", "retain_sample"].map(str::to_owned));
+            form_js_read_only_fields.extend(["has_serial_no", "has_batch_no"].map(str::to_owned));
+        }
+        if frappe_truthy(document.get("is_fixed_asset")) {
+            form_js_read_only_fields.extend(["has_serial_no", "serial_no_series"].map(str::to_owned));
+        }
+        if !frappe_truthy(document.get("auto_create_assets")) {
+            form_js_hidden_fields.insert("asset_naming_series".to_owned());
+        }
+        if is_unsaved_new {
+            form_js_hidden_fields.insert("disabled".to_owned());
+        } else if let Some(onload) = item_onload {
+            if frappe_truthy(onload.get("stock_exists")) {
+                form_js_read_only_fields.extend(["is_stock_item", "is_customer_provided_item",
+                    "has_serial_no", "has_batch_no", "has_variants"].map(str::to_owned));
+            }
+            if frappe_truthy(onload.get("asset_exists")) {
+                form_js_read_only_fields.insert("is_fixed_asset".to_owned());
+            }
+        }
+        if item_default("item_naming_by").and_then(serde_json::Value::as_str) != Some("Naming Series")
+            || frappe_truthy(document.get("variant_of"))
+            || (!is_unsaved_new && meta["naming_rule"] == "By \"Naming Series\" field")
+        {
+            form_js_hidden_fields.insert("naming_series".to_owned());
+        }
+        if !frappe_boot_user_can(boot.as_ref(), "can_create", "Item Price") {
+            form_js_hidden_fields.insert("standard_rate".to_owned());
+        }
+    }
     let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);
     let can = |permission| frappe_boot_user_can(boot.as_ref(), permission, &doctype);
     let has_form_permission = |permission: &str| boot.as_ref().is_some_and(|boot| {
@@ -2557,37 +3374,89 @@ fn apply_frappe_form(
     if !is_unsaved_new && can("can_create") {
         actions.push("Duplicate".into());
     }
+    use super::integration::page_head::{ActionGroup, visible_mapped_actions};
+    use super::integration::payment_reconciliation;
+    use super::integration::stock_production;
+    use super::integration::stock_entry_actions;
+    use super::integration::journal_actions;
     let (view_actions, create_actions, grouped_actions): (&[_], &[_], &[_]) =
         match (doctype, is_unsaved_new, docstatus) {
             ("Sales Invoice", false, 1) => (
                 if frappe_boolish(document.get("update_stock")) { &["Accounting Ledger", "Stock Ledger"] } else { &["Accounting Ledger"] },
-                &["Payment", "Return / Credit Note", "Payment Request", "Invoice Discounting", "Dunning", "Maintenance Schedule"],
+                &["Payment", "Payment Request", "Invoice Discounting", "Dunning", "Maintenance Schedule"],
                 &[],
             ),
             ("Quotation", false, 1) => (&[], &["Sales Order"], &[]),
             ("Sales Order", false, 1) => (&[], &["Delivery Note", "Sales Invoice"], &[]),
-            ("Delivery Note", false, 1) => (&[], &["Sales Invoice"], &[]),
+            ("Delivery Note", false, 1) if super::integration::page_head::delivery_note_can_invoice(document) =>
+                (&[], &["Sales Invoice"], &[]),
             ("Purchase Order", false, 1) => (&[], &["Purchase Receipt", "Purchase Invoice"], &[]),
-            ("Purchase Receipt", false, 1) => (&[], &["Purchase Invoice"], &[]),
-            ("Purchase Invoice", false, 1) => (&[], &["Payment"], &[]),
+            ("Purchase Receipt", false, 1) => (&[], &["Landed Cost Voucher"], &[]),
+            ("Purchase Invoice", false, 1) => (&[], &["Payment", "Payment Request", "Landed Cost Voucher"], &[]),
             ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[]),
+            ("Journal Entry", false, 1 | 2) => (&["Ledger"], &[], &[]),
+            ("Item", false, _) if
+                super::integration::page_head::stock_balance_filters(doctype, document_name, document, boot.as_ref()).is_some() =>
+                (&["Stock Balance", "Stock Ledger", "Stock Projected Qty"], &[], &[]),
+            ("Warehouse", false, _) if
+                super::integration::page_head::stock_balance_filters(doctype, document_name, document, boot.as_ref()).is_some() =>
+                (&["Stock Balance"], &[], &[]),
             ("Customer", false, _) => (
                 &["Accounts Receivable", "Accounting Ledger"],
                 &["Quotation", "Sales Order", "Opportunity", "Payment Entry", "Pricing Rule", "Bank Account"],
-                &["Get Customer Group Details"],
+                &[],
             ),
+            ("Supplier", false, _) => (&["Accounting Ledger", "Accounts Payable"], &[], &[]),
             _ => (&[], &[], &[]),
         };
+    let mapped = |group| {
+        visible_mapped_actions(
+            doctype,
+            group,
+            document,
+            extras.onload.as_ref().unwrap_or(&document["__onload"]),
+            boot.as_ref(),
+            has_form_permission("create"),
+        ).filter(|_| !is_unsaved_new).map(SharedString::from)
+    };
+    let create_actions = if doctype == "Supplier" && !is_unsaved_new {
+        &["Purchase Order", "Purchase Invoice", "Request for Quotation", "Supplier Quotation", "Bank Account", "Pricing Rule"]
+    } else {
+        create_actions
+    };
     let visible_create = create_actions.iter().filter_map(|&label| {
+        if label == "Landed Cost Voucher" {
+            return super::integration::page_head::can_create_landed_cost_voucher(document, boot.as_ref())
+                .then(|| SharedString::from(label));
+        }
+        if label == "Payment Request" {
+            return super::integration::page_head::can_request_invoice_payment(document, boot.as_ref())
+                .then(|| SharedString::from(label));
+        }
         let target = match label {
             "Payment" => "Payment Entry",
-            "Return / Credit Note" => "Sales Invoice",
             other => other,
         };
         frappe_boot_user_can(boot.as_ref(), "can_create", target)
             .then(|| SharedString::from(label))
-    }).collect();
-    let strings = |labels: &[&str]| slint_model(labels.iter().copied().map(SharedString::from).collect());
+    }).chain(mapped(ActionGroup::Create))
+        .chain([stock_entry_actions::MATERIAL_REQUEST, stock_entry_actions::RETENTION]
+            .into_iter().filter(|label| stock_entry_actions::visible(document, label)).map(SharedString::from))
+        .chain(stock_production::inspection_available(document).then(|| stock_production::INSPECTIONS.into()))
+        .chain(super::integration::stock_manufacturing::disassemble_available(document)
+            .then(|| super::integration::stock_manufacturing::DISASSEMBLE.into()))
+        .chain(journal_actions::intercompany_available(document).then(|| journal_actions::INTERCOMPANY.into()))
+        .chain(extras.revaluation_action.map(|action| action.label().into()))
+        .chain(super::integration::procurement::label(document, boot.as_ref(), extras.received_sales_order_items.as_ref(),
+            state.sysdefaults.float_precision).filter(|_| !is_unsaved_new).map(SharedString::from))
+        .chain(
+        (doctype == "Item" && !is_unsaved_new).then(|| super::integration::item_variants::create_labels(document))
+            .into_iter().flatten().copied().map(SharedString::from),
+    ).collect();
+
+    let variant_views = (doctype == "Item" && !is_unsaved_new
+        && !super::integration::item_variants::create_labels(document).is_empty())
+        .then_some(super::integration::item_variants::VIEW_LABELS).into_iter().flatten();
     // ERPNext's item.js adds its own top-level "Duplicate" button; other doctypes keep
     // Duplicate in the "..." menu only.
     let custom_buttons: &[&str] = if doctype == "Item" && !is_unsaved_new && can("can_create") {
@@ -2595,19 +3464,64 @@ fn apply_frappe_form(
     } else {
         &[]
     };
-    app.set_frappe_form_custom_buttons(strings(custom_buttons));
-    app.set_frappe_form_view_actions(strings(view_actions));
+    let update_items = super::integration::update_items::visible(
+        document, extras.onload.as_ref().or_else(|| document.get("__onload")), boot.as_ref(), form_can_write,
+    );
+    app.set_frappe_form_custom_buttons(slint_model(
+        custom_buttons.iter().copied().map(SharedString::from)
+            .chain(mapped(ActionGroup::Standalone))
+            .chain(journal_actions::quick_available(document).then(|| journal_actions::QUICK.into()))
+            .chain(update_items.then(|| super::integration::update_items::LABEL.into()))
+            .chain(payment_reconciliation::buttons(document).into_iter().map(SharedString::from))
+            .collect(),
+    ));
+    app.set_frappe_form_view_actions(slint_model(view_actions.iter().chain(variant_views).copied()
+        .chain(super::integration::page_head::can_view_received_stock_entries(document)
+            .then_some(super::integration::page_head::RECEIVED_STOCK_ENTRIES))
+        .map(SharedString::from).collect()));
     app.set_frappe_form_create_actions(slint_model(visible_create));
-    app.set_frappe_form_grouped_actions(strings(grouped_actions));
-    app.set_frappe_form_source_actions(slint_model(if is_unsaved_new {
+    let party_link = (!is_unsaved_new).then(|| {
+        super::integration::party_configuration::link_action(doctype, boot.as_ref())
+    }).flatten();
+    let onload = document.get("__onload").filter(|onload| onload.is_object())
+        .or(extras.onload.as_ref()).unwrap_or(&serde_json::Value::Null);
+    let opening = !is_unsaved_new && onload.get("stock_exists").is_some()
+        && super::integration::item_opening::can_open(document, boot.as_ref(), onload);
+    let group_details = (!is_unsaved_new).then(|| super::integration::party_groups::action_label(document)).flatten();
+    app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
+        .chain(stock_entry_actions::visible(document, stock_entry_actions::ALTERNATE)
+            .then_some(stock_entry_actions::ALTERNATE))
+        .chain(stock_production::mapping_available(document).then_some(stock_production::MAPPING))
+        .chain(journal_actions::reverse_available(document).then_some(journal_actions::REVERSE))
+        .chain((extras.can_unreconcile && super::integration::unreconcile::eligible(document))
+            .then_some(super::integration::unreconcile::LABEL))
+        .chain(opening.then_some(super::integration::item_opening::OPENING))
+        .chain(group_details)
+        .chain(party_link)
+        .map(SharedString::from).collect()));
+    app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
+        && !is_unsaved_new && has_form_permission("submit")
+    {
+        super::integration::page_head::sales_order_status_labels(document).map(SharedString::from).collect()
+    } else {
+        Vec::new()
+    }));
+    app.set_frappe_form_source_actions(slint_model(if docstatus == 0 {
         super::integration::page_head::item_sources(doctype)
             .iter()
+            .filter(|(source, _)| super::integration::page_head::item_source_visible(source, document, boot.as_ref()))
             .map(|(source, _)| SharedString::from(*source))
             .collect()
     } else {
         Vec::new()
     }));
-    app.set_frappe_form_create_primary(doctype == "Sales Invoice" && docstatus == 1);
+    app.set_frappe_form_create_primary(
+        (doctype == "Sales Invoice" && docstatus == 1)
+            || stock_production::inspection_available(document)
+            || (doctype == "Material Request" && app.get_frappe_form_create_actions().row_count() > 0)
+            || (doctype == "Delivery Note" && mapped(ActionGroup::Create).any(|label| label == "Credit Note"))
+            || (doctype == "Purchase Receipt" && mapped(ActionGroup::Create).any(|label| matches!(label.as_str(), "Purchase Return" | "Debit Note"))),
+    );
     app.set_frappe_form_new(is_unsaved_new);
     app.set_frappe_form_single(khitmee_erp::write_path::is_single_doctype(meta));
     actions.push("Copy to Clipboard".into());
@@ -2629,7 +3543,7 @@ fn apply_frappe_form(
         }
         .into(),
     );
-    let form_js_save_disabled = frappe_form_js_save_disabled(&meta, &document);
+    let form_js_save_disabled = doctype == payment_reconciliation::DOCTYPE || frappe_form_js_save_disabled(&meta, &document);
     app.set_frappe_show_primary_action(match docstatus {
         2 => has_form_permission("amend"),
         1 => show_cancel_action && can("can_cancel"),
@@ -2637,13 +3551,36 @@ fn apply_frappe_form(
     });
     app.set_frappe_show_form_sidebar(!single_column_form && !is_unsaved_new);
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
-    let all_form_fields = frappe_fields(&meta);
     let is_visible = |field: &serde_json::Value| {
-        !frappe_boolish(field.get("hidden"))
+        !form_field_hidden(field, document)
             && !frappe_field_js_hidden(field, Some(&form_js_hidden_fields))
             && frappe_depends_visible(field, &document)
     };
     let is_tab = |field: &serde_json::Value| field["fieldtype"] == "Tab Break";
+    let layout_meta = (is_unsaved_new
+        && frappe_truthy(document.get("__islocal"))
+        && meta["autoname"].as_str().is_some_and(|rule| {
+            rule.eq_ignore_ascii_case("prompt") || rule.eq_ignore_ascii_case("name")
+        }))
+    .then(|| {
+        let mut fields = frappe_fields(meta).to_vec();
+        let index = fields
+            .iter()
+            .position(is_visible)
+            .filter(|&index| is_tab(&fields[index]))
+            .map_or(0, |index| index + 1);
+        fields.insert(index, serde_json::json!({
+            "fieldname": "__newname",
+            "fieldtype": "Data",
+            "label": "Name",
+            "reqd": 1
+        }));
+        let mut layout_meta = meta.clone();
+        layout_meta["fields"] = serde_json::Value::Array(fields);
+        layout_meta
+    });
+    let layout_meta = layout_meta.as_ref().unwrap_or(meta);
+    let all_form_fields = frappe_fields(layout_meta);
     let has_tabbed_layout = all_form_fields.iter().any(|field| is_tab(field) && is_visible(field));
     let first_visible_is_tab = all_form_fields.iter().find(|field| is_visible(field)).is_some_and(is_tab);
     let push_tab = |tabs: &mut Vec<FrappeFormTab>, label: &str| {
@@ -2697,7 +3634,7 @@ fn apply_frappe_form(
 
     let tab_labels = tabs.iter().map(|tab| tab.label.to_string()).collect::<Vec<_>>();
     let mut tab_layouts = frappe_build_tab_layouts(
-        &meta,
+        layout_meta,
         &document,
         &tab_labels,
         form_read_only,
@@ -2748,11 +3685,17 @@ fn apply_frappe_form(
         html_by_tab.get(active_tab_label.as_deref().unwrap_or("Details")).map(Vec::as_slice).unwrap_or_default(),
         &doctype,
         &document,
+        meta,
         &extras,
+        boot.as_ref(),
+        form_can_write,
         cursor_y,
     );
     cursor_y = panel_end;
     let has_panels = !panels.is_empty();
+    let rule_panel = panels.iter().find(|panel| panel.kind == "party-item-rules-search");
+    app.set_frappe_party_item_rule_search_y(rule_panel.map_or(-1.0, |panel| panel.y + 91.0));
+    app.set_frappe_party_item_rule_query(extras.party_rule_list.query.as_str().into());
     app.set_frappe_form_panels(slint_model(panels));
     let dashboard_enabled = boot
         .as_ref()
@@ -3282,7 +4225,15 @@ fn apply_frappe_form(
                     description_y += part_height;
                     previous_margin = margin_after;
                 }
-                let select_options: Vec<SharedString> = field["options"].as_str()
+                let options = if doctype == "Item" && fieldname == "asset_naming_series" {
+                    item_onload.and_then(|onload| onload["asset_naming_series"].as_str())
+                        .filter(|series| !series.is_empty())
+                        .or(extras.item_asset_naming_series.as_deref())
+                        .or_else(|| field["options"].as_str())
+                } else {
+                    field["options"].as_str()
+                };
+                let select_options: Vec<SharedString> = options
                     .filter(|_| fieldtype == "Select")
                     .map(|options| options.split('\n').map(|option| option.trim().into()).collect())
                     .unwrap_or_default();
@@ -3477,7 +4428,7 @@ fn apply_frappe_form(
     app.set_frappe_heatmap_message(heatmap_message.into());
     app.set_frappe_heatmap_message_y(heatmap_message_y);
     app.set_frappe_dashboard_border_y(dashboard_border_y);
-    let labels = frappe_custom_action_labels(&meta, &document);
+    let labels = if doctype == payment_reconciliation::DOCTYPE { Vec::new() } else { frappe_custom_action_labels(&meta, &document) };
     let widths = labels.iter().map(|label| frappe_custom_action_width(label)).collect::<Vec<_>>();
     let total_width = widths.iter().sum::<f32>() + widths.len().saturating_sub(1) as f32 * 10.0;
     let navigation_start = crate::frappe_custom_action_navigation_start(form_can_write && !form_js_disabled && !form_js_save_disabled);
@@ -3526,6 +4477,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_form_view_actions(Default::default());
     app.set_frappe_form_create_actions(Default::default());
     app.set_frappe_form_grouped_actions(Default::default());
+    app.set_frappe_form_status_actions(Default::default());
     app.set_frappe_form_source_actions(Default::default());
     app.set_frappe_form_new(false);
     app.set_frappe_form_single(false);
@@ -3543,6 +4495,8 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_activity_y(140.0);
     app.set_status_text(format!("Choose a {doctype} document").into());
     app.set_frappe_form_tabs(slint_model(Vec::<FrappeFormTab>::new()));
+    app.set_frappe_party_item_rule_search_y(-1.0);
+    app.set_frappe_party_item_rule_query("".into());
     app.set_frappe_form_panels(slint_model(Vec::<FrappeFormPanel>::new()));
     app.set_frappe_form_has_avatar_image(false);
     app.set_frappe_form_avatar_image(slint::Image::default());
@@ -3562,6 +4516,10 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_child_rows(slint_model(Vec::<FrappeChildRow>::new()));
     app.set_frappe_timeline_entries(slint_model(Vec::<FrappeTimelineEntry>::new()));
 }
+
+#[cfg(test)]
+#[path = "form_extras_load_tests.rs"]
+mod form_extras_load_tests;
 
 #[cfg(test)]
 mod form_write_tests {
@@ -3816,6 +4774,143 @@ mod form_layout_tests {
     use std::collections::HashSet;
 
     #[test]
+    fn mandatory_prompt_name_follows_local_document_state() {
+        let metadata = json!({"docs": [{
+            "name": "Prompted",
+            "doctype": "DocType",
+            "autoname": "Prompt",
+            "fields": []
+        }]});
+        let draft = json!({"doctype": "Prompted", "name": "new-prompted-1", "__islocal": 1});
+        let lines = super::frappe_missing_mandatory_lines(&metadata, "Prompted", &draft);
+        assert_eq!(lines, ["Name is required."]);
+
+        let named = json!({"doctype": "Prompted", "name": "new-prompted-1", "__islocal": 1, "__newname": "e2e-parity-prompt"});
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Prompted", &named).is_empty());
+
+        let saved = json!({"doctype": "Prompted", "name": "PROMPT-0001"});
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Prompted", &saved).is_empty());
+    }
+
+    #[test]
+    fn same_currency_payment_received_amount_is_left_to_server_set_received_amount() {
+        let metadata = json!({"docs": [
+            {"name": "Payment Entry", "doctype": "DocType", "fields": [
+                {"fieldtype": "Currency", "fieldname": "received_amount", "label": "Received Amount", "reqd": 1}
+            ]}
+        ]});
+        let same = json!({"doctype": "Payment Entry", "__islocal": 1, "payment_type": "Receive",
+            "paid_from_account_currency": "USD", "paid_to_account_currency": "USD"});
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &same).is_empty());
+        let mut cross = same.clone();
+        cross["paid_to_account_currency"] = json!("EUR");
+        assert_eq!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &cross),
+            vec!["Received Amount is required.".to_owned()]);
+        let mut transfer = same.clone();
+        transfer["payment_type"] = json!("Internal Transfer");
+        assert_eq!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &transfer).len(), 1);
+    }
+
+    #[test]
+    fn payment_entry_exchange_rates_are_left_to_server_set_exchange_rate() {
+        let metadata = json!({"docs": [
+            {"name": "Payment Entry", "doctype": "DocType", "fields": [
+                {"fieldtype": "Float", "fieldname": "source_exchange_rate", "label": "Exchange Rate", "reqd": 1},
+                {"fieldtype": "Float", "fieldname": "target_exchange_rate", "label": "Exchange Rate", "reqd": 1}
+            ]}
+        ]});
+        let receive = json!({"doctype": "Payment Entry", "__islocal": 1, "source_exchange_rate": 1});
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &receive).is_empty());
+    }
+
+    #[test]
+    fn read_only_required_amounts_are_left_to_server_validation() {
+        let metadata = json!({"docs": [
+            {"name": "Payment Entry", "doctype": "DocType", "fields": [
+                {"fieldtype": "Currency", "fieldname": "paid_amount", "label": "Paid Amount", "reqd": 1},
+                {"fieldtype": "Currency", "fieldname": "base_paid_amount", "label": "Paid Amount (Company Currency)", "reqd": 1, "read_only": 1},
+                {"fieldtype": "Currency", "fieldname": "base_received_amount", "label": "Received Amount (Company Currency)", "reqd": 1, "read_only": 1}
+            ]}
+        ]});
+        let filled = json!({"doctype": "Payment Entry", "__islocal": 1, "paid_amount": 10});
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &filled).is_empty());
+        let empty = json!({"doctype": "Payment Entry", "__islocal": 1});
+        assert_eq!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &empty),
+            vec!["Paid Amount is required.".to_owned()]);
+    }
+
+    #[test]
+    fn new_sales_invoice_required_totals_do_not_block_filled_document() {
+        let metadata = json!({"docs": [
+            {"name": "Sales Invoice", "doctype": "DocType", "fields": [
+                {"fieldtype": "Link", "fieldname": "customer", "label": "Customer", "reqd": 1},
+                {"fieldtype": "Table", "fieldname": "items", "label": "Items", "options": "Sales Invoice Item", "reqd": 1},
+                {"fieldtype": "Currency", "fieldname": "base_net_total", "label": "Net Total (Company Currency)", "reqd": 1, "read_only": 1},
+                {"fieldtype": "Currency", "fieldname": "grand_total", "label": "Grand Total", "reqd": 1, "read_only": 1},
+                {"fieldtype": "Currency", "fieldname": "base_grand_total", "label": "Grand Total (Company Currency)", "reqd": 1, "read_only": 1}
+            ]},
+            {"name": "Sales Invoice Item", "doctype": "DocType", "istable": 1, "fields": []}
+        ]});
+        let meta = super::frappe_root_meta(&metadata, "Sales Invoice").unwrap();
+        let client = khitmee_erp::ErpClient::from_session_sid("http://127.0.0.1:9", "fixture").unwrap();
+        let boot = json!({"user": {"defaults": {}}, "docs": []});
+        let mut doc = khitmee_erp::write_path::build_new_doc("Sales Invoice", &meta, None);
+
+        super::super::transaction_defaults::initialize(&client, &meta, &boot, None, &mut doc).unwrap();
+        doc["customer"] = json!("e2e-parity-customer");
+        doc["items"] = json!([{"doctype": "Sales Invoice Item", "idx": 1}]);
+
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Sales Invoice", &doc).is_empty());
+    }
+
+    #[test]
+    fn mandatory_depends_on_evaluates_parent_scope_and_js_truthiness() {
+        let row = json!({"doctype": "Child", "flag": " "});
+        let parent = json!({"doctype": "ToDo", "track_batch": 1});
+        assert!(super::frappe_mandatory_depends_on(
+            "eval:['ToDo'].includes(parent.doctype) && parent.track_batch==1",
+            &row,
+            &parent,
+        ));
+        assert!(super::frappe_mandatory_depends_on(
+            "eval:in_list(['ToDo'], parent.doctype)",
+            &row,
+            &parent,
+        ));
+        assert!(super::frappe_mandatory_depends_on("flag", &row, &parent));
+
+        let inactive_parent = json!({"doctype": "ToDo", "track_batch": 0});
+        assert!(!super::frappe_mandatory_depends_on(
+            "eval:['ToDo'].includes(parent.doctype) && parent.track_batch==1",
+            &row,
+            &inactive_parent,
+        ));
+    }
+
+    #[test]
+    fn mandatory_child_rows_group_consecutive_row_numbers_like_web() {
+        let metadata = json!({"docs": [
+            {"name": "Parented", "doctype": "DocType", "fields": [
+                {"fieldtype": "Table", "fieldname": "items", "label": "Items", "options": "Parented Item"}
+            ]},
+            {"name": "Parented Item", "doctype": "DocType", "istable": 1, "fields": [
+                {"fieldtype": "Data", "fieldname": "item_name", "label": "Item Name", "reqd": 1}
+            ]}
+        ]});
+        let document = json!({"doctype": "Parented", "items": [
+            {"doctype": "Parented Item", "idx": 1, "item_name": ""},
+            {"doctype": "Parented Item", "idx": 2, "item_name": ""},
+            {"doctype": "Parented Item", "idx": 3, "item_name": ""},
+            {"doctype": "Parented Item", "idx": 4, "item_name": "Filled"},
+            {"doctype": "Parented Item", "idx": 5, "item_name": ""}
+        ]});
+        assert_eq!(
+            super::frappe_missing_mandatory_lines(&metadata, "Parented", &document),
+            ["In Items, Item Name is required in rows 1-3 and 5."],
+        );
+    }
+
+    #[test]
     fn customer_specific_items_describe_configured_rules() {
         let extras = super::FormExtras {
             party_specific_items: Some(json!([
@@ -3825,7 +4920,7 @@ mod form_layout_tests {
             ..Default::default()
         };
         let (panels, _) = super::build_form_panels(
-            &["party_specific_items_html"], "Customer", &json!({}), &extras, 0.0,
+            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, None, false, 0.0,
         );
 
         assert_eq!(panels.len(), 1);
@@ -3988,3 +5083,7 @@ mod form_layout_tests {
         assert_eq!(display(&json!(null), "Currency", None), "");
     }
 }
+
+#[cfg(test)]
+#[path = "form_load_tests.rs"]
+mod form_load_tests;

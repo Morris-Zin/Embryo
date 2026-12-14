@@ -27,7 +27,7 @@ fn single_string(value: &Value) -> Option<&str> {
     }
 }
 
-fn user_default(value: &Value) -> Option<&str> {
+pub(super) fn user_default(value: &Value) -> Option<&str> {
     string(
         value
             .as_array()
@@ -43,7 +43,7 @@ fn party_price_list<'a>(boot: &'a Value, field: &str) -> Option<&'a str> {
     user_default(&boot["user"]["defaults"][field])
 }
 
-fn company_doc<'a>(boot: &'a Value, name: &str) -> Option<&'a Value> {
+pub(super) fn company_doc<'a>(boot: &'a Value, name: &str) -> Option<&'a Value> {
     boot["docs"]
         .as_array()?
         .iter()
@@ -55,7 +55,7 @@ fn rpc(client: &ErpClient, method: &str, args: Value) -> Result<Value, String> {
         .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))
 }
 
-fn new_document_clock() -> DateTime<Utc> {
+pub(super) fn new_document_clock() -> DateTime<Utc> {
     if std::env::var("SLINT_BACKEND").is_ok_and(|backend| backend.starts_with("headless-"))
         && std::env::var_os("SLINT_MCP_PORT").is_some()
     {
@@ -76,6 +76,11 @@ pub(super) fn initialize(
     route_defaults: Option<&Value>,
     doc: &mut Value,
 ) -> Result<(), String> {
+    initialize_fields(meta, boot, route_defaults, doc);
+    apply_trigger(client, boot, doc, "company", None)
+}
+
+pub(super) fn initialize_fields(meta: &Value, boot: &Value, route_defaults: Option<&Value>, doc: &mut Value) {
     let doctype = doc["doctype"].as_str().unwrap_or_default().to_owned();
     let user = &boot["user"];
     let defaults = &user["defaults"];
@@ -202,7 +207,6 @@ pub(super) fn initialize(
             doc["status"] = json!("Draft");
         }
     }
-    apply_trigger(client, boot, doc, "company")
 }
 
 pub(crate) fn triggers(doc: &Value, field: &str) -> bool {
@@ -226,12 +230,46 @@ pub(crate) fn triggers(doc: &Value, field: &str) -> bool {
     }
 }
 
+pub(super) fn contact_trigger(doc: &Value, field: &str) -> bool {
+    let doctype = doc["doctype"].as_str().unwrap_or_default();
+    field == "contact_person"
+        && (SELLING.contains(&doctype) || BUYING.contains(&doctype) || doctype == "Payment Entry")
+}
+
+fn refresh_contact(client: &ErpClient, doc: &mut Value) -> Result<(), String> {
+    const DETAILS: &[&str] = &[
+        "contact_display", "contact_email", "contact_mobile", "contact_phone",
+        "contact_designation", "contact_department",
+    ];
+    if doc["doctype"] == "Payment Entry" {
+        doc["contact_email"] = json!("");
+    }
+    if let Some(contact) = string(&doc["contact_person"]) {
+        let details = rpc(client, "frappe.contacts.doctype.contact.contact.get_contact_details",
+            json!({"contact": contact}))?;
+        for &field in DETAILS {
+            if let Some(value) = details.get(field) {
+                doc[field] = value.clone();
+            }
+        }
+    } else {
+        for &field in DETAILS {
+            doc[field] = json!("");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn apply_trigger(
     client: &ErpClient,
     boot: &Value,
     doc: &mut Value,
     field: &str,
+    item_tax_settings: Option<&super::transaction_totals::TransactionSettings<'_>>,
 ) -> Result<(), String> {
+    if contact_trigger(doc, field) {
+        return refresh_contact(client, doc);
+    }
     let doctype = doc["doctype"].as_str().unwrap_or_default().to_owned();
     if doctype == "Payment Entry" {
         return payment_defaults(client, boot, doc);
@@ -273,6 +311,10 @@ pub(crate) fn apply_trigger(
         .map(str::to_owned);
     if field == "company" {
         doc["currency"] = json!(company_currency);
+        if let Some(settings) = item_tax_settings {
+            super::transaction_triggers::refresh_company_shipping_address(client, doc, settings)?;
+            super::transaction_triggers::update_document_item_tax_map(client, doc, settings)?;
+        }
         let terms = if selling {
             "default_selling_terms"
         } else {
@@ -400,6 +442,14 @@ pub(crate) fn apply_trigger(
     } else {
         doc["price_list_currency"] = Value::Null;
         doc["plc_conversion_rate"] = Value::Null;
+    }
+    if field == "company" {
+        if let Some(settings) = item_tax_settings {
+            super::transaction_triggers::restore_item_template_taxes(doc, settings);
+            if doc["items"].as_array().is_some_and(|items| !items.is_empty()) {
+                *doc = super::transaction_totals::calculate_transaction_totals(doc, settings)?;
+            }
+        }
     }
     Ok(())
 }

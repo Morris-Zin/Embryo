@@ -1,15 +1,21 @@
 import { PageTitle, PageHeadButton, PageHeadMenu } from "page_head.slint";
+import { QueryReportChart, ReportChartPlot } from "report_chart.slint";
 // Metadata-driven Frappe form view. DocType layout is produced by
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme, FrappeTokens } from "theme.slint";
 import { ActionHitTarget, Button, IconButton, Checkbox, DeskFieldBoundary, DeskFormFieldPaint, EmptyState, Select } from "design-system.slint";
-import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
+import { DialogTextField, FrappeConfirmDialog, FrappeDialogField, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ScrollView } from "std-widgets.slint";
 import { DeskPageHead } from "generated/desk_chrome.slint";
 import { DeskInputAccessibility } from "generated/desk_controls.slint";
 import { DeskLineInputPaint, DeskSectionRule } from "generated/desk_live.slint";
 import { DeskTokens } from "generated/desk_tokens.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
+
+export struct PaymentAmountEdit {
+    field: string,
+    value: string,
+}
 
 component FormLineInput inherits DeskInputAccessibility {
     in-out property <string> text <=> input.text;
@@ -19,10 +25,16 @@ component FormLineInput inherits DeskInputAccessibility {
     in property <bool> bold: false;
     in property <bool> reserve-end: false;
     in property <bool> read-only: false;
+    in property <bool> commit-on-blur: false;
+    callback pending-edited(string);
+    callback edit-finished();
     in property <string> placeholder-text: "";
     callback edited(string);
     callback accepted(string);
     out property <bool> has-focus: input.has-focus;
+    changed has-focus => {
+        if root.commit-on-blur && !root.has-focus { root.edit-finished(); }
+    }
     height: Theme.control-height-sm;
     forward-focus: input;
     accessible-text: root.text;
@@ -56,8 +68,14 @@ component FormLineInput inherits DeskInputAccessibility {
         horizontal-alignment: root.numeric && !root.form-control ? right : left;
         vertical-alignment: center;
         accessible-role: none;
-        edited => { root.edited(self.text); }
-        accepted => { root.accepted(self.text); }
+        edited => {
+            if root.commit-on-blur { root.pending-edited(self.text); }
+            else { root.edited(self.text); }
+        }
+        accepted => {
+            if root.commit-on-blur { root.edit-finished(); }
+            root.accepted(self.text);
+        }
     }
     if root.text == "" && root.placeholder-text != "": Text {
         x: root.form-control ? 8px : Theme.spacing-3;
@@ -123,10 +141,19 @@ component FormTextArea inherits DeskInputAccessibility {
 }
 
 component FormFieldControl inherits Rectangle {
+    in property <bool> stock-scan: false;
+    in property <bool> commit-field-on-blur: false;
+    in property <bool> journal-entry: false;
+    in property <bool> commit-on-blur: false;
+    callback pending-payment-edit(string, string);
+    callback payment-edit-finished(string);
+    in property <string> focus-field;
+    callback focused();
     in property <FrappeField> field;
     in property <bool> show-required-empty;
     in property <bool> busy: false;
     callback field-edited(string, string);
+    callback button-pressed(string);
     callback link-opened(string, string);
     callback link-search(string, string, string, string);
     property <bool> multiline: field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON";
@@ -257,6 +284,19 @@ component FormFieldControl inherits Rectangle {
             bold: field.bold;
             reserve-end: root.has-link;
             numeric: root.numeric;
+            commit-on-blur: root.commit-on-blur || root.stock-scan || root.commit-field-on-blur;
+            pending-edited(value) => { if root.commit-on-blur { root.pending-payment-edit(field.key, value); } }
+            edit-finished => {
+                if root.stock-scan {
+                    let barcode = self.text;
+                    self.text = "";
+                    if barcode != "" { root.field-edited(field.key, barcode); }
+                } else if root.commit-field-on-blur {
+                    if self.text != field.value { root.field-edited(field.key, self.text); }
+                } else {
+                    root.payment-edit-finished(field.key);
+                }
+            }
             read-only: root.busy || field.read-only;
             edited(value) => {
                 if field.link-doctype != "" && value != "" {
@@ -269,6 +309,15 @@ component FormFieldControl inherits Rectangle {
                 if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
             }
         }
+        property <bool> requested-focus: root.focus-field != "" && root.focus-field == field.key;
+        function apply-focus() {
+            if self.requested-focus && !field.read-only {
+                field-input.focus();
+                root.focused();
+            }
+        }
+        init => { self.apply-focus(); }
+        changed requested-focus => { self.apply-focus(); }
         if root.has-link: Rectangle {
             x: parent.width - 26px; width: 26px; height: parent.height;
             Text {
@@ -297,7 +346,10 @@ component FormFieldControl inherits Rectangle {
     }
     if field.fieldtype == "Button": Button {
         x: 0px; y: 0px; width: max(88px, field.label.character-count * 8px + Theme.spacing-5);
-        text: field.label; variant: "secondary"; enabled: false;
+        text: field.label; variant: "secondary";
+        enabled: !root.busy && !field.read-only && (field.key == "get_outstanding_invoices" || field.key == "get_outstanding_orders"
+            || (root.journal-entry && (field.key == "get_balance" || field.key == "get_balance_for_periodic_accounting")));
+        clicked => { root.button-pressed(field.key); }
     }
 }
 
@@ -322,6 +374,80 @@ export struct FrappeFormPanelAction {
     target: string,
     field: string,
     document: string,
+    menu: [string],
+}
+
+export struct PartyRecentTransaction {
+    name: string,
+    doctype: string,
+    type-label: string,
+    date: string,
+    status: string,
+    status-theme: string,
+    amount: string,
+    outstanding: string,
+}
+
+export struct PartyOverviewCard {
+    label: string,
+    value: string,
+    caption: string,
+    target: string,
+    loading: bool,
+}
+
+export struct PartyOverviewChart {
+    title: string,
+    subtitle: string,
+    action: string,
+    target: string,
+    note: string,
+    center: string,
+    body-height: length,
+    status: string,
+    loading: bool,
+    error: bool,
+    plot: ReportChartPlot,
+}
+
+export struct PartyOverviewDetails {
+    companies: [string],
+    show-company: bool,
+    company: string,
+    period: string,
+    periods: [string],
+    period-label: string,
+    period-range: string,
+    doc-types: [string],
+    doc-type: string,
+    outstanding-label: string,
+    position: [PartyOverviewCard],
+    pipeline: [PartyOverviewCard],
+    pipeline-status: string,
+    pipeline-note: string,
+    charts: [PartyOverviewChart],
+    recent: [PartyRecentTransaction],
+    recent-status: string,
+}
+
+component PartyStatCard inherits Rectangle {
+    in property <PartyOverviewCard> card;
+    callback clicked();
+    height: 74px; min-width: 0px; horizontal-stretch: 1;
+    background: hit.has-hover && card.target != "" ? Theme.surface-hover : Theme.surface;
+    border-width: 1px; border-color: Theme.border; border-radius: Theme.radius-md;
+    VerticalLayout {
+        padding: 8px; spacing: 2px;
+        Text { text: root.card.label; color: Theme.text; overflow: elide; }
+        Text { text: root.card.loading ? "Loading…" : root.card.value; color: Theme.text; overflow: elide; font-size: 18px; }
+        Text { text: root.card.caption; color: Theme.text-muted; overflow: elide; }
+    }
+    hit := ActionHitTarget {
+        width: parent.width; height: parent.height;
+        enabled: root.card.target != "";
+        label: root.card.label + " " + root.card.value + " " + root.card.caption;
+        activated => { root.clicked(); }
+    }
 }
 
 export struct FrappeFormPanel {
@@ -329,6 +455,7 @@ export struct FrappeFormPanel {
     title: string,
     description: string,
     actions: [FrappeFormPanelAction],
+    party-overview: PartyOverviewDetails,
     y: length,
     height: length,
 }
@@ -403,18 +530,35 @@ component SidePanelRow inherits Rectangle {
 }
 
 export component FrappeFormView inherits Rectangle {
+    in-out property <PaymentAmountEdit> pending-payment-amount-edit;
     // Top-level custom buttons that the doctype's Desk script adds (e.g. Item "Duplicate").
     in property <[string]> custom-buttons;
     in property <[string]> view-actions;
     in property <[string]> create-actions;
     in property <[string]> grouped-actions;
+    in property <[string]> status-actions;
     in property <[string]> source-actions;
     in property <bool> create-primary;
     in property <bool> single-doctype;
     in property <bool> save-failed;
     in property <bool> new-document;
     in property <bool> compact-head: false;
-    property <string> source-type;
+    in-out property <string> source-type;
+    in property <bool> source-direct;
+    in property <[FrappeDialogField]> source-fields;
+    in property <[FrappeDialogField]> source-rows;
+    in property <bool> source-more;
+    in property <bool> source-filter-open;
+    in property <[string]> source-filter-fields;
+    in property <[string]> source-custom-filters;
+    in property <string> source-child-type;
+    in property <bool> source-can-merge-taxes;
+    property <bool> source-lookup: root.source-type != "" && root.source-type != "Product Bundle" && root.source-type != "Timesheet" && !root.source-direct;
+    callback source-event(string, string, string);
+    function close-source() {
+        if root.source-lookup { root.source-event("close", "", ""); }
+        root.source-type = "";
+    }
     property <string> source-name;
     property <string> source-quantity;
     callback source-picked(string, string, string);
@@ -425,6 +569,7 @@ export component FrappeFormView inherits Rectangle {
         }
     }
     in property <[string]> actions;
+    in property <string> focus-field;
     property <bool> email-open: false;
     in property <bool> embedded: false;
     in property <string> module-title;
@@ -447,6 +592,9 @@ export component FrappeFormView inherits Rectangle {
     in property <[FrappeDashboardGroup]> dashboard-groups;
     in property <[FrappeDashboardLink]> dashboard-links;
     in property <[FrappeFormPanel]> panels;
+    in property <length> party-item-rule-search-y: -1px;
+    in property <string> party-item-rule-query;
+    callback party-item-rule-search(string);
     in property <[FrappeHeatmapCell]> heatmap-cells;
     in property <[FrappeHeatmapMonth]> heatmap-months;
     in property <string> heatmap-message: "";
@@ -483,6 +631,7 @@ export component FrappeFormView inherits Rectangle {
     in property <bool> show-avatar;
     in property <bool> show-submit-banner;
     in property <string> banner-text: "";
+    in property <string> reconciliation-job: "";
     in property <string> primary-action-text: "Save";
     in property <bool> show-primary-action: true;
     in property <bool> show-sidebar: true;
@@ -523,6 +672,7 @@ export component FrappeFormView inherits Rectangle {
     callback grid-add(string);
     callback grid-open(string, int);
     callback grid-edit(string, int, string, string);
+    callback grid-link-search(string, int, string, length, length);
     callback grid-move(string, int, int);
     callback grid-select(string, int, bool);
     callback grid-delete-selected(string);
@@ -531,6 +681,10 @@ export component FrappeFormView inherits Rectangle {
     callback link-search(string, string, string, string, length, length);
     callback dashboard-link(string, string, bool);
     callback dashboard-create(string, string);
+    callback party-overview-changed(string, string);
+    callback party-card-action(string, string, string);
+    property <string> unlink-card-target;
+    property <string> unlink-card-name;
 
     function post-comment(value: string) {
         if value != "" && root.document-name != "" {
@@ -546,6 +700,7 @@ export component FrappeFormView inherits Rectangle {
         root.comment-draft = "";
         root.comment-menu = "";
         root.pending-comment-deletion = "";
+        root.unlink-card-name = "";
     }
 
     background: DeskTokens.background(Theme.dark);
@@ -658,8 +813,9 @@ export component FrappeFormView inherits Rectangle {
                 }
                 Rectangle { min-width: 0px; horizontal-stretch: 1; }
             }
-            for label in root.custom-buttons: PageHeadButton {
+            for label[index] in root.custom-buttons: PageHeadButton {
                 text: label;
+                primary: root.doctype-title == "Payment Reconciliation" && index == root.custom-buttons.length - 1;
                 clicked => { root.action-selected(label); }
             }
             if root.view-actions.length > 0: PageHeadMenu {
@@ -668,7 +824,7 @@ export component FrappeFormView inherits Rectangle {
                 picked(index, name) => { root.action-selected(name); }
             }
             if root.create-actions.length > 0: PageHeadMenu {
-                text: "Create";
+                text: root.doctype-title == "Journal Entry" ? "Make" : "Create";
                 primary: root.create-primary;
                 items: root.create-actions;
                 picked(index, name) => { root.action-selected(name); }
@@ -679,13 +835,22 @@ export component FrappeFormView inherits Rectangle {
                 menu-width: 230px;
                 picked(index, name) => { root.action-selected(name); }
             }
+            if root.status-actions.length > 0: PageHeadMenu {
+                text: "Status";
+                items: root.status-actions;
+                picked(index, name) => { root.action-selected(name); }
+            }
             if root.source-actions.length > 0: PageHeadMenu {
                 text: "Get Items From";
                 items: root.source-actions;
                 picked(index, name) => {
-                    root.source-type = name;
                     root.source-name = "";
                     root.source-quantity = "1";
+                    if name == "Product Bundle" && root.doctype-title != "Material Request" {
+                        root.source-type = name;
+                    } else {
+                        root.source-event("open", name, "");
+                    }
                 }
             }
             if !root.single-doctype && !root.new-document && root.document-name != "": PageHeadButton {
@@ -724,15 +889,21 @@ export component FrappeFormView inherits Rectangle {
         interactive: self.content-height > self.height;
         Rectangle {
             x: 0px; y: 0px; width: root.main-width; height: root.banner-content-height;
-            background: Theme.info-soft;
+            background: root.reconciliation-job != "" ? Theme.warning-soft : Theme.info-soft;
             Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.info-border; }
             banner-copy := Text {
                 x: root.layout-x; width: root.layout-width; height: parent.height;
                 text: root.banner-text != "" ? root.banner-text : "Submit this document to confirm";
                 accessible-role: text; accessible-label: self.text;
                 accessible-live-region: AccessibleLiveness.polite;
-                color: Theme.info; font-family: Theme.font-family; font-size: Theme.font-size-14;
+                color: root.reconciliation-job != "" ? Theme.text : Theme.info;
+                font-family: Theme.font-family; font-size: Theme.font-size-14;
                 vertical-alignment: center; wrap: word-wrap; overflow: clip;
+            }
+            if root.reconciliation-job != "": ActionHitTarget {
+                x: banner-copy.x; width: banner-copy.width; height: banner-copy.height;
+                label: "Open Payment Reconciliation Job " + root.reconciliation-job;
+                activated => { root.action-selected("Open Reconciliation Job"); }
             }
         }
     }
@@ -792,6 +963,7 @@ export component FrappeFormView inherits Rectangle {
             }
             for panel[index] in root.panels: Rectangle {
                 property <bool> overview: panel.kind == "overview";
+                property <bool> rules-search: panel.kind == "party-item-rules-search";
                 property <bool> address: panel.kind == "address" || panel.kind == "contact";
                 x: panel.kind == "contact" ? parent.width / 2 + 15px : 0px;
                 y: panel.y - root.content-top;
@@ -822,7 +994,7 @@ export component FrappeFormView inherits Rectangle {
                     horizontal-alignment: overview ? center : left;
                     overflow: elide;
                 }
-                if !address && panel.actions.length > 0: HorizontalLayout {
+                if !address && !rules-search && panel.kind != "items" && panel.actions.length > 0: HorizontalLayout {
                     x: overview ? (parent.width - self.width) / 2 : 0px;
                     y: overview ? 164px : parent.height - 36px;
                     width: min(parent.width, self.preferred-width); height: 27px;
@@ -836,18 +1008,178 @@ export component FrappeFormView inherits Rectangle {
                         }
                     }
                 }
-                if address: VerticalLayout {
-                    x: 0px; y: 52px; width: parent.width; height: self.preferred-height;
-                    spacing: 6px; alignment: start;
+                if panel.kind == "items" || rules-search: VerticalLayout {
+                    y: rules-search ? 138px : 106px; spacing: 5px; alignment: start;
                     for action in panel.actions: FormPanelAction {
                         label: action.label;
-                        icon: action.document == "" ? @image-url("icons/plus.svg") : @image-url("icons/chevron-right.svg");
+                        icon: action.label == "Add" ? @image-url("icons/plus.svg") : @image-url("icons/chevron-right.svg");
                         clicked => {
                             if action.document == "" { root.dashboard-create(action.target, action.field); }
                             else { root.link-opened(action.target, action.document); }
                         }
                     }
                 }
+                if address: VerticalLayout {
+                    x: 0px; y: 52px; width: parent.width; height: self.preferred-height;
+                    spacing: 6px; alignment: start;
+                    for action in panel.actions: HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        FormPanelAction {
+                            label: action.label;
+                            icon: action.document == "" ? @image-url("icons/plus.svg") : @image-url("icons/chevron-right.svg");
+                            clicked => {
+                                if action.document == "" { root.dashboard-create(action.target, action.field); }
+                                else { root.link-opened(action.target, action.document); }
+                            }
+                        }
+                        if action.menu.length > 0: PageHeadMenu {
+                            height: 27px;
+                            enabled: !root.busy;
+                            icon: @image-url("icons/more-horizontal.svg");
+                            accessible-name: action.label + " actions";
+                            items: action.menu;
+                            picked(index, choice) => {
+                                if index == 0 {
+                                    root.link-opened(action.target, action.document);
+                                } else if index == 2 {
+                                    root.unlink-card-target = action.target;
+                                    root.unlink-card-name = action.document;
+                                } else {
+                                    root.party-card-action(action.target, action.document, choice);
+                                }
+                            }
+                        }
+                    }
+                }
+                if panel.kind == "party-overview": VerticalLayout {
+                    y: 32px; width: parent.width; spacing: 6px; alignment: start;
+                    if panel.party-overview.show-company || panel.party-overview.periods.length > 0: HorizontalLayout {
+                        height: 28px; spacing: 8px; alignment: start;
+                        if panel.party-overview.show-company: PageHeadMenu {
+                            text: panel.party-overview.company; accessible-name: "Company: " + self.text;
+                            items: panel.party-overview.companies; selected: self.text;
+                            picked(index, value) => { root.party-overview-changed("company", value); }
+                        }
+                        if panel.party-overview.periods.length > 0: PageHeadMenu {
+                            text: panel.party-overview.period; accessible-name: panel.party-overview.period-label + ": " + self.text;
+                            items: panel.party-overview.periods; selected: self.text;
+                            picked(index, value) => { root.party-overview-changed("period", value); }
+                        }
+                        if panel.party-overview.periods.length > 0: Text {
+                            text: panel.party-overview.period-range; color: Theme.text-muted; vertical-alignment: center;
+                        }
+                    }
+                    if panel.party-overview.position.length > 0: HorizontalLayout {
+                        height: 74px; spacing: 6px;
+                        for stat in panel.party-overview.position: PartyStatCard {
+                            card: stat;
+                            clicked => { root.dashboard-create(stat.target, "party_overview"); }
+                        }
+                    }
+                    for chart in panel.party-overview.charts: VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            height: 28px;
+                            Text { text: chart.title; color: Theme.text; vertical-alignment: center; }
+                            if chart.action != "": PageHeadButton {
+                                text: chart.action; plain: true;
+                                clicked => { root.dashboard-create(chart.target, "party_overview_chart"); }
+                            }
+                        }
+                        if chart.subtitle != "": Text { height: 18px; text: chart.subtitle; color: Theme.text-muted; }
+                        if chart.plot.kind != "": QueryReportChart {
+                            height: chart.body-height;
+                            plot: chart.plot;
+                            opacity: chart.loading ? 0.6 : 1;
+                            accessible-description: chart.loading ? "Loading…" : "";
+                        }
+                        if chart.status != "": Text {
+                            height: chart.body-height;
+                            text: chart.status; color: chart.error ? Theme.danger-hover : Theme.text-muted;
+                            horizontal-alignment: center; vertical-alignment: center;
+                            accessible-role: text;
+                        }
+                        if chart.note != "": Text {
+                            height: 22px; text: chart.note; color: chart.error ? Theme.danger-hover : Theme.text-muted;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    Text { height: 22px; text: "Open Pipeline"; color: Theme.text; }
+                    if panel.party-overview.pipeline-status != "": Text {
+                        height: 24px; text: panel.party-overview.pipeline-status; color: Theme.danger-hover;
+                    }
+                    if panel.party-overview.pipeline.length > 0: HorizontalLayout {
+                        height: 74px; spacing: 6px;
+                        for stat in panel.party-overview.pipeline: PartyStatCard {
+                            card: stat;
+                            clicked => { root.dashboard-create(stat.target, "party_overview_pipeline"); }
+                        }
+                    }
+                    if panel.party-overview.pipeline-note != "": Text {
+                        height: 20px; text: panel.party-overview.pipeline-note; color: Theme.text-muted; overflow: elide;
+                    }
+                    HorizontalLayout {
+                        height: 28px;
+                        Text { text: "Recent Transactions"; color: Theme.text; vertical-alignment: center; }
+                        PageHeadMenu {
+                            text: panel.party-overview.doc-type; accessible-name: "Document Type: " + self.text;
+                            items: panel.party-overview.doc-types; selected: self.text;
+                            picked(index, value) => { root.party-overview-changed("doc_type", value); }
+                        }
+                    }
+                    if panel.party-overview.recent.length == 0: Text {
+                        height: 24px; text: panel.party-overview.recent-status; color: Theme.text-muted;
+                    }
+                    if panel.party-overview.recent.length > 0: HorizontalLayout {
+                        height: 24px; spacing: 8px;
+                        for label[index] in ["Document", "Type", "Date", "Status", "Amount", panel.party-overview.outstanding-label]: Text {
+                            horizontal-stretch: index < 2 ? 2 : 1;
+                            min-width: 0px; text: label; color: Theme.text-muted; overflow: elide;
+                        }
+                    }
+                    for row in panel.party-overview.recent: HorizontalLayout {
+                        height: 28px; spacing: 8px;
+                        PageHeadButton {
+                            horizontal-stretch: 2; preferred-width: 0px;
+                            text: row.name; plain: true;
+                            clicked => { root.link-opened(row.doctype, row.name); }
+                        }
+                        Text { horizontal-stretch: 2; min-width: 0px; text: row.type-label; color: Theme.text; overflow: elide; vertical-alignment: center; }
+                        Text { horizontal-stretch: 1; min-width: 0px; text: row.date; color: Theme.text; overflow: elide; vertical-alignment: center; }
+                        Rectangle {
+                            horizontal-stretch: 1; min-width: 0px;
+                            if row.status != "": Rectangle {
+                                height: 22px; y: (parent.height - self.height) / 2;
+                                width: min(parent.width, status-text.preferred-width + 12px);
+                                border-radius: 11px;
+                                background: row.status-theme == "green" ? Theme.success-soft : row.status-theme == "blue" ? Theme.info-soft :
+                                    row.status-theme == "orange" ? Theme.warning-soft : row.status-theme == "red" ? Theme.danger-soft : Theme.surface-muted;
+                                status-text := Text {
+                                    text: row.status; x: 6px; width: max(0px, parent.width - 12px); height: parent.height;
+                                    overflow: elide; vertical-alignment: center;
+                                    color: row.status-theme == "green" ? (Theme.dark ? #9be3b8 : #226344) :
+                                        row.status-theme == "blue" ? (Theme.dark ? #a5d2ff : #0e578e) :
+                                        row.status-theme == "orange" ? (Theme.dark ? #ffd38a : #7e4c00) :
+                                        row.status-theme == "red" ? Theme.danger-hover : Theme.text-muted;
+                                }
+                            }
+                        }
+                        for cell[index] in [row.amount, row.outstanding]: Text {
+                            horizontal-stretch: 1; min-width: 0px;
+                            color: row.status == "Overdue" && index == 1 && row.outstanding != "—" ? Theme.danger-hover : Theme.text;
+                            text: cell; overflow: elide; vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            if root.party-item-rule-search-y >= 0px: FormLineInput {
+                y: root.party-item-rule-search-y - root.content-top;
+                width: min(320px, parent.width); height: 32px;
+                accessible-label: "Search item restrictions";
+                placeholder-text: "Search item restrictions";
+                text: root.party-item-rule-query;
+                edited(value) => { root.party-item-rule-search(value); }
             }
             for group in root.dashboard-groups: Text {
                 x: group.x; y: group.y - root.content-top; width: group.width; height: 24px; text: group.label;
@@ -919,13 +1251,37 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for field in root.fields: FormFieldControl {
+                stock-scan: root.doctype-title == "Stock Entry" && field.key == "scan_barcode";
+                commit-field-on-blur:
+                    (root.doctype-title == "Stock Entry" && field.key == "fg_completed_qty")
+                    || (root.doctype-title == "Payment Reconciliation" &&
+                        (field.key == "invoice_name" || field.key == "payment_name"));
+                journal-entry: root.doctype-title == "Journal Entry";
+                commit-on-blur: root.doctype-title == "Payment Entry" &&
+                    (field.key == "paid_amount" || field.key == "received_amount" ||
+                     field.key == "source_exchange_rate" || field.key == "target_exchange_rate");
+                focus-field: root.focus-field;
+                focused => {
+                    body-scroll.content-y = clamp(root.content-top - field.y, min(0px, body-scroll.height - body-scroll.content-height), 0px);
+                }
                 show-required-empty: root.new-document || root.save-failed;
                 x: field.x * root.column-scale; y: field.y - root.content-top;
                 width: max(Theme.minimum-target, (field.width + root.column-gutter) * root.column-scale - root.column-gutter);
                 height: field.height + 28px + field.desc-height;
                 field: field;
                 busy: root.busy;
+                pending-payment-edit(key, value) => {
+                    root.pending-payment-amount-edit = { field: key, value: value };
+                }
+                payment-edit-finished(key) => {
+                    if root.pending-payment-amount-edit.field == key {
+                        let value = root.pending-payment-amount-edit.value;
+                        root.pending-payment-amount-edit = { field: "", value: "" };
+                        root.field-edited(key, value);
+                    }
+                }
                 field-edited(key, value) => { root.field-edited(key, value); }
+                button-pressed(key) => { root.action-selected(key); }
                 link-opened(dt, name) => { root.link-opened(dt, name); }
                 link-search(key, label, dt, query) => {
                     root.link-search(key, label, dt, query, self.absolute-position.x, self.absolute-position.y + 56px);
@@ -1071,6 +1427,7 @@ export component FrappeFormView inherits Rectangle {
                 header-label := Text {
                     x: 8px; width: max(0px, parent.width - (column.reqd ? 30px : 16px)); height: parent.height;
                     text: column.label; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13;
+                    accessible-role: text; accessible-label: column.label;
                     horizontal-alignment: column.numeric ? right : left; vertical-alignment: center; overflow: elide;
                 }
                 if column.reqd: Text {
@@ -1126,7 +1483,15 @@ export component FrappeFormView inherits Rectangle {
                     enabled: !root.busy && !parent.editing;
                     cursor: text;
                     label: "Edit " + cell.label + " row " + (cell.row-index + 1);
-                    activated => { parent.editing = true; editor.focus(); }
+                    activated => {
+                        if cell.link {
+                            root.grid-link-search(cell.table-key, cell.row-index, cell.field-key,
+                                parent.absolute-position.x, parent.absolute-position.y + parent.height);
+                        } else {
+                            parent.editing = true;
+                            editor.focus();
+                        }
+                    }
                 }
                 editor := FormLineInput {
                     y: 6px; width: parent.width; height: 32px;
@@ -1346,14 +1711,14 @@ export component FrappeFormView inherits Rectangle {
         }
     }
 
-    if root.source-type != "": Rectangle {
+    if root.source-type != "" && !root.source-direct: Rectangle {
         width: root.width;
         height: root.height;
         background: Theme.overlay;
-        TouchArea { clicked => { root.source-type = ""; } }
+        TouchArea { clicked => { root.close-source(); } }
         Rectangle {
-            width: min(420px, parent.width - 32px);
-            height: root.source-type == "Product Bundle" ? 210px : 144px;
+            width: min(root.source-lookup ? 720px : 420px, parent.width - 32px);
+            height: root.source-lookup ? min(480px, parent.height - 84px) : root.source-type == "Product Bundle" ? 210px : 144px;
             background: Theme.surface;
             border-radius: 8px;
             x: (parent.width - self.width) / 2;
@@ -1361,8 +1726,98 @@ export component FrappeFormView inherits Rectangle {
             VerticalLayout {
                 padding: 16px;
                 spacing: 8px;
-                PageTitle { text: "Get Items From " + root.source-type; }
-                input := FormLineInput {
+                PageTitle { text: root.source-lookup ? "Select " + root.source-type : "Get Items From " + root.source-type; }
+                if root.source-lookup: HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Name"; color: Theme.text; }
+                        FormLineInput {
+                            text <=> root.source-name;
+                            accessible-label: "Name";
+                            edited(value) => { root.source-event("search", "", value); }
+                        }
+                    }
+                    for field in root.source-fields: VerticalLayout {
+                        spacing: 4px;
+                        Text { text: field.label; color: Theme.text; }
+                        if field.fieldtype == "Select": Select {
+                            model: field.select-options;
+                            selected-index: field.select-index;
+                            accessible-name: field.label;
+                            selected(value) => { root.source-event("filter", field.key, value); }
+                        }
+                        if field.fieldtype != "Select": DialogTextField {
+                            text: field.value;
+                            accessible-name: field.label;
+                            placeholder-text: field.fieldtype == "Date" ? "YYYY-MM-DD" : "";
+                            show-search-affordance: field.fieldtype == "Link" && field.options != "" && !field.read-only;
+                            read-only: field.read-only;
+                            edited(value) => { root.source-event("filter", field.key, value); }
+                            search-triggered => { root.source-event("link", field.key, self.text); }
+                        }
+                    }
+                }
+                if root.source-lookup: HorizontalLayout {
+                    PageHeadButton {
+                        text: root.source-filter-open ? "Hide Filters" : "Filters";
+                        clicked => { root.source-event("filter-group", "", ""); }
+                    }
+                }
+                if root.source-lookup && root.source-filter-open: HorizontalLayout {
+                    spacing: 8px;
+                    Select {
+                        model: root.source-filter-fields;
+                        accessible-name: "Filter field";
+                        selected(value) => { root.source-event("filter-column", "", value); }
+                    }
+                    Select {
+                        width: 106px;
+                        model: ["=", "!=", "<", "<=", ">", ">=", "like", "not like", "in", "not in", "between", "is"];
+                        selected-index: 0;
+                        accessible-name: "Filter operator";
+                        selected(value) => { root.source-event("filter-operator", "", value); }
+                    }
+                    DialogTextField {
+                        accessible-name: "Filter value";
+                        placeholder-text: "Filter value";
+                        edited(value) => { root.source-event("filter-value", "", value); }
+                        accepted(_) => { root.source-event("filter-add", "", ""); }
+                    }
+                    PageHeadButton { text: "Add Filter"; clicked => { root.source-event("filter-add", "", ""); } }
+                }
+                if root.source-lookup && root.source-custom-filters.length > 0: ScrollView {
+                    height: min(root.source-custom-filters.length * 32px, 72px);
+                    VerticalLayout {
+                        for filter[index] in root.source-custom-filters: HorizontalLayout {
+                            Text { text: filter; color: Theme.text; vertical-alignment: center; }
+                            PageHeadButton { text: "Remove"; clicked => { root.source-event("filter-remove", "\{index}", ""); } }
+                        }
+                    }
+                }
+                if root.source-lookup && root.source-child-type != "": Checkbox {
+                    text: "Select " + root.source-child-type;
+                    toggled(checked) => { root.source-event("children", "", checked ? "1" : "0"); }
+                }
+                if root.source-lookup: ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        for row in root.source-rows: Checkbox {
+                            text: row.label;
+                            accessible-name: row.key;
+                            checked: row.checked;
+                            toggled(checked) => { root.source-event("check", row.key, checked ? "1" : "0"); }
+                        }
+                    }
+                }
+                if root.source-lookup && root.source-more: HorizontalLayout {
+                    PageHeadButton { text: "More"; clicked => { root.source-event("more", "", ""); } }
+                }
+                if root.source-lookup && root.source-can-merge-taxes: Checkbox {
+                    text: "Merge taxes from multiple documents";
+                    toggled(checked) => { root.source-event("merge-taxes", "", checked ? "1" : "0"); }
+                }
+                if !root.source-lookup: FormLineInput {
                     text <=> root.source-name;
                     accessible-label: root.source-type + " ID";
                     accepted(_) => { root.submit-source(); }
@@ -1379,12 +1834,15 @@ export component FrappeFormView inherits Rectangle {
                 HorizontalLayout {
                     alignment: end;
                     spacing: 8px;
-                    PageHeadButton { text: "Close"; clicked => { root.source-type = ""; } }
+                    PageHeadButton { text: "Close"; clicked => { root.close-source(); } }
                     PageHeadButton {
                         text: "Get Items";
                         primary: true;
-                        enabled: root.source-name != "";
-                        clicked => { root.submit-source(); }
+                        enabled: root.source-lookup || root.source-name != "";
+                        clicked => {
+                            if root.source-lookup { root.source-event("submit", "", ""); }
+                            else { root.submit-source(); }
+                        }
                     }
                 }
             }
@@ -1409,5 +1867,19 @@ export component FrappeFormView inherits Rectangle {
             root.pending-comment-deletion = "";
         }
         cancelled => { root.pending-comment-deletion = ""; }
+    }
+
+    FrappeConfirmDialog {
+        width: root.width; height: root.height;
+        open: root.unlink-card-name != "";
+        title: "Unlink " + root.unlink-card-target + "?";
+        message: "Unlink " + root.unlink-card-target + " " + root.unlink-card-name + " from " + root.document-name + "?";
+        confirm-label: "Yes";
+        cancel-label: "No";
+        confirmed(_) => {
+            root.party-card-action(root.unlink-card-target, root.unlink-card-name, "Unlink");
+            root.unlink-card-name = "";
+        }
+        cancelled => { root.unlink-card-name = ""; }
     }
 }

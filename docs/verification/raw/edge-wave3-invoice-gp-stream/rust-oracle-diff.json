@@ -1,0 +1,192 @@
+{
+  "site": "bench-loadtest.localhost",
+  "edge_url": "http://w3-stream-candidate:8088",
+  "mode": "rollback",
+  "report_session_mode": "reuse",
+  "voucher_oracle": "Python voucher API, edge bridge disabled, pre-rollback SQL readback",
+  "voucher_response_scope": "internal rollback payload adapted to Frappe envelope",
+  "sections": [
+    "gp",
+    "permissions",
+    "sb"
+  ],
+  "cases": [
+    {
+      "section": "gp",
+      "case": "1d-Warehouse-ret0",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 4790.5,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "gp",
+      "case": "1d-Warehouse-ret1",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 4477.2,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "gp",
+      "case": "1d-Monthly-ret0",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 4435.0,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "gp",
+      "case": "1d-Monthly-ret1",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 4288.5,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "gp",
+      "case": "1d-Shop_1-Invoice-ret0",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 4484.5,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "gp",
+      "case": "1d-Shop_1-Invoice-ret0-page1",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 4446.0,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "gp",
+      "case": "1d-Shop_1-Invoice-ret1",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 4448.2,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "gp",
+      "case": "30d-Shop_1-Invoice-ret0",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 81040.2,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "gp",
+      "case": "30d-Shop_1-Invoice-ret1",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 79701.8,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "gp",
+      "case": "scoped-Shop_1-Invoice-multiline-ret0",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1069.9,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "sb",
+      "case": "1d-Shop_1-Stock_Balance",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2553.9,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "permissions",
+      "case": "guest_denied",
+      "elapsed_ms": 22.7,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "boundary_check"
+    },
+    {
+      "section": "permissions",
+      "case": "bad_csrf_rejected",
+      "elapsed_ms": 658.3,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "boundary_check"
+    }
+  ],
+  "passed": true,
+  "execution_claim_counts": {
+    "native_match": 11,
+    "boundary_check": 2
+  },
+  "persisted_write_check": {
+    "before": {
+      "tabSales Invoice": 360035,
+      "tabStock Entry": 16523,
+      "tabKhitmee Idempotency Log": 0,
+      "tabGL Entry": 2974528,
+      "tabStock Ledger Entry": 1207912,
+      "tabUser": 8,
+      "tabUser Permission": 0
+    },
+    "after": {
+      "tabSales Invoice": 360035,
+      "tabStock Entry": 16523,
+      "tabKhitmee Idempotency Log": 0,
+      "tabGL Entry": 2974528,
+      "tabStock Ledger Entry": 1207912,
+      "tabUser": 8,
+      "tabUser Permission": 0
+    },
+    "deltas": {
+      "tabSales Invoice": 0,
+      "tabStock Entry": 0,
+      "tabKhitmee Idempotency Log": 0,
+      "tabGL Entry": 0,
+      "tabStock Ledger Entry": 0,
+      "tabUser": 0,
+      "tabUser Permission": 0
+    },
+    "missing_tables": [],
+    "persisted_writes": 0,
+    "ok": true
+  },
+  "total_elapsed_s": 213.038
+}

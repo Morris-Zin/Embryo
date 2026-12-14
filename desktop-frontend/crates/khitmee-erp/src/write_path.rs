@@ -285,6 +285,16 @@ pub fn build_duplicated_doc(doc: &Value, no_copy_fields: &[String]) -> Value {
     for field in no_copy_fields {
         cloned.remove(field);
     }
+    if doctype == "Item" {
+        cloned.remove("__onload");
+        if let Some(code) = cloned.get("item_code").and_then(Value::as_str).map(str::to_owned) {
+            for field in ["item_name", "description"] {
+                if cloned.get(field).and_then(Value::as_str) == Some(code.as_str()) {
+                    cloned.insert(field.to_owned(), Value::Null);
+                }
+            }
+        }
+    }
     cloned.insert("doctype".to_owned(), Value::String(doctype.clone()));
     cloned.insert("name".to_owned(), Value::String(local_doc_name(&doctype, 1)));
     cloned.insert("docstatus".to_owned(), json!(0));
@@ -483,10 +493,15 @@ pub fn build_multipart_upload_body(
         body.extend_from_slice(b"\r\n");
     };
 
-    append_field("doctype", doctype);
-    append_field("docname", docname);
+    if !doctype.is_empty() { append_field("doctype", doctype); }
+    if !docname.is_empty() { append_field("docname", docname); }
     append_field("is_private", if is_private { "1" } else { "0" });
-    append_field("folder", "Home/Attachments");
+    if doctype.is_empty() {
+        append_field("folder", "Home");
+        append_field("total_file_size", &file_bytes.len().to_string());
+    } else {
+        append_field("folder", "Home/Attachments");
+    }
     if let Some(field) = fieldname.filter(|value| !value.trim().is_empty()) {
         append_field("fieldname", field);
     }
@@ -510,6 +525,10 @@ impl ErpClient {
         endpoint: &str,
         args: &[(&str, &str)],
     ) -> WriteResult<Value> {
+        Self::decode_method_response(self.send_form_method(endpoint, args)?)
+    }
+
+    fn send_form_method(&self, endpoint: &str, args: &[(&str, &str)]) -> WriteResult<reqwest::blocking::Response> {
         let mut request = self
             .http_client()
             .post(format!("{}/api/method/{endpoint}", self.base_url()))
@@ -520,7 +539,7 @@ impl ErpClient {
         if let Some(token) = self.csrf_token() {
             request = request.header("X-Frappe-CSRF-Token", token);
         }
-        Self::decode_method_response(request.send()?)
+        Ok(request.send()?)
     }
 
     pub fn load_doc_with_info(&self, doctype: &str, name: &str) -> WriteResult<DocInfoBundle> {
@@ -543,16 +562,22 @@ impl ErpClient {
     }
 
     pub fn savedocs(&self, doc: &Value, action: &str) -> WriteResult<Value> {
+        self.savedocs_with_feedback(doc, action).map(|(saved, _)| saved)
+    }
+
+    pub fn savedocs_with_feedback(&self, doc: &Value, action: &str) -> WriteResult<(Value, Value)> {
         let payload = self.post_form_method(
             "frappe.desk.form.save.savedocs",
             &[("doc", &doc.to_string()), ("action", action)],
         )?;
-        Ok(payload
+        let feedback = payload.get("_server_messages").map(|messages| json!({"_server_messages":messages})).unwrap_or_default();
+        let saved = payload
             .get("docs")
             .and_then(Value::as_array)
             .and_then(|docs| docs.first())
             .cloned()
-            .unwrap_or(payload))
+            .unwrap_or(payload);
+        Ok((saved, feedback))
     }
 
     pub fn cancel_form_document(
@@ -629,6 +654,23 @@ impl ErpClient {
         Ok(parse_link_search_results(&response))
     }
 
+    pub fn search_form_link(&self, payload: &Value) -> WriteResult<Vec<LinkSearchOption>> {
+        const METHOD: &str = "frappe.desk.search.search_link";
+        let filters_fit = payload.get("filters").is_none_or(|filters| {
+            filters.to_string().encode_utf16().count() * 13 <= 20_000
+        });
+        let args: Vec<_> = payload.as_object().into_iter().flatten().map(|(key, value)| {
+            (key, value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
+        }).collect();
+        let pairs: Vec<_> = args.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect();
+        let response = if payload["txt"] == "" && filters_fit {
+            self.get_method(METHOD, &pairs)?
+        } else {
+            self.post_form_method(METHOD, &pairs)?
+        };
+        Ok(parse_link_search_results(&response))
+    }
+
     pub fn validate_link_and_fetch(
         &self,
         doctype: &str,
@@ -643,6 +685,52 @@ impl ErpClient {
             ("reference_doctype", reference),
             ("fields_to_fetch", &fields),
         ])
+    }
+
+    pub fn validate_form_link(&self, request: &Value, fields: &[&str]) -> WriteResult<Value> {
+        let args: Vec<_> = request.as_object().into_iter().flatten().map(|(key, value)| {
+            (key.as_str(), value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
+        }).collect();
+        let fields_json = serde_json::to_string(fields)?;
+        let mut pairs: Vec<_> = args.iter().map(|(key, value)| (*key, value.as_str())).collect();
+        pairs.push(("docname", request["txt"].as_str().unwrap_or_default()));
+        pairs.push(("fields_to_fetch", &fields_json));
+        let method = "frappe.client.validate_link_and_fetch";
+        if fields.is_empty() {
+            self.get_method(method, &pairs)
+        } else {
+            self.post_form_method(method, &pairs)
+        }
+    }
+
+    pub fn update_draft_from_document_method(&self, doc: &Value, method: &str) -> WriteResult<Value> {
+        let result = self.post_form_method("run_doc_method", &[("method", method), ("docs", &doc.to_string()), ("args", "")])?;
+        result["docs"].as_array().into_iter().flatten().find(|record| {
+            record["doctype"] == doc["doctype"] && record["name"] == doc["name"]
+        }).cloned().ok_or_else(|| Box::new(ErpError(format!("{method} did not return the draft document"))).into())
+    }
+
+    pub fn call_document_method(&self, doc: &Value, method: &str, args: &Value) -> WriteResult<Value> {
+        let doc = doc.to_string();
+        let args_json = args.to_string();
+        let mut form = vec![("method", method), ("docs", doc.as_str())];
+        if !args.is_null() {
+            form.push(("args", args_json.as_str()));
+        }
+        self.post_form_method("run_doc_method", &form)
+    }
+
+    pub fn call_desk_document_method(&self, doc: &Value, method: &str, args: &Value) -> WriteResult<Value> {
+        let doc = doc.to_string();
+        let args_json = args.to_string();
+        let fields: Vec<_> = args.as_object().into_iter().flatten()
+            .map(|(key, value)| (key.as_str(), value.to_string())).collect();
+        let mut form = vec![("method", method), ("docs", doc.as_str())];
+        if !args.is_null() {
+            form.push(("args", args_json.as_str()));
+            form.extend(fields.iter().map(|(key, value)| (*key, value.as_str())));
+        }
+        Self::decode_method_body(self.send_form_method("run_doc_method", &form)?)
     }
 
     pub fn process_transaction_item(
@@ -661,6 +749,11 @@ impl ErpClient {
             ("docs", &doc.to_string()),
             ("args", &args),
         ])?;
+        Ok(payload["docs"].as_array().and_then(|docs| docs.first()).cloned())
+    }
+
+    pub fn apply_shipping_rule(&self, doc: &Value) -> WriteResult<Option<Value>> {
+        let payload = self.call_document_method(doc, "apply_shipping_rule", &Value::Null)?;
         Ok(payload["docs"].as_array().and_then(|docs| docs.first()).cloned())
     }
 

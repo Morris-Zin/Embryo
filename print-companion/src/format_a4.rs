@@ -184,4 +184,19 @@ mod tests {
         assert!(html.contains("Second item"));
         assert_eq!(html.matches("<tr><td").count(), 2);
     }
+
+    #[test]
+    fn a4_preserves_payload_precision() {
+        let mut payload = sample_payload();
+        payload.lines[0].qty = 0.0004;
+        payload.lines[0].rate = 1.234;
+        payload.lines[0].amount = 1.234;
+        payload.total = Some(1.234);
+        let html = render_a4_html(&payload);
+
+        assert!(html.contains("0.0004"));
+        assert_eq!(html.matches("1.234").count(), 3);
+        assert!(!html.contains(">0<"));
+        assert!(!html.contains("1.23<"));
+    }
 }

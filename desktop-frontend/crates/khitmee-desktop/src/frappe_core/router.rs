@@ -33,6 +33,7 @@ pub enum Route {
     /// `Report` below is the named query-report page (`/app/query-report/<name>`).
     ListReport {
         doctype: String,
+        options: Vec<(String, String)>,
     },
     Form {
         doctype: String,
@@ -155,7 +156,7 @@ impl RouteTables {
                     tables.insert_workspace(workspace.clone())
                 }
                 Route::List { doctype }
-                | Route::ListReport { doctype }
+                | Route::ListReport { doctype, .. }
                 | Route::Form { doctype, .. }
                 | Route::NewForm { doctype }
                 | Route::Tree { doctype }
@@ -279,7 +280,8 @@ fn encode_query_value(value: &str) -> String {
 }
 
 fn decode_query_value(value: &str) -> String {
-    decode_path_segment(value).unwrap_or_else(|_| value.to_owned())
+    let value = value.replace('+', " ");
+    decode_path_segment(&value).unwrap_or(value)
 }
 
 fn split_desk_path(path: &str) -> Result<(Vec<String>, Vec<(String, String)>), RouteParseError> {
@@ -338,6 +340,10 @@ impl Route {
             Self::Page { ref page } => counter_page_screen(page).map(Self::Counter).unwrap_or(self),
             _ => self,
         }
+    }
+
+    pub(crate) fn list_report(doctype: String) -> Self {
+        Self::ListReport { doctype, options: Vec::new() }
     }
 
     pub fn screen_id(&self) -> i32 {
@@ -416,10 +422,16 @@ impl Route {
                 "/app/{}",
                 encode_path_segment(&frappe_router_slug(doctype))
             )),
-            Self::ListReport { doctype } => Some(format!(
-                "/app/{}/view/report",
-                encode_path_segment(&frappe_router_slug(doctype))
-            )),
+            Self::ListReport { doctype, options } => {
+                let mut path = format!("/app/{}/view/report", encode_path_segment(&frappe_router_slug(doctype)));
+                for (index, (key, value)) in options.iter().enumerate() {
+                    path.push(if index == 0 { '?' } else { '&' });
+                    path.push_str(&encode_query_value(key));
+                    path.push('=');
+                    path.push_str(&encode_query_value(value));
+                }
+                Some(path)
+            }
             Self::Form { doctype, name } if name.is_empty() => Some(format!(
                 "/app/{}",
                 encode_path_segment(&frappe_router_slug(doctype))
@@ -551,7 +563,7 @@ impl Route {
                 let doctype = tables.resolve_doctype(&doctype_slug);
                 match mode.to_ascii_lowercase().as_str() {
                     "tree" => return Ok(Self::Tree { doctype }),
-                    "report" => return Ok(Self::ListReport { doctype }),
+                    "report" => return Ok(Self::ListReport { doctype, options: query }),
                     _ => {}
                 }
             }
@@ -561,7 +573,7 @@ impl Route {
             let view = segments[2].to_ascii_lowercase();
             return match view.as_str() {
                 "list" => Ok(Self::List { doctype }),
-                "report" => Ok(Self::ListReport { doctype }),
+                "report" => Ok(Self::ListReport { doctype, options: query }),
                 "kanban" => Ok(Self::Kanban {
                     doctype,
                     board: if segments.len() > 3 {
@@ -621,7 +633,7 @@ impl Route {
             Self::Home { workspace } if workspace.is_empty() => "Home".to_string(),
             Self::Home { workspace } => workspace.clone(),
             Self::List { doctype } => format!("{doctype} List"),
-            Self::ListReport { doctype } => format!("Report: {doctype}"),
+            Self::ListReport { doctype, .. } => format!("Report: {doctype}"),
             Self::Form { doctype, name } if name.is_empty() => doctype.clone(),
             Self::Form { doctype, name } => format!("{doctype} / {name}"),
             Self::NewForm { doctype } => format!("New {doctype}"),
@@ -925,9 +937,7 @@ mod tests {
             10
         );
         assert_eq!(
-            Route::ListReport {
-                doctype: "Sales Invoice".into()
-            }
+            Route::list_report("Sales Invoice".into())
             .screen_id(),
             10
         );
@@ -990,9 +1000,7 @@ mod tests {
         );
         assert_eq!(list("Sales Invoice").format(), "/app/sales-invoice");
         assert_eq!(
-            Route::ListReport {
-                doctype: "Sales Invoice".into()
-            }
+            Route::list_report("Sales Invoice".into())
             .format(),
             "/app/sales-invoice/view/report"
         );
@@ -1063,9 +1071,7 @@ mod tests {
             routes.push(Route::List {
                 doctype: doctype.into(),
             });
-            routes.push(Route::ListReport {
-                doctype: doctype.into(),
-            });
+            routes.push(Route::list_report(doctype.into()));
             routes.push(Route::NewForm {
                 doctype: doctype.into(),
             });

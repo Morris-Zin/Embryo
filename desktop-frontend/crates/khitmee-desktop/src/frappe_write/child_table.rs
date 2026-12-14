@@ -5,6 +5,15 @@ use khitmee_erp::write_path::{
     collect_no_copy_fields, default_value_for_field, extract_doctype_meta, value_is_truthy,
 };
 use serde_json::{json, Map, Value};
+use std::cell::Cell;
+
+thread_local! {
+    static CHILD_ROWS_REVISION: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn child_rows_revision() -> u64 {
+    CHILD_ROWS_REVISION.with(Cell::get)
+}
 
 const CHILD_SERVER_FIELDS: &[&str] = &[
     "name",
@@ -26,6 +35,7 @@ fn ensure_table_array<'a>(doc: &'a mut Value, table_fieldname: &str) -> Option<&
 }
 
 fn renumber_child_rows(rows: &mut [Value]) {
+    CHILD_ROWS_REVISION.with(|revision| revision.set(revision.get().wrapping_add(1)));
     for (index, row) in rows.iter_mut().enumerate() {
         if let Some(obj) = row.as_object_mut() {
             obj.insert("idx".to_owned(), json!(index + 1));
@@ -92,6 +102,11 @@ pub fn add_child_row(
                 }
                 if let Some(default_val) = default_value_for_field(field) {
                     row.insert(fieldname.to_owned(), default_val);
+                } else if matches!(
+                    field.get("fieldtype").and_then(Value::as_str),
+                    Some("Int" | "Float" | "Currency" | "Percent" | "Duration")
+                ) {
+                    row.insert(fieldname.to_owned(), json!(0));
                 }
             }
         }
@@ -123,7 +138,6 @@ pub fn update_child_row_field(
         fieldname.to_owned(),
         coerce_field_json_value(fieldtype, raw_value),
     );
-    row.insert("__unsaved".to_owned(), json!(1));
     true
 }
 
@@ -185,7 +199,22 @@ pub fn reorder_child_row(
     true
 }
 
+pub fn tax_value_editable(row: &Value, field: &str) -> Option<bool> {
+    if !matches!(
+        row["doctype"].as_str(),
+        Some("Sales Taxes and Charges" | "Purchase Taxes and Charges")
+    ) {
+        return None;
+    }
+    match field {
+        "rate" => Some(row["charge_type"] != "Actual"),
+        "tax_amount" => Some(row["charge_type"] == "Actual"),
+        _ => None,
+    }
+}
+
 pub fn extract_child_row_fields(
+    doc: &Value,
     row: &Value,
     child_meta: Option<&Value>,
 ) -> Vec<DialogFieldSpec> {
@@ -202,7 +231,6 @@ pub fn extract_child_row_fields(
                             | "Column Break"
                             | "Tab Break"
                             | "HTML"
-                            | "Button"
                             | "Heading"
                     ) {
                         return None;
@@ -211,7 +239,20 @@ pub fn extract_child_row_fields(
                         return None;
                     }
                     let key = field.get("fieldname").and_then(Value::as_str)?.to_owned();
-                    if key.is_empty() {
+                    if key == "exchange_rate" && resolved.get("__stock_company_currency")
+                        .is_some_and(|currency| row["account_currency"] == *currency)
+                    {
+                        return None;
+                    }
+                    if key.is_empty()
+                        || fieldtype == "Button" && !(crate::frappe_core::integration::stock_selector::row_button(&key, &row["doctype"])
+                            && (doc["doctype"] != "Sales Invoice" && doc["doctype"] != "Purchase Invoice" || value_is_truthy(doc.get("update_stock")))
+                            && field["depends_on"].as_str().is_none_or(|expr| {
+                                crate::frappe_core::form::frappe_eval_condition_expression_with_parent(
+                                    expr.trim_start_matches("eval:"), row, doc,
+                                )
+                            }))
+                    {
                         return None;
                     }
                     let label = field
@@ -221,19 +262,23 @@ pub fn extract_child_row_fields(
                         .unwrap_or(&key)
                         .to_owned();
                     let val = row.get(&key);
+                    let tax_editable = tax_value_editable(row, &key);
+                    let mut options = field["options"].as_str().unwrap_or_default().to_owned();
+                    if resolved["name"] == "Variant Field" && key == "field_name" && fieldtype == "Select" {
+                        if let Some(current) = val.and_then(Value::as_str).filter(|value| !value.is_empty()) {
+                            options.push('\n');
+                            options.push_str(current);
+                        }
+                    }
                     Some(DialogFieldSpec {
                         key,
                         label,
                         value: json_value_to_display_string(val),
                         fieldtype: fieldtype.to_owned(),
-                        options: field
-                            .get("options")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        required: value_is_truthy(field.get("reqd")),
+                        options,
+                        required: tax_editable.unwrap_or_else(|| value_is_truthy(field.get("reqd"))),
                         checked: value_is_truthy(val),
-                        read_only: value_is_truthy(field.get("read_only")),
+                        read_only: value_is_truthy(field.get("read_only")) || tax_editable == Some(false),
                         description: field
                             .get("description")
                             .and_then(Value::as_str)
@@ -294,6 +339,7 @@ mod tests {
                 {"fieldname": "item_code", "label": "Item", "fieldtype": "Link", "options": "Item", "reqd": 1},
                 {"fieldname": "qty", "label": "Qty", "fieldtype": "Float", "default": "1"},
                 {"fieldname": "rate", "label": "Rate", "fieldtype": "Currency", "default": "0"},
+                {"fieldname": "no_default_qty", "label": "No Default Qty", "fieldtype": "Float"},
                 {"fieldname": "batch_no", "label": "Batch", "fieldtype": "Data", "no_copy": 1}
             ]
         });
@@ -307,6 +353,8 @@ mod tests {
         assert_eq!(idx0, 0);
         assert_eq!(doc["items"][0]["idx"], 1);
         assert_eq!(doc["items"][0]["qty"], 1.0);
+        assert_eq!(doc["items"][0]["rate"], 0.0);
+        assert_eq!(doc["items"][0]["no_default_qty"], 0.0);
 
         assert!(update_child_row_field(
             &mut doc,
@@ -351,10 +399,22 @@ mod tests {
         assert_eq!(doc["items"][0]["item_code"], "ITEM-A");
         assert_eq!(doc["items"][0]["idx"], 1);
 
-        let fields = extract_child_row_fields(&doc["items"][0], Some(&child_meta));
-        assert_eq!(fields.len(), 4);
+        let fields = extract_child_row_fields(&doc, &doc["items"][0], Some(&child_meta));
+        assert_eq!(fields.len(), 5);
         assert_eq!(fields[0].key, "item_code");
         assert_eq!(fields[0].value, "ITEM-A");
         assert!(fields[0].required);
+    }
+
+    #[test]
+    fn editing_a_saved_child_row_does_not_mark_the_row_unsaved() {
+        let mut doc = json!({
+            "doctype": "Voucher",
+            "name": "VCH-001",
+            "items": [{"doctype": "Voucher Line", "name": "line-1", "qty": 1}]
+        });
+        assert!(update_child_row_field(&mut doc, "items", 0, "qty", "3", "Float"));
+        assert_eq!(doc["items"][0]["qty"], 3.0);
+        assert!(doc["items"][0].get("__unsaved").is_none());
     }
 }

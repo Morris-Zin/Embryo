@@ -1,0 +1,9 @@
+2026-12-13T14:41:19Z arm_start idx=1 arm=candidate
+2026-12-13T14:52:55Z arm_done idx=1 arm=candidate rc=99 runid=w5t-abba1candidate-r200-20261213T144211Z
+2026-12-13T14:52:55Z arm_start idx=2 arm=baseline
+2026-12-13T15:04:28Z arm_done idx=2 arm=baseline rc=99 runid=w5t-abba2baseline-r200-20261213T145349Z
+2026-12-13T15:04:28Z arm_start idx=3 arm=baseline
+2026-12-13T15:16:04Z arm_done idx=3 arm=baseline rc=99 runid=w5t-abba3baseline-r200-20261213T150519Z
+2026-12-13T15:16:04Z arm_start idx=4 arm=candidate
+2026-12-13T15:27:44Z arm_done idx=4 arm=candidate rc=99 runid=w5t-abba4candidate-r200-20261213T151703Z
+2026-12-13T15:27:44Z sequence_done

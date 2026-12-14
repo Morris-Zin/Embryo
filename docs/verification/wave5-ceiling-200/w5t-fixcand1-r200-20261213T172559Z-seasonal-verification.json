@@ -1,0 +1,54 @@
+{
+  "background_posting": {
+    "defects": [],
+    "rows": []
+  },
+  "by_type": {
+    "purchase_invoice": {
+      "confirmed": 100,
+      "duplicates": 0,
+      "found": 100,
+      "missing": 0,
+      "started": 100,
+      "unknown": 0
+    },
+    "purchase_receipt": {
+      "confirmed": 100,
+      "duplicates": 0,
+      "found": 100,
+      "missing": 0,
+      "started": 100,
+      "unknown": 0
+    },
+    "sale": {
+      "confirmed": 1607,
+      "duplicates": 0,
+      "found": 1607,
+      "missing": 0,
+      "started": 1607,
+      "unknown": 0
+    },
+    "transfer": {
+      "confirmed": 201,
+      "duplicates": 0,
+      "found": 201,
+      "missing": 0,
+      "started": 201,
+      "unknown": 0
+    }
+  },
+  "completed": 2008,
+  "defects": [],
+  "k6_log_sha256": "cfd3cec98f65e6d11a420bd928a0c45f5cd96dad169abb6a5ffe1b09378057fe",
+  "lost_ack_observed": 4,
+  "passed": true,
+  "reconciled_completed": 2,
+  "rejected": 0,
+  "retried_completed": 4,
+  "run_id": "w5t-fixcand1-r200-20261213T172559Z",
+  "run_prefix": "K6S-1c45c5c8e3-",
+  "started": 2008,
+  "unknown": 0,
+  "verifier": "independent-direct-mariadb-readonly",
+  "warnings": []
+}

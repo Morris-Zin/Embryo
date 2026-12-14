@@ -168,6 +168,77 @@ fn project_tree_node(node: TreeNode) -> FrappeTreeNode {
     }
 }
 
+struct FetchedChildren {
+    rows: Vec<serde_json::Value>,
+    branches: HashMap<usize, FetchedChildren>,
+}
+
+struct MissingChildren {
+    path: Vec<usize>,
+    parent: String,
+    is_root: bool,
+}
+
+const TREE_FETCH_BATCH: usize = 8;
+
+fn project_fetched_tree(
+    fetched: Option<&FetchedChildren>,
+    path: &mut Vec<usize>,
+    parent: &str,
+    is_root: bool,
+    depth: i32,
+    expanded_nodes: Option<&[String]>,
+    output: &mut Vec<TreeNode>,
+    missing: &mut Vec<MissingChildren>,
+    estimate: usize,
+    reserved: &mut usize,
+) {
+    if depth > 8 || output.len() + *reserved > 300 {
+        return;
+    }
+    let Some(fetched) = fetched else {
+        missing.push(MissingChildren { path: path.clone(), parent: parent.to_owned(), is_root });
+        *reserved += estimate;
+        return;
+    };
+    for (index, raw) in fetched.rows.iter().enumerate() {
+        let expanded = expanded_nodes.is_none_or(|names| names.iter().any(|value| raw["value"].as_str() == Some(value)));
+        let Some(node) = tree_node(raw, depth, expanded) else { continue };
+        let branch = node.expanded.then(|| node.value.clone());
+        output.push(node);
+        if let Some(value) = branch {
+            path.push(index);
+            project_fetched_tree(
+                fetched.branches.get(&index),
+                path,
+                &value,
+                false,
+                depth + 1,
+                expanded_nodes,
+                output,
+                missing,
+                estimate,
+                reserved,
+            );
+            path.pop();
+        }
+    }
+}
+
+fn store_fetched_children(root: &mut Option<FetchedChildren>, path: &[usize], rows: Vec<serde_json::Value>) {
+    let fetched = FetchedChildren { rows, branches: HashMap::new() };
+    let Some((last, parents)) = path.split_last() else {
+        *root = Some(fetched);
+        return;
+    };
+    let Some(mut node) = root.as_mut() else { return };
+    for index in parents {
+        let Some(next) = node.branches.get_mut(index) else { return };
+        node = next;
+    }
+    node.branches.insert(*last, fetched);
+}
+
 pub(crate) fn append_frappe_tree_nodes(
     client: &ErpClient,
     method: &str,
@@ -180,27 +251,38 @@ pub(crate) fn append_frappe_tree_nodes(
     expanded_nodes: Option<&[String]>,
     output: &mut Vec<TreeNode>,
 ) {
-    if depth > 8 || output.len() > 300 {
-        return;
-    }
-    for raw in frappe_tree_children(client, method, doctype, company, parent, is_root, include_disabled) {
-        let expanded = expanded_nodes.is_none_or(|names| names.iter().any(|value| raw["value"].as_str() == Some(value)));
-        let Some(node) = tree_node(&raw, depth, expanded) else { continue };
-        let branch = node.expanded.then(|| node.value.clone());
-        output.push(node);
-        if let Some(value) = branch {
-            append_frappe_tree_nodes(
-                client,
-                method,
-                doctype,
-                company,
-                &value,
-                false,
-                include_disabled,
-                depth + 1,
-                expanded_nodes,
-                output,
-            );
+    let prefix = output.len();
+    let mut fetched = None;
+    let (mut responses, mut rows_seen) = (0, 0);
+    loop {
+        output.truncate(prefix);
+        let mut missing = Vec::new();
+        project_fetched_tree(
+            fetched.as_ref(),
+            &mut Vec::new(),
+            parent,
+            is_root,
+            depth,
+            expanded_nodes,
+            output,
+            &mut missing,
+            rows_seen / responses.max(1),
+            &mut 0,
+        );
+        if missing.is_empty() {
+            return;
+        }
+        missing.truncate(TREE_FETCH_BATCH);
+        let batch = std::thread::scope(|scope| {
+            let handles = missing.iter().map(|request| scope.spawn(|| {
+                frappe_tree_children(client, method, doctype, company, &request.parent, request.is_root, include_disabled)
+            })).collect::<Vec<_>>();
+            handles.into_iter().map(|handle| handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect::<Vec<_>>()
+        });
+        for (request, rows) in missing.iter().zip(batch) {
+            responses += 1;
+            rows_seen += rows.len();
+            store_fetched_children(&mut fetched, &request.path, rows);
         }
     }
 }
@@ -408,3 +490,7 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+#[path = "tree_load_tests.rs"]
+mod tree_load_tests;

@@ -219,9 +219,11 @@ pub(super) fn load_route_sprites(
         "assets/frappe/icons/module-icons.svg".to_owned(),
         format!("assets/{app}/icons/module-icons.svg"),
     ];
-    let mut loaded = HashMap::new();
-    for path in paths {
-        if !known_paths.contains(&path) && !loaded.contains_key(&path) {
+    let mut missing = paths.into_iter().filter(|path| !known_paths.contains(path)).collect::<Vec<_>>();
+    missing.sort();
+    missing.dedup();
+    std::thread::scope(|scope| {
+        let requests = missing.into_iter().map(|path| scope.spawn(move || {
             let sprite = client.asset_text(&path).or_else(|error| {
                 if path == "assets/frappe/icons/lucide/icons.svg" {
                     client.asset_text("assets/frappe/icons/lucide.svg")
@@ -229,10 +231,10 @@ pub(super) fn load_route_sprites(
                     Err(error)
                 }
             });
-            loaded.insert(path, sprite.unwrap_or_default());
-        }
-    }
-    loaded
+            (path, sprite.unwrap_or_default())
+        })).collect::<Vec<_>>();
+        requests.into_iter().map(|request| request.join().expect("Desk icon sprite request")).collect()
+    })
 }
 
 pub(super) fn route_boot(client: &ErpClient, boot: Option<serde_json::Value>) -> Option<serde_json::Value> {
@@ -622,8 +624,14 @@ pub(super) fn frappe_currency_code<'a>(
         let mut parts = option.split(':');
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
             (Some(doctype), Some(link), Some(field), None) => {
-                let name = row_or_parent(link)
-                    .or_else(|| nonempty(&boot?["user"]["defaults"][link]))?;
+                let name = row_or_parent(link).or_else(|| {
+                    let default = &boot?["user"]["defaults"][link];
+                    if journal_currency_fallback(boot, parent).is_some() {
+                        super::transaction_defaults::user_default(default)
+                    } else {
+                        nonempty(default)
+                    }
+                })?;
                 boot?["docs"].as_array()?.iter()
                     .find(|doc| doc["name"] == name && doc["doctype"].as_str()
                         .is_some_and(|kind| kind.trim_start_matches(':') == doctype))
@@ -635,7 +643,17 @@ pub(super) fn frappe_currency_code<'a>(
     })
     .or_else(|| frappe_company_currency(boot, row))
     .or_else(|| frappe_company_currency(boot, parent))
+    .or_else(|| journal_currency_fallback(boot, parent))
     .unwrap_or(default_code)
+}
+
+pub(super) fn journal_currency_fallback<'a>(
+    boot: Option<&'a serde_json::Value>, doc: &serde_json::Value,
+) -> Option<&'a str> {
+    (doc["doctype"] == "Journal Entry" && super::list::frappe_js_truthy(&doc["__islocal"])
+        && !super::list::frappe_js_truthy(&doc["company"]))
+        .then(|| boot.and_then(|boot| boot["sysdefaults"]["currency"].as_str())
+            .filter(|code| !code.is_empty()).unwrap_or("USD"))
 }
 
 pub(super) fn load_currency_symbol(client: &ErpClient, code: &str) -> String {
@@ -676,6 +694,9 @@ pub(crate) fn frappe_currency_symbol_for_field(
     fallback: &str,
 ) -> String {
     let code = frappe_currency_code(boot, row, parent, options, fallback);
+    if journal_currency_fallback(boot, parent).is_some() {
+        return frappe_boot_currency_symbol(boot, code).unwrap_or(code).to_owned();
+    }
     frappe_currency_symbol(boot, &state.frappe_currency_symbols, &state.sysdefaults, code).to_owned()
 }
 

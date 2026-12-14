@@ -1,0 +1,19 @@
+{
+  "event": "stock_replenishment_apply",
+  "applied": true,
+  "site": "bench-loadtest.localhost",
+  "method": "opening Material Receipts sized every manifest item to at least 1500 units in distribution hubs and 400 units in retail shops",
+  "total_deficits": 6834,
+  "item_count": 6834,
+  "voucher_count": 36,
+  "persisted_evidence": {
+    "source": "private snapshot query of tabStock Entry/tabStock Entry Detail rows marked Khitmee disposable benchmark stock replenishment",
+    "distinct_stock_entries": 36,
+    "stock_entry_detail_rows": 6834,
+    "sum_qty": 6525584.0
+  },
+  "verification": {
+    "shortfall_count": 0,
+    "note": "the post-replenishment live verification completed before snapshot creation; subsequent reset-time checks report applied=false deficits=0"
+  }
+}

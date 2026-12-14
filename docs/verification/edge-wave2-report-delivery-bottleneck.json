@@ -1,0 +1,1408 @@
+{
+  "schema": "edge-wave2-bottleneck-v1",
+  "slug": "report-delivery",
+  "created_utc": "2026-12-11T05:57:23.059666+00:00",
+  "branch": "t3/edge-report-delivery-e2e",
+  "baseline_commit": "eaca07fc",
+  "objective_metric": {
+    "definition": "client-observed TTFB and last-byte/total time through the browser path, bytes on the wire, and serving-process memory; attribution includes nginx, Edge, Python fallback, MariaDB, render/compression/transfer where measurable",
+    "workloads": {
+      "gross_profit_summary": "Fast Gross Profit Warehouse/Monthly, 30d and 1y, include_returned_invoices 0/1",
+      "invoice_detail": "Fast Gross Profit Invoice first page, 1d and 1y",
+      "stock_balance": "Stock Balance Shop 1 30d",
+      "csv_export": "full-year Gross Profit CSV export, canonical 2025-11-27..2026-11-26, 1,346,850 data rows"
+    },
+    "fixture": {
+      "company": "Khit Me Distribution",
+      "year": "2025-11-27..2026-11-26",
+      "thirty_days": "2026-10-27..2026-11-26",
+      "sales_invoices": 360035,
+      "sales_invoice_items": 950035,
+      "stock_ledger_entries": 1207912,
+      "gl_entries": 2974528,
+      "clean_profit_day_states_in_year": 365,
+      "replay_candidates_year": {
+        "rows": 419,
+        "distinct_invoices": 419,
+        "distinct_days": 254
+      },
+      "replay_candidates_30d": {
+        "rows": 39,
+        "distinct_invoices": 39,
+        "distinct_days": 21
+      }
+    }
+  },
+  "binaries": {
+    "exact_baseline_eaca07fc_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+    "exact_baseline_source": "read-only reuse of /tmp/khitmee-w2-large-transfer-out/khitmee-edge-guard-eaca07fc, independently hash-verified",
+    "private_stack_edge_sha256": "5fc93af51251c97623e36f6c968206ebd2090c28a4381cf389d85c8a196cc0ab",
+    "private_stack_caveat": "The first private nginx baseline accidentally used the older deployed /srv/khitmee-perf binary. Its fallback ret1 measurements and native invoice-detail behavior agree in shape with exact eaca07fc, but its ret0 native rows are not valid exact-baseline evidence. Exact-baseline direct measurements are reported separately."
+  },
+  "commands": [
+    "python3 tools/report_delivery_probe.py --env-file /tmp/khitmee-w2-report-delivery/docker-env --base-url http://127.0.0.1:18186 --samples 7 --warmups 2 --workloads reports --out /tmp/khitmee-w2-report-delivery/baseline-reports-gzip.json --label base-gzip-get --frontend-container khitmee-w2-report-delivery-frontend --edge-container khitmee-w2-report-delivery-edge --memory-containers khitmee-w2-report-delivery-edge,khitmee-w2-report-delivery-frontend,khitmee-w2-report-delivery-backend,khitmee-w2-report-delivery-db",
+    "same probe with --workloads stock_balance_30d_shop1 --samples 3 --out /tmp/khitmee-w2-report-delivery/baseline-stock-gzip.json",
+    "login through shared nginx 127.0.0.1:18086, then GET browser-shaped query-report requests against exact eaca07fc Edge 127.0.0.1:18191; raw output /tmp/report-delivery-exact-shared-probe.json",
+    "docker exec khitmee-perf-db-1 tail -n 2000 /var/lib/mysql/mariadb-slow.log",
+    "wc -l and sha256sum on /tmp/khitmee-w2-report-delivery/export/f54b9fa5-5fb8-4b1b-9fd7-c8597bc544d0.csv"
+  ],
+  "measurements": {
+    "exact_baseline_shared_fixture_direct_edge": {
+      "gp_warehouse_30d_ret1": {
+        "total_ms": {
+          "n": 3,
+          "median": 124.693479,
+          "min": 117.281991,
+          "max": 139.820703,
+          "values": [
+            124.693479,
+            117.281991,
+            139.820703
+          ]
+        },
+        "ttfb_ms": {
+          "n": 3,
+          "median": 124.687167,
+          "min": 117.27564,
+          "max": 139.812897,
+          "values": [
+            124.687167,
+            117.27564,
+            139.812897
+          ]
+        },
+        "wire_bytes": {
+          "n": 3,
+          "median": 2585,
+          "min": 2585,
+          "max": 2585,
+          "values": [
+            2585,
+            2585,
+            2585
+          ]
+        },
+        "statuses": [
+          200
+        ],
+        "rows": [
+          "7"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ],
+        "sha256": [
+          "7216f411ad9771f44a4eb70fb3f902803f6774f910f0cd241ab78b46eb3c9434",
+          "bf5fc6eefd6b4facfeb253dcec50c2a2757013a72e85fe6b0c54e9144f503faa",
+          "cbce7bd99b078d9c1021b77c1804aa4c5be9c727a693f7707c4574653c63ce9a"
+        ]
+      },
+      "gp_warehouse_1y_ret1": {
+        "total_ms": {
+          "n": 3,
+          "median": 4288.076246,
+          "min": 4236.942168,
+          "max": 4529.388285,
+          "values": [
+            4236.942168,
+            4288.076246,
+            4529.388285
+          ]
+        },
+        "ttfb_ms": {
+          "n": 3,
+          "median": 4288.057157,
+          "min": 4236.93551,
+          "max": 4529.381467,
+          "values": [
+            4236.93551,
+            4288.057157,
+            4529.381467
+          ]
+        },
+        "wire_bytes": {
+          "n": 3,
+          "median": 2622,
+          "min": 2622,
+          "max": 2622,
+          "values": [
+            2622,
+            2622,
+            2622
+          ]
+        },
+        "statuses": [
+          200
+        ],
+        "rows": [
+          "7"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ],
+        "sha256": [
+          "299ca1b0a7576972bf9fd4bf3bb44d5208bd2a8965c2b3c1f0b35bd21fca0e14",
+          "866cf58f7fe871ca3cc6863087c486976e1fbe7ca1c30e73b9d259ce4a167e12",
+          "fa081105a193ee1db9ddd8e54e8b66b8ed650a7cb21cfa9e81f1515e3af40a9c"
+        ]
+      },
+      "gp_monthly_1y_ret1": {
+        "total_ms": {
+          "n": 3,
+          "median": 4224.410166,
+          "min": 4197.716464,
+          "max": 4285.574919,
+          "values": [
+            4197.716464,
+            4224.410166,
+            4285.574919
+          ]
+        },
+        "ttfb_ms": {
+          "n": 3,
+          "median": 4224.398094,
+          "min": 4197.707619,
+          "max": 4285.563261,
+          "values": [
+            4197.707619,
+            4224.398094,
+            4285.563261
+          ]
+        },
+        "wire_bytes": {
+          "n": 3,
+          "median": 4005,
+          "min": 4005,
+          "max": 4005,
+          "values": [
+            4005,
+            4005,
+            4005
+          ]
+        },
+        "statuses": [
+          200
+        ],
+        "rows": [
+          "14"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ],
+        "sha256": [
+          "4b473e8fdc64bc0fcd24d960823855563371ed6ce30fe461b097d10be38c8908",
+          "ab1562e0782f951a3e1aa6e85215b8c26cc7a4c6da2daad22acc9fe72fd92574",
+          "cb06bc1f413e5bf0fe5e21b408ffb38085047b76e8a2be15745fa240312a1d49"
+        ]
+      },
+      "gp_warehouse_1y_ret0": {
+        "total_ms": {
+          "n": 3,
+          "median": 3537.778676,
+          "min": 3531.861315,
+          "max": 3548.002599,
+          "values": [
+            3537.778676,
+            3531.861315,
+            3548.002599
+          ]
+        },
+        "ttfb_ms": {
+          "n": 3,
+          "median": 3537.770519,
+          "min": 3531.854303,
+          "max": 3547.995363,
+          "values": [
+            3537.770519,
+            3531.854303,
+            3547.995363
+          ]
+        },
+        "wire_bytes": {
+          "n": 3,
+          "median": 2617,
+          "min": 2617,
+          "max": 2617,
+          "values": [
+            2617,
+            2617,
+            2617
+          ]
+        },
+        "statuses": [
+          200
+        ],
+        "rows": [
+          "7"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ],
+        "sha256": [
+          "51b299a5c5589a1e370e29b9d801bf7075dd93157a54e225aaa2b05213cbe0cd",
+          "54a74aee3d141379af41c73ad051908aa3f1b8197a9c323979399b66b2010b94",
+          "771a3dc2176dacc929178556b11217a854b3f6e696c26bfa9d70d9fb6390856c"
+        ]
+      },
+      "gp_invoice_1d_page1_ret1": {
+        "total_ms": {
+          "n": 3,
+          "median": 13.85151,
+          "min": 13.446565,
+          "max": 15.443917,
+          "values": [
+            13.85151,
+            15.443917,
+            13.446565
+          ]
+        },
+        "ttfb_ms": {
+          "n": 3,
+          "median": 13.821115,
+          "min": 13.416597,
+          "max": 15.407848,
+          "values": [
+            13.821115,
+            15.407848,
+            13.416597
+          ]
+        },
+        "wire_bytes": {
+          "n": 3,
+          "median": 27845,
+          "min": 27845,
+          "max": 27845,
+          "values": [
+            27845,
+            27845,
+            27845
+          ]
+        },
+        "statuses": [
+          200
+        ],
+        "rows": [
+          "50"
+        ],
+        "handled_by": [
+          "khitmee-edge"
+        ],
+        "fallback_reasons": [],
+        "sha256": [
+          "1233e526de3080df05dc88a936df19e3e12835326e09c59103da8e5b72550d8a",
+          "4ecff30142e96181d2da8dfa4b9160145023935d3783f9850dd1eabb65d9abac",
+          "9b2edc72c1f1688dd7c9e0006aa767268590a89131aaeab8d5f43aab33596afc"
+        ]
+      }
+    },
+    "real_path_shared_nginx_deployed_edge_reference": {
+      "gp_warehouse_30d_ret1": {
+        "total_ms": {
+          "n": 3,
+          "median": 436.369681,
+          "min": 388.733187,
+          "max": 458.354278,
+          "values": [
+            458.354278,
+            388.733187,
+            436.369681
+          ]
+        },
+        "ttfb_ms": {
+          "n": 3,
+          "median": 436.366306,
+          "min": 388.730046,
+          "max": 458.351219,
+          "values": [
+            458.351219,
+            388.730046,
+            436.366306
+          ]
+        },
+        "wire_bytes": {
+          "n": 3,
+          "median": 748,
+          "min": 748,
+          "max": 748,
+          "values": [
+            748,
+            748,
+            748
+          ]
+        },
+        "statuses": [
+          200
+        ],
+        "rows": [
+          "7"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ],
+        "sha256": [
+          "37908548372d67f3fc496e2cf717754e9f4788ae792bd4c1e6a066ee280623fa",
+          "9a29192fe2ceda83122828ff96adf7bb1a5e379faf1f25cd7ab060d0bcedf4cd",
+          "9bdb33cae016138b5b299fa44381260519678d4dcf310322b464d246352f5164"
+        ]
+      },
+      "gp_warehouse_1y_ret1": {
+        "total_ms": {
+          "n": 3,
+          "median": 4520.998648,
+          "min": 4325.923754,
+          "max": 4594.936324,
+          "values": [
+            4594.936324,
+            4520.998648,
+            4325.923754
+          ]
+        },
+        "ttfb_ms": {
+          "n": 3,
+          "median": 4520.99587,
+          "min": 4325.920506,
+          "max": 4594.93322,
+          "values": [
+            4594.93322,
+            4520.99587,
+            4325.920506
+          ]
+        },
+        "wire_bytes": {
+          "n": 3,
+          "median": 753,
+          "min": 753,
+          "max": 753,
+          "values": [
+            753,
+            753,
+            753
+          ]
+        },
+        "statuses": [
+          200
+        ],
+        "rows": [
+          "7"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ],
+        "sha256": [
+          "42ae063d4e9a9b489a32a352390ea40b302a869234133ecb51154576d25895e7",
+          "74d4867d7fb98732f43ce8da08e764b756844abe614b50811f727f2255167514",
+          "c40cc9557f8ed0014aa0ff6783717ba71ee69c5ec524d86aa2cd7d0c06868d43"
+        ]
+      },
+      "gp_monthly_1y_ret1": {
+        "total_ms": {
+          "n": 3,
+          "median": 4448.952993,
+          "min": 4426.738549,
+          "max": 4473.990528,
+          "values": [
+            4448.952993,
+            4473.990528,
+            4426.738549
+          ]
+        },
+        "ttfb_ms": {
+          "n": 3,
+          "median": 4448.949276,
+          "min": 4426.735058,
+          "max": 4473.987416,
+          "values": [
+            4448.949276,
+            4473.987416,
+            4426.735058
+          ]
+        },
+        "wire_bytes": {
+          "n": 3,
+          "median": 1048,
+          "min": 1047,
+          "max": 1048,
+          "values": [
+            1047,
+            1048,
+            1048
+          ]
+        },
+        "statuses": [
+          200
+        ],
+        "rows": [
+          "14"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ],
+        "sha256": [
+          "1e47d4fe2de9e37bf2e4aee4751e2442f4f978b37fd54b23d7ae5a210d0618ac",
+          "8cc4a2d0d0462cafb80aa2ba19c052fa63ab23f6310897e776d8912f5ce1030b",
+          "abfae9dfef91d5dda1e9bbe8415d0f06b2e99ae4124b032e3ed123218aa3d61b"
+        ]
+      },
+      "gp_warehouse_1y_ret0": {
+        "total_ms": {
+          "n": 3,
+          "median": 19.625209,
+          "min": 19.311729,
+          "max": 20.583906,
+          "values": [
+            19.625209,
+            20.583906,
+            19.311729
+          ]
+        },
+        "ttfb_ms": {
+          "n": 3,
+          "median": 19.618114,
+          "min": 19.308602,
+          "max": 20.580832,
+          "values": [
+            19.618114,
+            20.580832,
+            19.308602
+          ]
+        },
+        "wire_bytes": {
+          "n": 3,
+          "median": 718,
+          "min": 718,
+          "max": 718,
+          "values": [
+            718,
+            718,
+            718
+          ]
+        },
+        "statuses": [
+          200
+        ],
+        "rows": [
+          "7"
+        ],
+        "handled_by": [
+          "khitmee-edge"
+        ],
+        "fallback_reasons": [],
+        "sha256": [
+          "116df3cb2aae4f264197159b1420aa6936b2c591181e03d1afe20da3b75f1fa0",
+          "882813e3a2fb48873f746ad3eb7e779fa1c9721a0bbd862118a50ceed49dfde9",
+          "88e9182e6d60c3ac54c9d14e3c5206abe303b45001bdc390c31b3ef5990003e1"
+        ]
+      },
+      "gp_invoice_1d_page1_ret1": {
+        "total_ms": {
+          "n": 3,
+          "median": 10.052487,
+          "min": 9.817726,
+          "max": 11.595677,
+          "values": [
+            10.052487,
+            11.595677,
+            9.817726
+          ]
+        },
+        "ttfb_ms": {
+          "n": 3,
+          "median": 10.048984,
+          "min": 9.814669,
+          "max": 11.591803,
+          "values": [
+            10.048984,
+            11.591803,
+            9.814669
+          ]
+        },
+        "wire_bytes": {
+          "n": 3,
+          "median": 1728,
+          "min": 1727,
+          "max": 1728,
+          "values": [
+            1727,
+            1728,
+            1728
+          ]
+        },
+        "statuses": [
+          200
+        ],
+        "rows": [
+          "50"
+        ],
+        "handled_by": [
+          "khitmee-edge"
+        ],
+        "fallback_reasons": [],
+        "sha256": [
+          "11f0eaaa462387587e27920e2ba366748cbd26b05722180e29518cdc6b75eaf8",
+          "bd593826509af02644d77f88a03dd77d759c7138c5acd47d4bd2375e33710271",
+          "d7adcca11185ac937fc34e7f26fc5e93b741a60f02daae81495f3bd6839d5385"
+        ]
+      }
+    },
+    "private_full_browser_path_deployed_binary_reference": {
+      "gp_invoice_1d_page1_ret1": {
+        "ttfb_ms": {
+          "max": 12.432903,
+          "median": 10.900864,
+          "middle_half_high": 11.29595,
+          "middle_half_low": 10.694228,
+          "min": 10.045622,
+          "n": 7,
+          "p25": 10.160406,
+          "p75": 11.827177
+        },
+        "total_ms": {
+          "max": 12.436264,
+          "median": 10.903753,
+          "middle_half_high": 11.299409,
+          "middle_half_low": 10.697035,
+          "min": 10.048897,
+          "n": 7,
+          "p25": 10.188847,
+          "p75": 11.83135
+        },
+        "edge_handler_ms": {
+          "max": 11.619,
+          "median": 10.05,
+          "middle_half_high": 10.415,
+          "middle_half_low": 9.898,
+          "min": 9.275,
+          "n": 7,
+          "p25": 9.31,
+          "p75": 10.548
+        },
+        "nginx_rt_ms": {
+          "max": 12.0,
+          "median": 10.0,
+          "middle_half_high": 11.0,
+          "middle_half_low": 10.0,
+          "min": 10.0,
+          "n": 7,
+          "p25": 10.0,
+          "p75": 11.0
+        },
+        "wire_bytes": {
+          "max": 1728.0,
+          "median": 1728.0,
+          "middle_half_high": 1728.0,
+          "middle_half_low": 1728.0,
+          "min": 1727.0,
+          "n": 7,
+          "p25": 1728.0,
+          "p75": 1728.0
+        },
+        "rows": [
+          "50"
+        ],
+        "handled_by": [
+          "khitmee-edge"
+        ],
+        "fallback_reasons": []
+      },
+      "gp_invoice_1y_page1_ret1": {
+        "ttfb_ms": {
+          "max": 7.870904,
+          "median": 6.329675,
+          "middle_half_high": 7.022854,
+          "middle_half_low": 5.581976,
+          "min": 5.269498,
+          "n": 7,
+          "p25": 5.431474,
+          "p75": 7.185069
+        },
+        "total_ms": {
+          "max": 7.874847,
+          "median": 6.333213,
+          "middle_half_high": 7.0267,
+          "middle_half_low": 5.585027,
+          "min": 5.272105,
+          "n": 7,
+          "p25": 5.434109,
+          "p75": 7.188754
+        },
+        "edge_handler_ms": {
+          "max": 6.9,
+          "median": 5.488,
+          "middle_half_high": 6.145,
+          "middle_half_low": 4.805,
+          "min": 4.62,
+          "n": 7,
+          "p25": 4.691,
+          "p75": 6.156
+        },
+        "nginx_rt_ms": {
+          "max": 7.0,
+          "median": 6.0,
+          "middle_half_high": 6.0,
+          "middle_half_low": 5.0,
+          "min": 5.0,
+          "n": 7,
+          "p25": 5.0,
+          "p75": 7.0
+        },
+        "wire_bytes": {
+          "max": 1728.0,
+          "median": 1728.0,
+          "middle_half_high": 1728.0,
+          "middle_half_low": 1728.0,
+          "min": 1728.0,
+          "n": 7,
+          "p25": 1728.0,
+          "p75": 1728.0
+        },
+        "rows": [
+          "50"
+        ],
+        "handled_by": [
+          "khitmee-edge"
+        ],
+        "fallback_reasons": []
+      },
+      "gp_monthly_1y_ret0": {
+        "ttfb_ms": {
+          "max": 34.165697,
+          "median": 29.749484,
+          "middle_half_high": 30.485013,
+          "middle_half_low": 28.986859,
+          "min": 27.285787,
+          "n": 7,
+          "p25": 27.329712,
+          "p75": 31.223024
+        },
+        "total_ms": {
+          "max": 34.168718,
+          "median": 29.756007,
+          "middle_half_high": 30.487628,
+          "middle_half_low": 28.98977,
+          "min": 27.28881,
+          "n": 7,
+          "p25": 27.332958,
+          "p75": 31.226335
+        },
+        "edge_handler_ms": {
+          "max": 33.433,
+          "median": 28.653,
+          "middle_half_high": 29.803,
+          "middle_half_low": 28.211,
+          "min": 26.438,
+          "n": 7,
+          "p25": 26.587,
+          "p75": 30.373
+        },
+        "nginx_rt_ms": {
+          "max": 33.0,
+          "median": 29.0,
+          "middle_half_high": 30.0,
+          "middle_half_low": 29.0,
+          "min": 27.0,
+          "n": 7,
+          "p25": 27.0,
+          "p75": 31.0
+        },
+        "wire_bytes": {
+          "max": 1007.0,
+          "median": 1006.0,
+          "middle_half_high": 1006.0,
+          "middle_half_low": 1006.0,
+          "min": 1005.0,
+          "n": 7,
+          "p25": 1006.0,
+          "p75": 1007.0
+        },
+        "rows": [
+          "14"
+        ],
+        "handled_by": [
+          "khitmee-edge"
+        ],
+        "fallback_reasons": []
+      },
+      "gp_monthly_1y_ret1": {
+        "ttfb_ms": {
+          "max": 5109.582942,
+          "median": 4520.665871,
+          "middle_half_high": 4578.44966,
+          "middle_half_low": 4487.671881,
+          "min": 4313.591194,
+          "n": 7,
+          "p25": 4327.261712,
+          "p75": 4615.305196
+        },
+        "total_ms": {
+          "max": 5109.586471,
+          "median": 4520.669217,
+          "middle_half_high": 4578.452751,
+          "middle_half_low": 4487.675777,
+          "min": 4313.594472,
+          "n": 7,
+          "p25": 4327.265309,
+          "p75": 4615.308894
+        },
+        "edge_handler_ms": {
+          "max": 5108.81,
+          "median": 4519.698,
+          "middle_half_high": 4577.557,
+          "middle_half_low": 4486.878,
+          "min": 4312.774,
+          "n": 7,
+          "p25": 4326.393,
+          "p75": 4614.453
+        },
+        "nginx_rt_ms": {
+          "max": 5109.0,
+          "median": 4520.0,
+          "middle_half_high": 4577.0,
+          "middle_half_low": 4487.0,
+          "min": 4313.0,
+          "n": 7,
+          "p25": 4326.0,
+          "p75": 4615.0
+        },
+        "wire_bytes": {
+          "max": 1048.0,
+          "median": 1048.0,
+          "middle_half_high": 1048.0,
+          "middle_half_low": 1048.0,
+          "min": 1048.0,
+          "n": 7,
+          "p25": 1048.0,
+          "p75": 1048.0
+        },
+        "rows": [
+          "14"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ]
+      },
+      "gp_monthly_30d_ret0": {
+        "ttfb_ms": {
+          "max": 9.710313,
+          "median": 8.209302,
+          "middle_half_high": 8.628845,
+          "middle_half_low": 5.655633,
+          "min": 5.025587,
+          "n": 7,
+          "p25": 5.1745,
+          "p75": 9.408964
+        },
+        "total_ms": {
+          "max": 9.713231,
+          "median": 8.211847,
+          "middle_half_high": 8.631206,
+          "middle_half_low": 5.65849,
+          "min": 5.028091,
+          "n": 7,
+          "p25": 5.176843,
+          "p75": 9.412178
+        },
+        "edge_handler_ms": {
+          "max": 9.003,
+          "median": 7.505,
+          "middle_half_high": 8.022,
+          "middle_half_low": 4.824,
+          "min": 4.364,
+          "n": 7,
+          "p25": 4.536,
+          "p75": 8.591
+        },
+        "nginx_rt_ms": {
+          "max": 9.0,
+          "median": 8.0,
+          "middle_half_high": 8.0,
+          "middle_half_low": 5.0,
+          "min": 5.0,
+          "n": 7,
+          "p25": 5.0,
+          "p75": 9.0
+        },
+        "wire_bytes": {
+          "max": 540.0,
+          "median": 540.0,
+          "middle_half_high": 540.0,
+          "middle_half_low": 540.0,
+          "min": 540.0,
+          "n": 7,
+          "p25": 540.0,
+          "p75": 540.0
+        },
+        "rows": [
+          "3"
+        ],
+        "handled_by": [
+          "khitmee-edge"
+        ],
+        "fallback_reasons": []
+      },
+      "gp_monthly_30d_ret1": {
+        "ttfb_ms": {
+          "max": 144.132927,
+          "median": 94.180254,
+          "middle_half_high": 109.583698,
+          "middle_half_low": 84.335818,
+          "min": 69.573896,
+          "n": 7,
+          "p25": 81.23462,
+          "p75": 125.743768
+        },
+        "total_ms": {
+          "max": 144.135897,
+          "median": 94.183249,
+          "middle_half_high": 109.586767,
+          "middle_half_low": 84.338786,
+          "min": 69.577277,
+          "n": 7,
+          "p25": 81.241706,
+          "p75": 125.746501
+        },
+        "edge_handler_ms": {
+          "max": 143.306,
+          "median": 93.379,
+          "middle_half_high": 108.82,
+          "middle_half_low": 83.628,
+          "min": 68.826,
+          "n": 7,
+          "p25": 80.274,
+          "p75": 124.933
+        },
+        "nginx_rt_ms": {
+          "max": 143.0,
+          "median": 94.0,
+          "middle_half_high": 109.0,
+          "middle_half_low": 84.0,
+          "min": 69.0,
+          "n": 7,
+          "p25": 81.0,
+          "p75": 125.0
+        },
+        "wire_bytes": {
+          "max": 568.0,
+          "median": 568.0,
+          "middle_half_high": 568.0,
+          "middle_half_low": 568.0,
+          "min": 568.0,
+          "n": 7,
+          "p25": 568.0,
+          "p75": 568.0
+        },
+        "rows": [
+          "3"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ]
+      },
+      "gp_warehouse_1y_ret0": {
+        "ttfb_ms": {
+          "max": 84.707791,
+          "median": 67.083201,
+          "middle_half_high": 69.59523,
+          "middle_half_low": 54.174794,
+          "min": 43.392939,
+          "n": 7,
+          "p25": 48.625318,
+          "p75": 79.739605
+        },
+        "total_ms": {
+          "max": 84.711271,
+          "median": 67.086657,
+          "middle_half_high": 69.598586,
+          "middle_half_low": 54.182129,
+          "min": 43.395625,
+          "n": 7,
+          "p25": 48.628219,
+          "p75": 79.742801
+        },
+        "edge_handler_ms": {
+          "max": 83.867,
+          "median": 66.188,
+          "middle_half_high": 68.823,
+          "middle_half_low": 53.481,
+          "min": 42.504,
+          "n": 7,
+          "p25": 47.792,
+          "p75": 78.73
+        },
+        "nginx_rt_ms": {
+          "max": 84.0,
+          "median": 66.0,
+          "middle_half_high": 69.0,
+          "middle_half_low": 54.0,
+          "min": 42.0,
+          "n": 7,
+          "p25": 48.0,
+          "p75": 79.0
+        },
+        "wire_bytes": {
+          "max": 720.0,
+          "median": 719.0,
+          "middle_half_high": 719.0,
+          "middle_half_low": 719.0,
+          "min": 718.0,
+          "n": 7,
+          "p25": 719.0,
+          "p75": 720.0
+        },
+        "rows": [
+          "7"
+        ],
+        "handled_by": [
+          "khitmee-edge"
+        ],
+        "fallback_reasons": []
+      },
+      "gp_warehouse_1y_ret1": {
+        "ttfb_ms": {
+          "max": 5442.141498,
+          "median": 4458.119686,
+          "middle_half_high": 4539.706938,
+          "middle_half_low": 4372.869534,
+          "min": 4165.269985,
+          "n": 7,
+          "p25": 4362.86769,
+          "p75": 5141.047332
+        },
+        "total_ms": {
+          "max": 5442.144773,
+          "median": 4458.122474,
+          "middle_half_high": 4539.709515,
+          "middle_half_low": 4372.872576,
+          "min": 4165.272843,
+          "n": 7,
+          "p25": 4362.870894,
+          "p75": 5141.050398
+        },
+        "edge_handler_ms": {
+          "max": 5441.031,
+          "median": 4457.159,
+          "middle_half_high": 4538.84,
+          "middle_half_low": 4371.98,
+          "min": 4164.541,
+          "n": 7,
+          "p25": 4362.112,
+          "p75": 5140.265
+        },
+        "nginx_rt_ms": {
+          "max": 5441.0,
+          "median": 4457.0,
+          "middle_half_high": 4539.0,
+          "middle_half_low": 4372.0,
+          "min": 4165.0,
+          "n": 7,
+          "p25": 4362.0,
+          "p75": 5140.0
+        },
+        "wire_bytes": {
+          "max": 753.0,
+          "median": 753.0,
+          "middle_half_high": 753.0,
+          "middle_half_low": 753.0,
+          "min": 752.0,
+          "n": 7,
+          "p25": 753.0,
+          "p75": 753.0
+        },
+        "rows": [
+          "7"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ]
+      },
+      "gp_warehouse_30d_ret0": {
+        "ttfb_ms": {
+          "max": 11.522264,
+          "median": 10.158649,
+          "middle_half_high": 11.032038,
+          "middle_half_low": 8.931806,
+          "min": 8.245281,
+          "n": 7,
+          "p25": 8.456404,
+          "p75": 11.144178
+        },
+        "total_ms": {
+          "max": 11.525181,
+          "median": 10.16142,
+          "middle_half_high": 11.034763,
+          "middle_half_low": 8.933976,
+          "min": 8.247598,
+          "n": 7,
+          "p25": 8.463049,
+          "p75": 11.147369
+        },
+        "edge_handler_ms": {
+          "max": 10.694,
+          "median": 9.434,
+          "middle_half_high": 10.275,
+          "middle_half_low": 8.343,
+          "min": 7.531,
+          "n": 7,
+          "p25": 7.894,
+          "p75": 10.297
+        },
+        "nginx_rt_ms": {
+          "max": 11.0,
+          "median": 10.0,
+          "middle_half_high": 10.0,
+          "middle_half_low": 9.0,
+          "min": 8.0,
+          "n": 7,
+          "p25": 8.0,
+          "p75": 11.0
+        },
+        "wire_bytes": {
+          "max": 717.0,
+          "median": 715.0,
+          "middle_half_high": 716.0,
+          "middle_half_low": 715.0,
+          "min": 715.0,
+          "n": 7,
+          "p25": 715.0,
+          "p75": 716.0
+        },
+        "rows": [
+          "7"
+        ],
+        "handled_by": [
+          "khitmee-edge"
+        ],
+        "fallback_reasons": []
+      },
+      "gp_warehouse_30d_ret1": {
+        "ttfb_ms": {
+          "max": 468.621463,
+          "median": 396.980662,
+          "middle_half_high": 404.004015,
+          "middle_half_low": 396.73888,
+          "min": 356.790087,
+          "n": 7,
+          "p25": 367.546437,
+          "p75": 412.454148
+        },
+        "total_ms": {
+          "max": 468.62464,
+          "median": 396.983662,
+          "middle_half_high": 404.007145,
+          "middle_half_low": 396.742369,
+          "min": 356.792971,
+          "n": 7,
+          "p25": 367.549039,
+          "p75": 412.456823
+        },
+        "edge_handler_ms": {
+          "max": 467.822,
+          "median": 396.172,
+          "middle_half_high": 403.189,
+          "middle_half_low": 396.016,
+          "min": 356.071,
+          "n": 7,
+          "p25": 366.868,
+          "p75": 411.678
+        },
+        "nginx_rt_ms": {
+          "max": 468.0,
+          "median": 397.0,
+          "middle_half_high": 403.0,
+          "middle_half_low": 396.0,
+          "min": 356.0,
+          "n": 7,
+          "p25": 367.0,
+          "p75": 412.0
+        },
+        "wire_bytes": {
+          "max": 748.0,
+          "median": 748.0,
+          "middle_half_high": 748.0,
+          "middle_half_low": 748.0,
+          "min": 747.0,
+          "n": 7,
+          "p25": 747.0,
+          "p75": 748.0
+        },
+        "rows": [
+          "7"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "set_b_replay_required"
+        ]
+      }
+    },
+    "private_stock_balance_browser_path": {
+      "stock_balance_30d_shop1": {
+        "ttfb_ms": {
+          "max": 2448.304002,
+          "median": 2433.13164,
+          "middle_half_high": 2448.304002,
+          "middle_half_low": 2350.66991,
+          "min": 2350.66991,
+          "n": 3,
+          "p25": 2350.66991,
+          "p75": 2448.304002
+        },
+        "total_ms": {
+          "max": 2464.551406,
+          "median": 2449.826719,
+          "middle_half_high": 2464.551406,
+          "middle_half_low": 2366.090735,
+          "min": 2366.090735,
+          "n": 3,
+          "p25": 2366.090735,
+          "p75": 2464.551406
+        },
+        "edge_handler_ms": {
+          "max": 2440.861,
+          "median": 2425.632,
+          "middle_half_high": 2440.861,
+          "middle_half_low": 2342.889,
+          "min": 2342.889,
+          "n": 3,
+          "p25": 2342.889,
+          "p75": 2440.861
+        },
+        "nginx_rt_ms": {
+          "max": 2462.0,
+          "median": 2449.0,
+          "middle_half_high": 2462.0,
+          "middle_half_low": 2365.0,
+          "min": 2365.0,
+          "n": 3,
+          "p25": 2365.0,
+          "p75": 2462.0
+        },
+        "wire_bytes": {
+          "max": 346067.0,
+          "median": 346067.0,
+          "middle_half_high": 346067.0,
+          "middle_half_low": 346066.0,
+          "min": 346066.0,
+          "n": 3,
+          "p25": 346066.0,
+          "p75": 346067.0
+        },
+        "rows": [
+          "11074"
+        ],
+        "handled_by": [
+          "oracle-proxy"
+        ],
+        "fallback_reasons": [
+          "unsupported_endpoint"
+        ]
+      }
+    },
+    "private_memory_after_report_baseline": {
+      "khitmee-w2-report-delivery-backend": {
+        "memory_current": 184254464,
+        "memory_max": 268435456,
+        "memory_peak": 214245376,
+        "memory_swap_current": 4096,
+        "memory_swap_peak": 4096,
+        "path": "/sys/fs/cgroup/system.slice/docker-82e5161f81a6e9434c7c2b74def470019fb078a55f6ea4b59042ffa04b234a42.scope"
+      },
+      "khitmee-w2-report-delivery-db": {
+        "memory_current": 290291712,
+        "memory_max": 402653184,
+        "memory_peak": 305840128,
+        "memory_swap_current": 0,
+        "memory_swap_peak": 0,
+        "path": "/sys/fs/cgroup/system.slice/docker-f655ac1bc7de86efc9cab17d3ad4ac10e598885a700e8b564dd16195ad9d6630.scope"
+      },
+      "khitmee-w2-report-delivery-edge": {
+        "memory_current": 12726272,
+        "memory_max": 134217728,
+        "memory_peak": 15589376,
+        "memory_swap_current": 0,
+        "memory_swap_peak": 0,
+        "path": "/sys/fs/cgroup/system.slice/docker-3dfbd863a05356ffa0e79b0eb3c7aedb72aa57b3316f65cda2abe0ce72992bff.scope"
+      },
+      "khitmee-w2-report-delivery-frontend": {
+        "memory_current": 4255744,
+        "memory_max": 16777216,
+        "memory_peak": 6025216,
+        "memory_swap_current": 0,
+        "memory_swap_peak": 0,
+        "path": "/sys/fs/cgroup/system.slice/docker-43c0f5bc7cfcdb1efee275925ff3b72412c9e0c48439a2dd420fd3a118fa67db.scope"
+      }
+    },
+    "export_incomplete_probe_artifact": {
+      "probe_output_missing_reason": "private stack was externally torn down after generation completed but before probe wrote its final JSON; artifact and filesystem timestamps survived",
+      "artifact_bytes": 211331752,
+      "artifact_data_rows_excluding_header": 1346850,
+      "artifact_sha256": "0e03c51ca54d974d4f21b87b06a07dd925659a2394f6f81223a1f737d3a81f06",
+      "pinned_python_sha256_from_edge_swe21_export": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+      "pinned_python_bytes_from_edge_swe21_export": 211340076,
+      "hash_matches_pinned_python": false,
+      "artifact_final_mtime_epoch": 1796959923.8308702,
+      "probe_process_stdout_creation_epoch": 1796959569.862969,
+      "upper_bound_process_start_to_artifact_final_s": 353.968,
+      "segment_file_count_after_cold_run": 364,
+      "observed_cgroup_snapshot_during_generation": {
+        "note": "manual docker stats observation at about one minute into generation",
+        "db_cpu_percent": 42.5,
+        "edge_cpu_percent": 2.71,
+        "db_memory": "297.9MiB/384MiB",
+        "edge_memory": "18.62MiB/128MiB"
+      }
+    }
+  },
+  "attribution": {
+    "grouped_gross_profit": {
+      "dominant_stage": "Python ERPNext Oracle fallback, principally MariaDB linked-return scan plus Python row processing",
+      "evidence": [
+        "Exact eaca07fc sent both ret0 and ret1 one-year grouped reports to oracle-proxy with set_b_replay_required. This occurred even when include_returned_invoices=0 because verify_all_days_clean rejects the presence of any Set B candidate before the already-implemented visible-replay path can run.",
+        "For exact 1y grouped reports, client total was 3.54-4.29s direct Edge. MariaDB slow log median for the linked-return scan was 3.386s over 68 samples, 18,875 rows sent, 25,996 rows examined, maximum lock time 0.106ms. Thus the SQL scan alone is about 79-96% of total request time depending on case; remaining time is Python row processing/proxying, not locking or transfer.",
+        "TTFB equals total within measurement noise for small JSON summary bodies, so compression and last-byte transfer are not the bottleneck. Through nginx the compressed bodies were only about 0.5-1.0 KiB.",
+        "The private browser-path run showed nginx rt and Edge duration essentially equal to client total; nginx adds submillisecond-to-few-millisecond overhead relative to seconds of Oracle compute."
+      ],
+      "fallback_frequency": "100% of measured 30d/1y Warehouse and Monthly summary requests on realistic fixture windows when exact eaca07fc semantics are enforced, because replay candidates occur on 254/365 year days and 21/31 canonical 30d days.",
+      "memory": "Edge stayed below about 7MiB during private report measurements; backend Python peaked about 214MiB and MariaDB about 306MiB in the private cgroup snapshot."
+    },
+    "invoice_detail": {
+      "dominant_stage": "already native Edge; client medians are about 6-14ms. nginx gzip reduces the roughly 27KiB first-page JSON body to about 1.7KiB on the wire. No material delivery bottleneck for this workload."
+    },
+    "stock_balance": {
+      "dominant_stage": "unsupported_endpoint Python fallback; private browser-path median total 2.45s for 11,074 rows and about 346KiB wire bytes. TTFB was about 2.43s, so compute precedes first byte and transfer is about 16ms. This is material but separate from the higher-frequency grouped Gross Profit gate."
+    },
+    "csv_export": {
+      "dominant_stage": "cold generation DB/query/render work before the artifact exists, not download transfer. The cold run created 364 segment files and a complete 1,346,850-data-row artifact. Process-start to final-artifact upper bound was about 354s in a shared noisy environment; wave-1 controlled observations were about 490-527s cold versus about 1.1s warm. During generation MariaDB used about 42.5% CPU while Edge used about 2.7%, indicating database work dominated the hot path.",
+      "caveat": "The artifact hash does not match the pinned Python hash and its byte count differs by 8,324 bytes because the first private stack used the older deployed Edge binary and a reconstructed private DB. This measurement is used only for timing/attribution, never as parity evidence."
+    }
+  },
+  "materiality_decision": {
+    "threshold": "component changed must account for at least 15% of objective metric, or projected improvement at least 10%",
+    "decision": "implement hybrid Set B replay for grouped Gross Profit summaries",
+    "component_share": "Python fallback is effectively 100% of the request path for realistic exact-baseline grouped summary windows; the MariaDB return scan alone is roughly 80% of the year-report latency.",
+    "projection": "Enabling the already-scaffolded bounded whole-invoice Set B replay, while retaining fail-closed behavior for unsupported shapes/budgets/precision, should reduce realistic year grouped reports from 3.5-4.5s to below roughly 250ms when the fixture is in budget. This is a projected improvement above 90%, far beyond the 10% threshold. The projection will be tested with paired measurements; unsupported families must still fall back byte-identically through ERPNext.",
+    "non_goals_for_first_change": [
+      "Stock Balance remains an unsupported Oracle report and is not rewritten in this phase.",
+      "Cold export background precomputation remains a separate candidate after the grouped-report gate.",
+      "No comparator tolerance or parity rule is changed."
+    ]
+  },
+  "raw_evidence_files": {
+    "exact_direct_probe_wsl": "/tmp/report-delivery-exact-shared-probe.json",
+    "private_reports_wsl": "/tmp/khitmee-w2-report-delivery/baseline-reports-gzip.json",
+    "private_stock_wsl": "/tmp/khitmee-w2-report-delivery/baseline-stock-gzip.json",
+    "slow_log_source": "khitmee-perf-db-1:/var/lib/mysql/mariadb-slow.log tail -n 2000"
+  },
+  "slow_log_linked_return_scan": {
+    "samples": 68,
+    "query_time_s": {
+      "n": 68,
+      "median": 3.3856010000000003,
+      "min": 3.074909,
+      "max": 3.978578,
+      "values": [
+        3.938606,
+        3.950356,
+        3.84487,
+        3.87519,
+        3.581757,
+        3.82648,
+        3.847199,
+        3.431626,
+        3.468334,
+        3.457015,
+        3.559102,
+        3.807354,
+        3.79706,
+        3.978578,
+        3.562288,
+        3.603258,
+        3.856551,
+        3.624958,
+        3.55929,
+        3.302049,
+        3.428021,
+        3.368895,
+        3.431617,
+        3.369583,
+        3.312774,
+        3.309612,
+        3.32366,
+        3.32284,
+        3.399855,
+        3.308257,
+        3.229573,
+        3.182987,
+        3.23018,
+        3.515197,
+        3.27197,
+        3.404513,
+        3.099603,
+        3.185238,
+        3.279607,
+        3.339509,
+        3.162963,
+        3.215793,
+        3.074909,
+        3.222579,
+        3.164155,
+        3.170577,
+        3.12463,
+        3.206724,
+        3.602201,
+        3.885332,
+        3.404082,
+        3.327073,
+        3.216824,
+        3.446415,
+        3.427002,
+        3.359562,
+        3.432841,
+        3.453913,
+        3.384871,
+        3.454023,
+        3.332942,
+        3.337752,
+        3.384446,
+        3.251404,
+        3.391151,
+        3.386331,
+        3.131707,
+        3.288761
+      ]
+    },
+    "lock_time_s_max": 0.000106,
+    "rows_sent_median": 18875.0,
+    "rows_examined_median": 25996.0
+  }
+}

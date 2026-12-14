@@ -261,31 +261,43 @@ impl SidebarBoot {
         let app = self.dock_app(shell);
         let mut seen = BTreeSet::new();
         let mut rows = Vec::new();
-        let mut add = |name: &str, label: &str, icon: &str| {
-            if let Some(module) = self.modules.get(name) {
-                if self.landing(name).is_some() && seen.insert(name.to_owned()) {
-                    rows.push(DeskSidebarModule {
-                        name: name.into(),
-                        label: if label.is_empty() {
-                            value(module, "label")
-                        } else {
-                            label
-                        }
-                        .into(),
-                        icon: self.image(icon),
-                        active: shell == Some(name),
-                    });
-                }
-            }
-        };
         for row in self.dock[app].as_array().into_iter().flatten() {
-            if value(row, "link_type") == "Sidebar" && !checked(row, "hidden") {
-                add(
-                    value(row, "link_to"),
-                    value(row, "title"),
-                    value(row, "icon"),
-                );
+            if checked(row, "hidden") {
+                continue;
             }
+            let link_type = value(row, "link_type");
+            let link_to = value(row, "link_to");
+            let name = match link_type {
+                "Sidebar" => link_to,
+                "Workspace" => self.shell_for_workspace(link_to).unwrap_or_default(),
+                _ => continue,
+            };
+            let Some(module) = self.modules.get(name) else {
+                continue;
+            };
+            if link_type == "Sidebar" && self.landing(name).is_none() {
+                continue;
+            }
+            if !seen.insert(format!("{link_type}|{link_to}")) {
+                continue;
+            }
+            let label = if value(row, "title").is_empty() {
+                if link_type == "Workspace" {
+                    link_to
+                } else {
+                    value(module, "label")
+                }
+            } else {
+                value(row, "title")
+            };
+            rows.push(DeskSidebarModule {
+                name: name.into(),
+                label: label.into(),
+                icon: self.image(value(row, "icon")),
+                active: shell == Some(name),
+                link_type: link_type.into(),
+                link_to: link_to.into(),
+            });
         }
         rows
     }
@@ -315,6 +327,8 @@ impl SidebarBoot {
                 label: value(app, "app_title").into(),
                 icon: self.image(value(app, "app_logo_url")),
                 active: false,
+                link_type: "".into(),
+                link_to: "".into(),
             })
             .collect()
     }
@@ -496,8 +510,22 @@ pub(super) fn bind(
     });
     app.on_desk_sidebar_module_selected({
         let (app, state, desk) = (app.as_weak(), state.clone(), desk.clone());
-        move |shell| {
+        move |shell, link_type, link_to| {
+            let app = app.unwrap();
             let mut desk = desk.borrow_mut();
+            if link_type == "Workspace" {
+                desk.next_sidebar_shell = Some(Some(shell.to_string()));
+                load_desk_route(
+                    &app,
+                    &mut state.borrow_mut(),
+                    &mut desk,
+                    Route::Home {
+                        workspace: link_to.to_string(),
+                    },
+                    true,
+                );
+                return;
+            }
             let Some(row) = desk
                 .sidebar
                 .data
@@ -508,7 +536,7 @@ pub(super) fn bind(
                 return;
             };
             follow(
-                &app.unwrap(),
+                &app,
                 &mut state.borrow_mut(),
                 &mut desk,
                 shell.as_str(),
@@ -616,6 +644,22 @@ mod tests {
                 "Setup": {"app": "erpnext", "label": "Setup", "workspaces": ["Home"]}
             }
         })
+    }
+
+    #[test]
+    fn dock_workspace_entries_keep_their_workspace_target() {
+        let mut boot = boot();
+        boot["dock"] = json!({
+            "erpnext": [
+                {"link_type": "Workspace", "link_to": "Selling", "title": "Selling", "icon": "selling"}
+            ]
+        });
+        let data = SidebarBoot::from_boot(&boot).unwrap();
+        let rows = data.dock_rows(Some("Accounts"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name.as_str(), "Selling");
+        assert_eq!(rows[0].link_type.as_str(), "Workspace");
+        assert_eq!(rows[0].link_to.as_str(), "Selling");
     }
 
     #[test]

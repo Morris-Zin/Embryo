@@ -1,0 +1,70 @@
+{
+  "containers": {
+    "khitmee-w5-ceiling-backend-1": {
+      "cgroup": "/khitmeew5ceiling.slice/docker-89f19200c7f53f0f50a0d2d4702443717e52437000aa553adb617b1d40c33932.scope",
+      "cpu.max": "max 100000",
+      "id": "89f19200c7f53f0f50a0d2d4702443717e52437000aa553adb617b1d40c33932",
+      "memory.current": "170643456",
+      "memory.max": "268435456",
+      "memory_limit_bytes": "268435456"
+    },
+    "khitmee-w5-ceiling-db-1": {
+      "cgroup": "/khitmeew5ceiling.slice/docker-b4c8561610c0c5088fa6c33dc22988eea5dbb074d4d9c889b40d9c845c9d8036.scope",
+      "cpu.max": "max 100000",
+      "id": "b4c8561610c0c5088fa6c33dc22988eea5dbb074d4d9c889b40d9c845c9d8036",
+      "memory.current": "271691776",
+      "memory.max": "402653184",
+      "memory_limit_bytes": "402653184"
+    },
+    "khitmee-w5-ceiling-frontend-1": {
+      "cgroup": "/khitmeew5ceiling.slice/docker-0b6605a4e6efecdf5750475e26adf4f1d5ed6979459a2748f47f3b2c764074c2.scope",
+      "cpu.max": "max 100000",
+      "id": "0b6605a4e6efecdf5750475e26adf4f1d5ed6979459a2748f47f3b2c764074c2",
+      "memory.current": "7004160",
+      "memory.max": "16777216",
+      "memory_limit_bytes": "16777216"
+    },
+    "khitmee-w5-ceiling-khitmee-edge-1": {
+      "cgroup": "/khitmeew5ceiling.slice/docker-4e08bdb7ac3a57487d85e09285dce286c73f85766d6739805ace31c04eba9db7.scope",
+      "cpu.max": "max 100000",
+      "id": "4e08bdb7ac3a57487d85e09285dce286c73f85766d6739805ace31c04eba9db7",
+      "memory.current": "22843392",
+      "memory.max": "134217728",
+      "memory_limit_bytes": "134217728"
+    },
+    "khitmee-w5-ceiling-khitmee-scheduler-1": {
+      "cgroup": "/khitmeew5ceiling.slice/docker-c6a638be4a2fee4fe393e1883f252baea2b92b71c6f4a7dbe4a1f9673fc08886.scope",
+      "cpu.max": "max 100000",
+      "id": "c6a638be4a2fee4fe393e1883f252baea2b92b71c6f4a7dbe4a1f9673fc08886",
+      "memory.current": "1753088",
+      "memory.max": "33554432",
+      "memory_limit_bytes": "33554432"
+    },
+    "khitmee-w5-ceiling-redis-cache-1": {
+      "cgroup": "/khitmeew5ceiling.slice/docker-9de833444b5b9e3d4122e937d30c1c575440c4b0bc7ba39424bcccf446d50dd4.scope",
+      "cpu.max": "max 100000",
+      "id": "9de833444b5b9e3d4122e937d30c1c575440c4b0bc7ba39424bcccf446d50dd4",
+      "memory.current": "23818240",
+      "memory.max": "41943040",
+      "memory_limit_bytes": "41943040"
+    },
+    "khitmee-w5-ceiling-redis-queue-1": {
+      "cgroup": "/khitmeew5ceiling.slice/docker-27dbcae487fdb2def8c5dfde41f2907097a370eb17f34a93f71f5fca2b0d8c74.scope",
+      "cpu.max": "max 100000",
+      "id": "27dbcae487fdb2def8c5dfde41f2907097a370eb17f34a93f71f5fca2b0d8c74",
+      "memory.current": "15937536",
+      "memory.max": "25165824",
+      "memory_limit_bytes": "25165824"
+    }
+  },
+  "slice": {
+    "cpu.max": "200000 100000",
+    "cpuset.cpus.effective": "9,11",
+    "memory.current": "545849344",
+    "memory.max": "2147483648",
+    "memory.swap.max": "0",
+    "systemd_AllowedCPUs": "9 11",
+    "systemd_MemoryMax": "2147483648",
+    "systemd_MemorySwapMax": "0"
+  }
+}

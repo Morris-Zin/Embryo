@@ -423,8 +423,8 @@ impl ErpClient {
         docname: &str,
         from_colname: &str,
         to_colname: &str,
-        old_index: usize,
-        new_index: usize,
+        from_order: &[String],
+        to_order: &[String],
     ) -> ErpResult<Value> {
         self.post_method(
             "frappe.desk.doctype.kanban_board.kanban_board.update_order_for_single_card",
@@ -433,8 +433,8 @@ impl ErpClient {
                 "docname": docname,
                 "from_colname": from_colname,
                 "to_colname": to_colname,
-                "old_index": old_index,
-                "new_index": new_index,
+                "from_order": from_order,
+                "to_order": to_order,
             }),
         )
     }

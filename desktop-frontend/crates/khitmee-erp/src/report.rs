@@ -121,6 +121,12 @@ pub struct ReportChartDataset {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReportChart {
     pub chart_type: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub colors: Vec<String>,
+    #[serde(default)]
+    pub options: serde_json::Map<String, Value>,
     pub labels: Vec<String>,
     pub datasets: Vec<ReportChartDataset>,
 }
@@ -128,6 +134,8 @@ pub struct ReportChart {
 /// Single rendered row in a report result set.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReportRow {
+    #[serde(default)]
+    pub source_index: usize,
     pub values: Vec<Value>,
     pub indent: u32,
     pub is_total_row: bool,
@@ -148,13 +156,38 @@ pub struct ReportResult {
     pub message: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuilderField {
+    pub doctype: String,
+    pub fieldname: String,
+}
+
+impl BuilderField {
+    pub fn sql_name(&self) -> String {
+        format!("`tab{}`.`{}`", self.doctype, self.fieldname)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BuilderAggregate {
+    Count,
+    Sum(BuilderField),
+    Average(BuilderField),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuilderGroup {
+    pub field: BuilderField,
+    pub aggregate: BuilderAggregate,
+}
+
 /// Parameters for executing a Frappe Report Builder query via `frappe.desk.reportview.get`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReportBuilderRequest {
     pub doctype: String,
     pub fields: Vec<String>,
     pub filters: Value,
-    pub group_by: Option<String>,
+    pub group_by: Option<BuilderGroup>,
     pub order_by: Option<String>,
     pub start: usize,
     pub page_length: usize,
@@ -316,6 +349,21 @@ impl ErpClient {
             .and_then(|payload| parse_fiscal_year_response(&payload))
     }
 
+    pub fn download_query_report_excel(&self, args: &Value) -> ReportApiResult<Vec<u8>> {
+        let mut form: Vec<_> = args.as_object().ok_or("Expected report export arguments")?.iter()
+            .map(|(key, value)| (key.as_str(), value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string())))
+            .collect();
+        if let Some(csrf_token) = self.csrf_token() { form.push(("csrf_token", csrf_token)); }
+        let response = self.http_client().post(format!("{}/", self.base_url()))
+            .form(&form).timeout(std::time::Duration::from_secs(55)).send()?
+            .error_for_status()?;
+        let bytes = response.bytes()?;
+        if !bytes.starts_with(b"PK\x03\x04") {
+            return Err(Box::new(ReportError("Desk did not return an Excel workbook.".into())));
+        }
+        Ok(bytes.to_vec())
+    }
+
     /// Executes a Frappe Query Report or Script Report via `frappe.desk.query_report.run`.
     pub fn run_query_report(
         &self,
@@ -353,22 +401,45 @@ impl ErpClient {
         });
         // Frappe v16 `reportview.get` rejects `add_totals_row` (only export honours it), so the
         // server never appends a totals row; don't treat the last data row as one.
-        if let Some(group_by) = request.group_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let qualified = format_report_builder_fields(&request.doctype, &[group_by.to_owned()]);
-            let column = &qualified[0];
-            body["fields"] = json!([column, {"COUNT": "name", "as": "count"}]);
-            body["with_comment_count"] = json!(0);
+        if let Some(group) = &request.group_by {
+            let column = group.field.sql_name();
+            let (doctype, field) = (&group.field.doctype, &group.field.fieldname);
+            body["fields"] = if doctype == &request.doctype {
+                json!([column])
+            } else {
+                json!([format!("{column} as '{doctype}:{field}'"),
+                    format!("`tab{doctype}`.`name` as '{doctype}:name'")])
+            };
+            let (function, source, field) = match &group.aggregate {
+                BuilderAggregate::Count => ("count", request.doctype.as_str(), "name"),
+                BuilderAggregate::Sum(field) => ("sum", field.doctype.as_str(), field.fieldname.as_str()),
+                BuilderAggregate::Average(field) => ("avg", field.doctype.as_str(), field.fieldname.as_str()),
+            };
+            body["with_comment_count"] = json!(false);
             body["group_by"] = json!(column);
-            body["order_by"] = json!(format!("{column} asc"));
+            body["aggregate_on_field"] = json!(field);
+            body["aggregate_on_doctype"] = json!(source);
+            body["aggregate_function"] = json!(function);
+            body["order_by"] = json!("_aggregate_column desc");
         } else if let Some(order_by) = request.order_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             body["order_by"] = Value::String(order_by.to_owned());
         }
         let payload = self.post_method("frappe.desk.reportview.get", &body)?;
-        Ok(parse_report_builder_response(
+        let mut result = parse_report_builder_response(
             &request.title(),
             &payload,
             false,
-        ))
+        );
+        if let Some(group) = &request.group_by {
+            let child_id = format!("{}:name", group.field.doctype);
+            if let Some(index) = result.columns.iter().position(|column| column.fieldname == child_id) {
+                result.columns.remove(index);
+                for row in &mut result.rows {
+                    row.values.remove(index);
+                }
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -605,6 +676,39 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
     }
 }
 
+pub struct DashboardFilterDef {
+    pub filter: ReportFilterDef,
+    pub read_only: bool,
+}
+
+pub fn dashboard_filter_definitions(bundle: &Value, boot: &Value) -> Vec<DashboardFilterDef> {
+    let script = bundle.as_str().or_else(|| bundle["script"].as_str()).unwrap_or_default();
+    let filters: Vec<_> = script_report_filter_objects(script).into_iter().filter_map(|object| {
+        let filter = parse_js_filter_object(object, &mut |pointer| boot.pointer(pointer).cloned())?;
+        let read_only = extract_js_prop_value(object, "dashboard_config")
+            .and_then(|config| extract_balanced_block(config, '{', '}'))
+            .and_then(|config| extract_js_scalar_prop(config, "read_only"))
+            .or_else(|| extract_js_scalar_prop(object, "read_only"))
+            .is_some_and(|value| matches!(value.as_str(), "1" | "true"));
+        Some(DashboardFilterDef { filter, read_only })
+    }).collect();
+    if !filters.is_empty() { return filters; }
+    let mut bundle = bundle.clone();
+    if let Some(fields) = bundle.get_mut("filters").and_then(Value::as_array_mut) {
+        for field in fields {
+            if let Some(config) = field["dashboard_config"].as_object().cloned() {
+                if let Some(field) = field.as_object_mut() { field.extend(config); }
+            }
+        }
+    }
+    parse_report_metadata_doc(&bundle).filters.into_iter().map(|filter| {
+        let read_only = bundle["filters"].as_array().into_iter().flatten()
+            .find(|field| field["fieldname"].as_str() == Some(filter.fieldname.as_str()))
+            .and_then(|field| field.get("read_only")).is_some_and(value_as_bool);
+        DashboardFilterDef { filter, read_only }
+    }).collect()
+}
+
 /// Extracts declarative `filters: [ { ... }, ... ]` definitions from a Frappe Script Report JS file.
 /// `boot` looks up a JSON pointer in `frappe.boot`; it is only called for
 /// defaults that Desk evaluates from boot data (sysdefaults, fiscal year).
@@ -612,6 +716,12 @@ fn parse_script_report_filters(
     script: &str,
     mut boot: impl FnMut(&str) -> Option<Value>,
 ) -> Vec<ReportFilterDef> {
+    script_report_filter_objects(script).into_iter()
+        .filter_map(|object| parse_js_filter_object(object, &mut boot))
+        .collect()
+}
+
+fn script_report_filter_objects(script: &str) -> Vec<&str> {
     let Some(array_slice) = script.match_indices("filters").find_map(|(start, key)| {
         let before = &script[..start];
         let after = &script[start + key.len()..];
@@ -630,22 +740,20 @@ fn parse_script_report_filters(
         return Vec::new();
     };
 
-    let mut defs = Vec::new();
+    let mut objects = Vec::new();
     let bytes = array_block.as_bytes();
     let mut i = 1;
     while i < bytes.len() {
         if bytes[i] == b'{' {
             if let Some(obj_block) = extract_balanced_block(&array_block[i..], '{', '}') {
-                if let Some(def) = parse_js_filter_object(obj_block, &mut boot) {
-                    defs.push(def);
-                }
+                objects.push(obj_block);
                 i += obj_block.len();
                 continue;
             }
         }
         i += 1;
     }
-    defs
+    objects
 }
 
 fn extract_balanced_block(text: &str, open: char, close: char) -> Option<&str> {
@@ -1186,6 +1294,7 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
                 && is_likely_total_label(values.first());
             let is_total_row = explicit_total || inferred_total;
             rows.push(ReportRow {
+                source_index: row_idx,
                 values,
                 indent,
                 is_total_row,
@@ -1199,6 +1308,7 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
             let is_total_row =
                 is_last && !skip_total_row && (add_total_row || is_likely_total_label(values.first()));
             rows.push(ReportRow {
+                source_index: row_idx,
                 values,
                 indent: 0,
                 is_total_row,
@@ -1208,7 +1318,23 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
     }
 
     let report_summary = parse_report_summary(payload.get("report_summary"));
-    let chart = parse_report_chart(payload.get("chart"));
+    let chart = if raw_rows.is_empty() {
+        None
+    } else if matches!(report_name, "First Response Time for Issues" | "First Response Time for Opportunity") {
+        Some(ReportChart {
+            chart_type: "line".into(),
+            title: String::new(),
+            colors: Vec::new(),
+            options: [("type".into(), json!("line")), ("tooltipOptions".into(), json!({}))].into_iter().collect(),
+            labels: raw_rows.iter().map(|row| value_to_plain_string(&row["creation_date"])).collect(),
+            datasets: vec![ReportChartDataset {
+                name: "First Response Time".into(),
+                values: raw_rows.iter().map(|row| chart_number(&row["first_response_time"])).collect(),
+            }],
+        })
+    } else {
+        parse_report_chart(payload.get("chart"))
+    };
     let execution_time = payload.get("execution_time").and_then(Value::as_f64);
     let message = payload
         .get("message")
@@ -1280,6 +1406,7 @@ pub fn parse_report_builder_response(
             .collect();
         let is_total_row = add_totals_row && row_idx + 1 == row_count;
         rows.push(ReportRow {
+            source_index: 0,
             values,
             indent: 0,
             is_total_row,
@@ -1403,12 +1530,7 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
                         .and_then(Value::as_array)
                         .map(|vals| {
                             vals.iter()
-                                .map(|v| {
-                                    v.as_f64()
-                                        .or_else(|| v.as_i64().map(|i| i as f64))
-                                        .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
-                                        .unwrap_or(0.0)
-                                })
+                                .map(chart_number)
                                 .collect()
                         })
                         .unwrap_or_default();
@@ -1418,7 +1540,7 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
         })
         .unwrap_or_default();
 
-    if labels.is_empty() && datasets.is_empty() {
+    if labels.is_empty() || datasets.is_empty() {
         return None;
     }
 
@@ -1427,11 +1549,24 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
         .and_then(Value::as_str)
         .unwrap_or("bar")
         .to_owned();
+    let mut options = obj.clone();
+    options.remove("data");
     Some(ReportChart {
         chart_type,
+        title: obj.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        colors: obj.get("colors").and_then(Value::as_array).into_iter().flatten()
+            .map(|color| color.as_str().unwrap_or_default().to_owned()).collect(),
+        options,
         labels,
         datasets,
     })
+}
+
+fn chart_number(value: &Value) -> f64 {
+    value.as_f64()
+        .or_else(|| value.as_str().and_then(|number| number.parse().ok()))
+        .filter(|number| number.is_finite())
+        .unwrap_or_default()
 }
 
 /// Formats a `ReportResult` as an RFC 4180 CSV string (UTF-8).
@@ -1937,12 +2072,14 @@ frappe.query_reports["Gross Profit"] = {
             ],
             rows: vec![
                 ReportRow {
+                    source_index: 0,
                     values: vec![json!("Sales, \"Domestic\""), json!(1500.25)],
                     indent: 0,
                     is_total_row: false,
                     bold: false,
                 },
                 ReportRow {
+                    source_index: 0,
                     values: vec![json!("Retail"), json!(500.0)],
                     indent: 2,
                     is_total_row: false,

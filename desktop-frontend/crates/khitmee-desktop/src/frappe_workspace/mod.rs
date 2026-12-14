@@ -1,3 +1,4 @@
+pub(crate) mod chart_filters;
 pub mod controller;
 pub mod state;
 
@@ -306,3 +307,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod hydrate_tests;

@@ -24,7 +24,7 @@ fn desk_editor_html(text: &str) -> String {
 pub enum ConfirmedActionOutcome {
     Submitted { doc: Value },
     Deleted { doctype: String, name: String },
-    Cancelled { doctype: String, name: String },
+    Cancelled { doctype: String, name: String, doc: Option<Value> },
     Amended { doc: Value },
 }
 
@@ -203,7 +203,12 @@ impl FrappeWriteController {
         else {
             return false;
         };
-        let fields = extract_child_row_fields(row, child_meta);
+        let mut fields = extract_child_row_fields(doc, row, child_meta);
+        if doc["doctype"] == "Stock Entry" && table_fieldname == "items"
+            && !crate::frappe_core::integration::stock_production::inspection_field_visible(doc, row)
+        {
+            fields.retain(|field| field.key != "quality_inspection");
+        }
         self.state.child_row_modal.open = true;
         self.state.child_row_modal.table_fieldname = table_fieldname.to_owned();
         self.state.child_row_modal.table_title = table_title.to_owned();
@@ -244,6 +249,7 @@ impl FrappeWriteController {
             &fieldtype,
         );
         if updated {
+            doc["__unsaved"] = serde_json::json!(1);
             self.state.dirty = true;
         }
         updated
@@ -390,6 +396,7 @@ impl FrappeWriteController {
         self.state.confirm_dialog.busy = true;
 
         let outcome = match kind {
+            ConfirmActionKind::BundleQuantity => Err("Confirm the quantity in the bundle selector.".into()),
             ConfirmActionKind::Delete => client
                 .delete_document(&doctype, &docname)
                 .map(|_| ConfirmedActionOutcome::Deleted {
@@ -399,9 +406,12 @@ impl FrappeWriteController {
                 .map_err(|err| khitmee_erp::friendly_message(err.as_ref())),
             ConfirmActionKind::Cancel => client
                 .cancel_document(&doctype, &docname)
-                .map(|_| ConfirmedActionOutcome::Cancelled {
+                .map(|response| ConfirmedActionOutcome::Cancelled {
                     doctype: doctype.clone(),
                     name: docname.clone(),
+                    doc: response["docs"].as_array().into_iter().flatten().find(|doc| {
+                        doc["doctype"] == doctype && doc["name"] == docname && doc["docstatus"] == 2
+                    }).cloned(),
                 })
                 .map_err(|err| khitmee_erp::friendly_message(err.as_ref())),
             ConfirmActionKind::Submit => {

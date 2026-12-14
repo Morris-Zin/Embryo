@@ -860,6 +860,21 @@ class TestClaimCursorEligibilityAndHooks(unittest.TestCase):
 		self.assertFalse(evaluate_summary_eligibility(dict(filters, cost_center="CC"))["eligible"])
 		self.assertFalse(evaluate_summary_eligibility(dict(filters, group_by="Item Code"))["eligible"])
 
+	def test_summary_eligibility_keeps_current_request_session(self):
+		def set_user(user):
+			FRAPPE.session.user = user
+			FRAPPE.session.sid = user
+			FRAPPE.session.data = {}
+
+		session = SimpleNamespace(user="reader", sid="request-session", data={"csrf_token": "request-token"})
+		filters = {"company": "C", "from_date": "2026-01-01", "to_date": "2026-01-31", "group_by": "Warehouse"}
+		with patch.object(FRAPPE, "session", session), patch.object(FRAPPE, "set_user", side_effect=set_user):
+			first = evaluate_summary_eligibility(filters)
+			second = evaluate_summary_eligibility(filters)
+		self.assertEqual((session.sid, session.data), ("request-session", {"csrf_token": "request-token"}))
+		self.assertTrue(first["eligible"])
+		self.assertTrue(second["eligible"])
+
 	def test_can_export_runs_under_bound_user_and_restores_principal(self):
 		seen_users = []
 

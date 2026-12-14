@@ -1,0 +1,11 @@
+{
+  "active_link": "/srv/khitmee-w5-ceiling/bin/khitmee-edge-active",
+  "binaries": {
+    "khitmee-edge-w5-binfirst-838df706": {
+      "bytes": 8395080,
+      "sha256": "fdbcc71a93781e3636744c69bb3ce07f2db016813cb8e6d6adbe098013b12706"
+    }
+  },
+  "captured_at_utc": "2026-12-13T15:12:28.283536Z",
+  "note": "one immutable Edge binary is used by both ABBA arms; KHITMEE_EDGE_FASTPATH_BIN_FIRST=0 selects baseline and =1 selects candidate"
+}

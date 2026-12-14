@@ -1,0 +1,10 @@
+=== rust_oracle_diff (rollback) edge=http://khitmee-edge:8088 elapsed=6.6s ===
+  [PASS] voucher     pos_cash_10L                 handler=rust       764.5ms diffs=0
+  [PASS] voucher     pos_cash_50L                 handler=rust       691.0ms diffs=0
+  [PASS] voucher     pos_cash_200L                handler=rust      2465.3ms diffs=0
+  [PASS] voucher     price_override_rounding_4L   handler=rust       127.2ms diffs=0
+  [PASS] voucher     credit_sale_3L               handler=rust       108.8ms diffs=0
+  [PASS] voucher     direct_transfer_3L           handler=rust       137.9ms diffs=0
+  PERSISTED_WRITES: ok=True persisted_writes=0
+Execution claims: {"native_match": 6}
+VERDICT: PASS

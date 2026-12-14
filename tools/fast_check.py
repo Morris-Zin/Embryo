@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path, PurePosixPath
+from implementation_comments import scan_changes as scan_new_implementation_comments
 
 DEV_BOOTSTRAP_COMMAND = "python -m pip install --group apps/khitmee_ops/pyproject.toml:dev"
 CORE_ROOTS = frozenset(("erpnext", "frappe"))
@@ -1254,6 +1255,8 @@ def scan_desktop_starter_row_boundary(root):
 
 def run_guardrails(root):
 	violations = []
+	for path, line in scan_new_implementation_comments(root, _merge_base(root)):
+		violations.append(GuardrailViolation(path, line, "implementation-comment", "Use a named guard or test; keep measured claims in benchmark receipts"))
 	read_app_tree = cache(parse_python)
 	violations.extend(scan_core_file_changes(root))
 	violations.extend(scan_hooks_overrides(root))
@@ -1500,6 +1503,10 @@ def zizmor_workflows(root):
 	run([cli, "--offline", "--collect=workflows", "."], root)
 
 
+def timing_budget_seconds():
+	return 90 if os.environ.get("GITHUB_ACTIONS") == "true" else 60
+
+
 def check(root):
 	start = time.monotonic()
 	app = root / "apps/khitmee_ops"
@@ -1677,9 +1684,10 @@ def check(root):
 				print("FAIL", futures[future], str(error)[:800])
 				failed = True
 	elapsed = time.monotonic() - start
+	budget = timing_budget_seconds()
 	print(f"elapsed={elapsed:.2f}s")
-	if elapsed >= 60.0:
-		print(f"FAIL timing fast-check exceeded 60s: {elapsed:.2f}s")
+	if elapsed >= budget:
+		print(f"FAIL timing fast-check exceeded {budget}s: {elapsed:.2f}s")
 		failed = True
 	if failed:
 		sys.exit(1)

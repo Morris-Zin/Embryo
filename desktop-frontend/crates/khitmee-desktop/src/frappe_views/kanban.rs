@@ -12,6 +12,7 @@ use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::views::{retry_when_busy, KanbanBoard, KanbanCardField};
 use khitmee_erp::ErpClient;
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 
 /// Card name the view sends through `card-moved` to ask for a column's next page.
 pub const LOAD_MORE_CARD: &str = "__more__";
@@ -430,11 +431,14 @@ pub fn build_kanban_columns(
             let entry = data
                 .get("columns")
                 .and_then(|columns| columns.get(&column.column_name));
-            let cards: Vec<KanbanCardViewModel> =
+            let mut cards: Vec<KanbanCardViewModel> =
                 expand_cards(entry.and_then(|entry| entry.get("cards")))
                     .iter()
                     .filter_map(|document| context.card(board, &column.column_name, document))
                     .collect();
+            if !board.use_kanban_v2 {
+                sort_cards_by_saved_order(&mut cards, &column.order);
+            }
             let total = entry
                 .and_then(|entry| entry.get("total"))
                 .and_then(Value::as_u64)
@@ -467,6 +471,14 @@ fn refresh_move_flags(columns: &mut [KanbanColumnViewModel]) {
 fn adjust_count(column: &mut KanbanColumnViewModel, delta: isize) {
     let count = column.count_text.parse::<isize>().unwrap_or(0) + delta;
     column.count_text = count.max(0).to_string();
+}
+
+fn sort_cards_by_saved_order(cards: &mut [KanbanCardViewModel], order: &[String]) {
+    let mut ranks = std::collections::HashMap::with_capacity(order.len());
+    for (index, name) in order.iter().enumerate() {
+        ranks.entry(name.as_str()).or_insert(index);
+    }
+    cards.sort_by_key(|card| ranks.get(card.name.as_str()).copied().unwrap_or(usize::MAX));
 }
 
 impl KanbanViewState {
@@ -575,7 +587,8 @@ impl KanbanViewState {
 
     /// Appends the next page of a column.
     pub fn load_more(&mut self, column_name: &str) -> Result<(), String> {
-        let (Some(source), Some(board)) = (self.source.as_ref(), self.active_board()) else {
+        let active_board = self.boards.iter().find(|board| board.name == self.active_board_name);
+        let (Some(source), Some(board)) = (self.source.as_ref(), active_board) else {
             return Ok(());
         };
         let Some(index) = self.columns.iter().position(|column| column.name == column_name) else {
@@ -596,6 +609,11 @@ impl KanbanViewState {
                     .filter_map(|document| source.context.card(board, column_name, document))
                     .collect();
                 self.columns[index].cards.extend(cards);
+                if !board.use_kanban_v2 {
+                    if let Some(column) = board.columns.iter().find(|column| column.column_name == column_name) {
+                        sort_cards_by_saved_order(&mut self.columns[index].cards, &column.order);
+                    }
+                }
                 refresh_move_flags(&mut self.columns);
                 Ok(())
             }
@@ -606,16 +624,14 @@ impl KanbanViewState {
         }
     }
 
-    /// Moves a card between columns; returns its `(old, new)` positions.
+    /// Returns the old and new indices within their respective columns.
     pub fn move_card_local(
         &mut self,
         card_name: &str,
         from_column: &str,
         to_column: &str,
+        slot: usize,
     ) -> Result<(usize, usize), String> {
-        if from_column == to_column {
-            return Err("Source and destination columns are identical.".to_owned());
-        }
         let position = |name: &str| {
             self.columns
                 .iter()
@@ -630,43 +646,86 @@ impl KanbanViewState {
             .position(|card| card.name == card_name)
             .ok_or_else(|| format!("Card '{card_name}' not found in '{from_column}'."))?;
         let card = self.columns[from].cards.remove(old);
-        // The web orders by `modified desc`, so a moved card is the newest.
-        self.columns[to].cards.insert(0, card);
-        adjust_count(&mut self.columns[from], -1);
-        adjust_count(&mut self.columns[to], 1);
+        let new = slot.min(self.columns[to].cards.len());
+        self.columns[to].cards.insert(new, card);
+        if from != to {
+            adjust_count(&mut self.columns[from], -1);
+            adjust_count(&mut self.columns[to], 1);
+        }
         refresh_move_flags(&mut self.columns);
-        Ok((old, 0))
+        Ok((old, new))
     }
 
-    /// Optimistic move followed by the web's write; rolled back on failure.
+    /// Moves a card and rolls it back if Desk rejects the write.
     pub fn move_card_and_sync(
         &mut self,
         client: &ErpClient,
         card_name: &str,
         from_column: &str,
         to_column: &str,
+        slot: usize,
     ) -> Result<(), String> {
-        let before = self.columns.clone();
-        let (old, new) = self.move_card_local(card_name, from_column, to_column)?;
-        let Some(board) = self.active_board() else {
-            self.columns = before;
+        let Some(board_index) = self.boards.iter().position(|board| board.name == self.active_board_name) else {
             return Err("No active Kanban board.".to_owned());
         };
+        let same_column = from_column == to_column;
+        if same_column && self.boards[board_index].use_kanban_v2 {
+            return Ok(());
+        }
+        let before = self.columns.clone();
+        let (old, new) = self.move_card_local(card_name, from_column, to_column, slot)?;
+        if same_column && old == new {
+            return Ok(());
+        }
+        let board = &mut self.boards[board_index];
         let written = if board.use_kanban_v2 {
             client.set_field_value(&self.doctype, card_name, &board.field_name, to_column)
+                .map(|document| document[&board.field_name].as_str()
+                    .filter(|saved| *saved != to_column).map(str::to_owned))
         } else {
+            let order_for = |column: &str| {
+                let saved = board.columns.iter().find(|entry| entry.column_name == column)
+                    .into_iter().flat_map(|entry| entry.order.iter());
+                let loaded = before.iter().find(|entry| entry.name == column)
+                    .into_iter().flat_map(|entry| entry.cards.iter().map(|card| &card.name));
+                let mut seen = HashSet::new();
+                saved.chain(loaded)
+                    .filter(|name| name.as_str() != card_name && seen.insert(name.as_str()))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            let mut to_order = order_for(to_column);
+            let cards = &self.columns.iter().find(|column| column.name == to_column).unwrap().cards;
+            let rank = |card: &KanbanCardViewModel| to_order.iter().position(|name| name == &card.name);
+            let index = cards.get(new + 1).and_then(rank)
+                .or_else(|| new.checked_sub(1).and_then(|prev| rank(&cards[prev])).map(|rank| rank + 1))
+                .unwrap_or(new.min(to_order.len()));
+            to_order.insert(index, card_name.to_owned());
+            let from_order = if same_column { to_order.clone() } else { order_for(from_column) };
             client.update_kanban_order_for_single_card(
-                &board.name,
-                card_name,
-                from_column,
-                to_column,
-                old,
-                new,
-            )
+                &board.name, card_name, from_column, to_column, &from_order, &to_order,
+            ).map(|_| {
+                for (name, order) in [(from_column, from_order), (to_column, to_order)] {
+                    if let Some(column) = board.columns.iter_mut().find(|entry| entry.column_name == name) {
+                        column.order = order;
+                    }
+                }
+                None
+            })
         };
         match written {
-            Ok(_) => {
+            Ok(saved) => {
                 self.status_message.clear();
+                self.move_error.clear();
+                if let Some(saved) = saved {
+                    if self.columns.iter().any(|column| column.name == saved) {
+                        self.move_card_local(card_name, to_column, &saved, 0)?;
+                    } else if let Some(column) = self.columns.iter_mut().find(|column| column.name == to_column) {
+                        column.cards.remove(new);
+                        adjust_count(column, -1);
+                    }
+                    self.move_error = "The card was saved in another column".into();
+                }
                 Ok(())
             }
             Err(err) => {
@@ -764,13 +823,13 @@ mod tests {
             columns: build_kanban_columns(&board(), &data(), &context()),
             ..KanbanViewState::default()
         };
-        state.move_card_local("TASK-2", "Open", "Working").unwrap();
+        state.move_card_local("TASK-2", "Open", "Working", 0).unwrap();
         assert_eq!(state.columns[0].count_text, "2");
         assert_eq!(state.columns[1].count_text, "1");
         assert_eq!(state.columns[1].cards[0].column_name, "Working");
         assert!(state.columns[1].cards[0].can_move_left);
-        assert!(state.move_card_local("TASK-2", "Working", "Working").is_err());
-        assert!(state.move_card_local("TASK-9", "Open", "Working").is_err());
+        assert_eq!(state.move_card_local("TASK-2", "Working", "Working", 0), Ok((0, 0)));
+        assert!(state.move_card_local("TASK-9", "Open", "Working", 0).is_err());
     }
 
     #[test]

@@ -587,6 +587,52 @@ class TestIdempotencyLockCleanup(unittest.TestCase):
 		wait.assert_called_once()
 
 
+class TestCancelledVoucherReplay(unittest.TestCase):
+	def test_immediate_replay_rejects_cancelled_sales_and_transfers(self):
+		for doctype in ("Sales Invoice", "Stock Entry"):
+			with self.subTest(doctype=doctype):
+				existing = AttrDict(
+					reference_doctype=doctype,
+					reference_name=f"{doctype}-CANCELLED",
+					request_fingerprint="fingerprint",
+				)
+				doc = SimpleNamespace(doctype=doctype, name=existing.reference_name, docstatus=2)
+				with patch.object(vouchers, "_load_idempotent_document", return_value=doc):
+					with self.assertRaisesRegex(vouchers.frappe.ValidationError, "was cancelled"):
+						vouchers._load_replay_document(existing, "fingerprint", "key", None, None)
+
+	def test_lock_contention_wait_rejects_a_cancelled_voucher_instead_of_printing_it(self):
+		existing = AttrDict(
+			reference_doctype="Stock Entry",
+			reference_name="STE-CANCELLED",
+			request_fingerprint="fingerprint",
+		)
+		doc = SimpleNamespace(doctype="Stock Entry", name=existing.reference_name, docstatus=2)
+		with (
+			patch.object(vouchers, "_lookup_idempotency", return_value=existing),
+			patch.object(vouchers, "_load_idempotent_document", return_value=doc),
+		):
+			with self.assertRaisesRegex(vouchers.frappe.ValidationError, "was cancelled"):
+				vouchers._wait_for_idempotent_document("key", "fingerprint", attempts=1)
+
+
+class TestIdempotencySchemaCompatibility(unittest.TestCase):
+	def test_durable_reservation_uses_only_the_existing_schema_columns(self):
+		with patch.object(vouchers.frappe.db, "sql", return_value=[]) as sql:
+			self.assertTrue(vouchers._reserve_idempotency_key("key", "fingerprint"))
+
+		statement, params = sql.call_args.args[:2]
+		self.assertNotIn("`printer_type`", statement)
+		self.assertEqual(len(params), 5)
+		self.assertEqual(params[3:], ("key", "fingerprint"))
+
+	def test_idempotency_lookup_does_not_select_a_printer_type_column(self):
+		with patch.object(vouchers.frappe.db, "sql", return_value=[]) as sql:
+			self.assertIsNone(vouchers._lookup_idempotency("key"))
+
+		self.assertNotIn("printer_type", sql.call_args.args[0])
+
+
 class TestPass3IdempotencyAndDeadlockCorrectness(unittest.TestCase):
 	def setUp(self):
 		if not hasattr(vouchers.frappe.db, "rollback"):

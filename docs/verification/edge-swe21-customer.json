@@ -1,0 +1,176 @@
+{
+  "baseline": "dfc5231d",
+  "candidate": "2916f634",
+  "candidate_binary_sha256": "adcff2d1fcf6e5b58c4153ca3065c956848ec3a73d68e30ae2f23acb453f8680",
+  "live_catalog": {
+    "method": "Eight fresh CustomerStore instances per revision, alternating order, on one Linux CPU. Per-instance DB connection in a read-only session on khitmee-perf. get_or_refresh reads the watermark and loads ordered rows. Estimated arena storage measured before and after a local text query; process RSS is outside scope.",
+    "arms": {
+      "dfc5231d": {
+        "rows": 500,
+        "page_arena_bytes": 36206,
+        "after_local_filter_bytes": 36206,
+        "fetch_and_build_ns": [
+          4815944,
+          3291427,
+          8447055,
+          2336352,
+          2385193,
+          2352441,
+          2206449,
+          2235182
+        ]
+      },
+      "2916f634": {
+        "rows": 500,
+        "page_arena_bytes": 11892,
+        "after_local_filter_bytes": 20196,
+        "fetch_and_build_ns": [
+          4915285,
+          2531460,
+          2387092,
+          2567342,
+          6979482,
+          2302013,
+          2285428,
+          2405282
+        ]
+      }
+    }
+  },
+  "direct_http": {
+    "method": "One reused Administrator session, 4 warmup and 40 measured pairs per case. Ordered response equality against Python for each request. Customer first and next served natively; wildcard served by Python fallback.",
+    "medians_ms": {
+      "customer_first": {
+        "base_ms": 1.647,
+        "candidate_ms": 1.645
+      },
+      "customer_next": {
+        "base_ms": 1.691,
+        "candidate_ms": 1.593
+      },
+      "customer_pattern": {
+        "base_ms": 5.415,
+        "candidate_ms": 5.27
+      }
+    }
+  },
+  "synthetic_release": {
+    "command": "cargo test --locked --release -p khitmee-read customer_arena_perf_probe -- --ignored --nocapture",
+    "result": {
+      "baseline_estimated_memory_bytes": 169013,
+      "catalog_len": 2000,
+      "optimized_estimated_memory_bytes": 98172,
+      "pagination_estimated_memory_bytes": 64956,
+      "results": [
+        {
+          "baseline_median_ns_per_op": 9091,
+          "case": "unfiltered_first_page",
+          "iterations": 1000,
+          "optimized_median_ns_per_op": 9521,
+          "page_length": 50,
+          "speedup": 0.95,
+          "start": 0
+        },
+        {
+          "baseline_median_ns_per_op": 7787,
+          "case": "empty_term_first_page",
+          "iterations": 1000,
+          "optimized_median_ns_per_op": 8201,
+          "page_length": 50,
+          "speedup": 0.95,
+          "start": 0
+        },
+        {
+          "baseline_median_ns_per_op": 8451,
+          "case": "whitespace_deep_page",
+          "iterations": 1000,
+          "optimized_median_ns_per_op": 8802,
+          "page_length": 50,
+          "speedup": 0.96,
+          "start": 1000
+        },
+        {
+          "baseline_median_ns_per_op": 23389,
+          "case": "common_ascii_first_page",
+          "iterations": 500,
+          "optimized_median_ns_per_op": 11048,
+          "page_length": 50,
+          "speedup": 2.12,
+          "start": 0
+        },
+        {
+          "baseline_median_ns_per_op": 29193,
+          "case": "common_ascii_deep_page",
+          "iterations": 300,
+          "optimized_median_ns_per_op": 21634,
+          "page_length": 100,
+          "speedup": 1.35,
+          "start": 250
+        },
+        {
+          "baseline_median_ns_per_op": 45597,
+          "case": "selective_ascii",
+          "iterations": 500,
+          "optimized_median_ns_per_op": 10131,
+          "page_length": 50,
+          "speedup": 4.5,
+          "start": 0
+        },
+        {
+          "baseline_median_ns_per_op": 8530,
+          "case": "single_ascii_first_page",
+          "iterations": 500,
+          "optimized_median_ns_per_op": 8724,
+          "page_length": 50,
+          "speedup": 0.98,
+          "start": 0
+        },
+        {
+          "baseline_median_ns_per_op": 17058,
+          "case": "single_ascii_deep_page",
+          "iterations": 300,
+          "optimized_median_ns_per_op": 17096,
+          "page_length": 100,
+          "speedup": 1.0,
+          "start": 250
+        },
+        {
+          "baseline_median_ns_per_op": 22095,
+          "case": "negative_ascii",
+          "iterations": 300,
+          "optimized_median_ns_per_op": 193,
+          "page_length": 50,
+          "speedup": 114.48,
+          "start": 0
+        },
+        {
+          "baseline_median_ns_per_op": 8836,
+          "case": "empty_fold_combining",
+          "iterations": 500,
+          "optimized_median_ns_per_op": 9323,
+          "page_length": 50,
+          "speedup": 0.95,
+          "start": 0
+        },
+        {
+          "baseline_median_ns_per_op": 42863,
+          "case": "unicode_myanmar",
+          "iterations": 500,
+          "optimized_median_ns_per_op": 26138,
+          "page_length": 50,
+          "speedup": 1.64,
+          "start": 0
+        },
+        {
+          "baseline_median_ns_per_op": 49769,
+          "case": "unicode_casefold",
+          "iterations": 500,
+          "optimized_median_ns_per_op": 17566,
+          "page_length": 50,
+          "speedup": 2.83,
+          "start": 0
+        }
+      ]
+    }
+  }
+}

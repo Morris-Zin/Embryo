@@ -54,7 +54,7 @@ from khitmee_ops.api import catalog
 
 class TestCatalogSyncState(unittest.TestCase):
 	def test_state_round_trip_and_invalid_json(self):
-		state = {"schema": 1, "since": "2026-01-01 10:00:00.000000", "scope": {"warehouse": "W"}}
+		state = {"schema": 2, "since": "2026-01-01 10:00:00.000000", "scope": {"warehouse": "W"}}
 		self.assertEqual(catalog._json_state(catalog._state_token(state)), state)
 		self.assertEqual(catalog._json_state("not-json"), {})
 		self.assertEqual(catalog._json_state(None), {})
@@ -118,6 +118,40 @@ class TestCatalogTombstones(unittest.TestCase):
 		self.assertEqual(len(queries), 2)
 
 
+class TestCatalogBarcodeRows(unittest.TestCase):
+	def test_fetch_catalog_rows_preserves_barcode_boundaries(self):
+		queries = []
+
+		def sql(query, values=None, **kwargs):
+			queries.append(query)
+			if "MIN(barcode)" in query:
+				return [AttrDict({
+					"item_code": "A-PAD",
+					"item_name": "Pad",
+					"stock_uom": "Nos",
+					"item_group": "Tools",
+					"brand": "House",
+					"barcode": "111 222",
+					"barcode_text": "111 222 999",
+					"modified": "2026-01-02 12:00:00",
+				})]
+			if "parent, barcode" in query:
+				return [
+					AttrDict({"parent": "A-PAD", "barcode": "111 222"}),
+					AttrDict({"parent": "A-PAD", "barcode": "999"}),
+				]
+			raise AssertionError(f"unexpected query: {query}")
+
+		original_sql = catalog.frappe.db.sql
+		catalog.frappe.db.sql = sql
+		self.addCleanup(setattr, catalog.frappe.db, "sql", original_sql)
+		rows = catalog._fetch_catalog_rows(["A-PAD"])
+
+		self.assertEqual(len(queries), 2)
+		self.assertEqual(rows["A-PAD"]["barcode_text"], "111 222 999")
+		self.assertEqual(rows["A-PAD"]["barcodes"], ["111 222", "999"])
+
+
 class TestCatalogEndpoint(unittest.TestCase):
 	def setUp(self):
 		catalog.frappe.session.user = "counter@example.com"
@@ -140,6 +174,7 @@ class TestCatalogEndpoint(unittest.TestCase):
 			"brand": "House",
 			"barcode": "111",
 			"barcode_text": "111 222",
+			"barcodes": ["111", "222"],
 			"modified": now,
 			"valuation_rate": 999,
 			"supplier": "secret",
@@ -159,11 +194,12 @@ class TestCatalogEndpoint(unittest.TestCase):
 			result = catalog.sync_catalog("Shop 1", "Retail")
 
 		self.assertTrue(result["reset"])
-		self.assertEqual(result["schema_version"], 1)
+		self.assertEqual(result["schema_version"], 2)
 		self.assertEqual(len(result["items"]), 1)
 		row = result["items"][0]
 		self.assertEqual(row["item_code"], "ITEM-1")
 		self.assertEqual(row["barcode_text"], "111 222")
+		self.assertEqual(row["barcodes"], ["111", "222"])
 		self.assertEqual(row["rate"], 12.5)
 		self.assertEqual(row["actual_qty"], 7)
 		self.assertNotIn("valuation_rate", row)
@@ -175,7 +211,7 @@ class TestCatalogEndpoint(unittest.TestCase):
 	def test_delta_marks_missing_or_unpermitted_items_deleted(self):
 		now = datetime(2026, 1, 2, 12, 0, 0)
 		previous = {
-			"schema": 1,
+			"schema": 2,
 			"since": catalog._format_datetime(now - timedelta(minutes=2)),
 			"permission": "plain:0:",
 			"scope": {"warehouse": "Shop 1", "price_list": "Retail", "customer": ""},
@@ -202,7 +238,7 @@ class TestCatalogEndpoint(unittest.TestCase):
 	def test_item_permission_restrictions_force_reset(self):
 		now = datetime(2026, 1, 2, 12, 0, 0)
 		previous = {
-			"schema": 1,
+			"schema": 2,
 			"since": catalog._format_datetime(now - timedelta(minutes=2)),
 			"permission": "hooks:v1",
 			"scope": {"warehouse": "Shop 1", "price_list": "Retail", "customer": ""},
@@ -222,7 +258,7 @@ class TestCatalogEndpoint(unittest.TestCase):
 	def test_case_only_rename_adds_new_code_and_deletes_old_code(self):
 		now = datetime(2026, 1, 2, 12, 0, 0)
 		previous = {
-			"schema": 1,
+			"schema": 2,
 			"since": catalog._format_datetime(now - timedelta(minutes=2)),
 			"permission": "plain:v1",
 			"scope": {"warehouse": "Shop 1", "price_list": "Retail", "customer": ""},
@@ -243,7 +279,7 @@ class TestCatalogEndpoint(unittest.TestCase):
 	def test_crossing_midnight_forces_price_validity_reset(self):
 		now = datetime(2026, 1, 2, 0, 0, 30)
 		previous = {
-			"schema": 1,
+			"schema": 2,
 			"since": catalog._format_datetime(datetime(2026, 1, 1, 23, 59, 0)),
 			"permission": "plain:v1",
 			"scope": {"warehouse": "Shop 1", "price_list": "Retail", "customer": ""},
@@ -262,7 +298,7 @@ class TestCatalogEndpoint(unittest.TestCase):
 	def test_scope_or_permission_mismatch_forces_reset(self):
 		now = datetime(2026, 1, 2, 12, 0, 0)
 		previous = {
-			"schema": 1,
+			"schema": 2,
 			"since": catalog._format_datetime(now - timedelta(minutes=2)),
 			"permission": "old",
 			"scope": {"warehouse": "Other", "price_list": "Retail", "customer": ""},

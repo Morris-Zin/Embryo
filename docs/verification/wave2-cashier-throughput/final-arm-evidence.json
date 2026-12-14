@@ -1,0 +1,18 @@
+{
+  "active_binary": "/srv/khitmee-w2-throughput/bin/khitmee-edge-candidate",
+  "active_binary_sha256": "957177bc49d507b2dcb80f92bebe4a47526d26dded96e8a970ae7b57261e5704",
+  "common_site_config_stock_lock_protocol": "adr0003",
+  "db_environment": {
+    "MALLOC_CONF": "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0"
+  },
+  "edge_environment": {
+    "KHITMEE_ORACLE_ADMISSION_RETRY_AFTER_SECS": "5",
+    "KHITMEE_ORACLE_REPORT_PERMITS": "1",
+    "KHITMEE_ORACLE_REPORT_QUEUE": "1",
+    "KHITMEE_ORACLE_REPORT_QUEUE_TIMEOUT_SECS": "30",
+    "KHITMEE_ORACLE_STOCK_WRITE_PERMITS": "1",
+    "KHITMEE_ORACLE_STOCK_WRITE_QUEUE": "8",
+    "KHITMEE_ORACLE_STOCK_WRITE_QUEUE_TIMEOUT_SECS": "30",
+    "KHITMEE_STOCK_LOCK_PROTOCOL": "adr0003"
+  }
+}

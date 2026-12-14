@@ -1,0 +1,323 @@
+{
+  "source": "/srv/khitmee-w2-throughput/runs/r85-lockprobe.jsonl",
+  "analysis_window": "partial minutes approximately 1.5..5.5 before early abort",
+  "poll_interval_seconds": 0.2,
+  "samples_in_window": 1791,
+  "samples_with_any_wait": 441,
+  "wait_rows": 1907,
+  "object_sample_counts": [
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "samples": 1598,
+      "estimated_wait_seconds": 319.6
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "samples": 246,
+      "estimated_wait_seconds": 49.2
+    },
+    {
+      "object": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP"
+      ],
+      "samples": 56,
+      "estimated_wait_seconds": 11.2
+    },
+    {
+      "object": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X"
+      ],
+      "samples": 7,
+      "estimated_wait_seconds": 1.4
+    }
+  ],
+  "object_requester_blocker_sample_counts": [
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 741,
+      "estimated_wait_seconds": 148.2
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 625,
+      "estimated_wait_seconds": 125.0
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "rust_edge",
+      "samples": 132,
+      "estimated_wait_seconds": 26.4
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 111,
+      "estimated_wait_seconds": 22.2
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "samples": 99,
+      "estimated_wait_seconds": 19.8
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 77,
+      "estimated_wait_seconds": 15.4
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "samples": 58,
+      "estimated_wait_seconds": 11.6
+    },
+    {
+      "object": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 56,
+      "estimated_wait_seconds": 11.2
+    },
+    {
+      "object": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 7,
+      "estimated_wait_seconds": 1.4
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "unknown",
+      "samples": 1,
+      "estimated_wait_seconds": 0.2
+    }
+  ],
+  "lock_data_top": [
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00001'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 617,
+      "estimated_wait_seconds": 123.4
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00001'",
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 538,
+      "estimated_wait_seconds": 107.6
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00001'",
+      "requester": "python_backend",
+      "blocker": "rust_edge",
+      "samples": 130,
+      "estimated_wait_seconds": 26.0
+    },
+    {
+      "table": "`tabSeries`",
+      "data": "'ACC-SINV-2026-'",
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 111,
+      "estimated_wait_seconds": 22.2
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00001'",
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "samples": 93,
+      "estimated_wait_seconds": 18.6
+    },
+    {
+      "table": "`tabSeries`",
+      "data": "'ACC-SINV-2026-'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 60,
+      "estimated_wait_seconds": 12.0
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00218'",
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 38,
+      "estimated_wait_seconds": 7.6
+    },
+    {
+      "table": "`tabSeries`",
+      "data": "'MAT-PRE-2026-'",
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "samples": 37,
+      "estimated_wait_seconds": 7.4
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00010'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 30,
+      "estimated_wait_seconds": 6.0
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00261'",
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 26,
+      "estimated_wait_seconds": 5.2
+    },
+    {
+      "table": "`tabSeries`",
+      "data": "'MAT-STE-2026-'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 17,
+      "estimated_wait_seconds": 3.4
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00204'",
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 15,
+      "estimated_wait_seconds": 3.0
+    },
+    {
+      "table": "`tabStock Ledger Entry`",
+      "data": "0x99BB96C0B004EBE7, '14c68312a8'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 14,
+      "estimated_wait_seconds": 2.8
+    },
+    {
+      "table": "`tabSeries`",
+      "data": "'ACC-PINV-2026-'",
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "samples": 12,
+      "estimated_wait_seconds": 2.4
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00122'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 12,
+      "estimated_wait_seconds": 2.4
+    },
+    {
+      "table": "`tabStock Ledger Entry`",
+      "data": "0x99BB96C06D0CFCAC, 'dc395b5705'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 10,
+      "estimated_wait_seconds": 2.0
+    },
+    {
+      "table": "`tabSeries`",
+      "data": "'MAT-STE-2026-'",
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "samples": 9,
+      "estimated_wait_seconds": 1.8
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00482'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 8,
+      "estimated_wait_seconds": 1.6
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-02402'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 8,
+      "estimated_wait_seconds": 1.6
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00035'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 8,
+      "estimated_wait_seconds": 1.6
+    }
+  ],
+  "notes": [
+    "0.2 s instantaneous polls; localhost is Rust Edge over the MariaDB unix socket and 172.31.0.5 was the Python backend during the run."
+  ]
+}

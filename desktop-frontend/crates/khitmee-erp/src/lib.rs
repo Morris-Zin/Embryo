@@ -130,7 +130,19 @@ impl ErpClient {
         self.csrf_token.read().ok().and_then(|token| token.clone())
     }
 
+    /// Reuses the Desk CSRF token issued earlier to this same session.
+    pub fn set_csrf_token(&self, token: String) {
+        if let Ok(mut slot) = self.csrf_token.write() {
+            *slot = Some(token);
+        }
+    }
+
     pub fn post_method(&self, endpoint: &str, payload: &Value) -> ErpResult<Value> {
+        let body = self.post_method_body(endpoint, payload)?;
+        Ok(body.get("message").cloned().unwrap_or(body))
+    }
+
+    pub fn post_method_body(&self, endpoint: &str, payload: &Value) -> ErpResult<Value> {
         let mut request = self
             .client
             .post(format!("{}/api/method/{endpoint}", self.base_url))
@@ -142,10 +154,15 @@ impl ErpClient {
         if let Some(token) = self.csrf_token() {
             request = request.header("X-Frappe-CSRF-Token", token);
         }
-        Self::decode_method_response(request.send()?)
+        Self::decode_method_body(request.send()?)
     }
 
     fn decode_method_response(response: reqwest::blocking::Response) -> ErpResult<Value> {
+        let body = Self::decode_method_body(response)?;
+        Ok(body.get("message").cloned().unwrap_or(body))
+    }
+
+    fn decode_method_body(response: reqwest::blocking::Response) -> ErpResult<Value> {
         let status = response.status();
         let body = response
             .json::<Value>()
@@ -153,7 +170,7 @@ impl ErpClient {
         if !status.is_success() {
             return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
-        Ok(body.get("message").cloned().unwrap_or(body))
+        Ok(body)
     }
 
     pub fn get_method(&self, endpoint: &str, query: &[(&str, &str)]) -> ErpResult<Value> {
@@ -173,6 +190,35 @@ impl ErpClient {
             return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
         Ok(body.get("message").cloned().unwrap_or(body))
+    }
+
+    pub fn group_by_count(&self, doctype: &str, current_filters: &[Value], field: &str) -> ErpResult<Value> {
+        let filter_field = if field == "assigned_to" { "_assign" } else { field };
+        let current_filters = current_filters.iter()
+            .filter_map(Value::as_array)
+            .map(|row| &row[..row.len().min(4)])
+            .filter(|row| !row.iter().any(|part| part.as_str() == Some(filter_field)))
+            .collect::<Vec<_>>();
+        self.post_method(
+            "frappe.desk.listview.get_group_by_count",
+            &json!({
+                "doctype": doctype,
+                "current_filters": serde_json::to_string(&current_filters)?,
+                "field": field,
+            }),
+        )
+    }
+
+    pub fn sidebar_stats(&self, doctype: &str, current_filters: &[Value]) -> ErpResult<Value> {
+        let filters = current_filters.iter()
+            .filter_map(Value::as_array)
+            .map(|row| &row[..row.len().min(4)])
+            .collect::<Vec<_>>();
+        let filters = serde_json::to_string(&filters)?;
+        self.get_method(
+            "frappe.desk.reportview.get_sidebar_stats",
+            &[("stats", "[\"_user_tags\"]"), ("doctype", doctype), ("filters", filters.as_str())],
+        )
     }
 
     pub fn get_bytes(&self, path_and_query: &str) -> ErpResult<Vec<u8>> {

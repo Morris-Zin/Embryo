@@ -144,11 +144,32 @@ class TestItemCatalogCache(unittest.TestCase):
 		self.assertIn("parentfield = 'barcodes'", queries[0])
 		self.assertIn("GROUP_CONCAT(barcode ORDER BY barcode SEPARATOR ' ')", queries[0])
 		self.assertIn("item.disabled = 0 AND item.has_variants = 0", queries[0])
+		self.assertIn("SELECT parent, barcode", queries[1])
+		self.assertIn("ORDER BY parent, barcode", queries[1])
 
 	def test_ranking_is_exact_barcode_then_prefix_then_substring(self):
 		catalog = search._build_item_catalog(catalog_rows())
 		with patch.object(search, "_get_item_catalog", return_value=catalog):
 			self.assertEqual(search._ranked_item_codes("red", 10), ["C-EXACT", "A-PREFIX", "B-SUBSTRING"])
+
+	def test_barcode_containing_a_space_does_not_steal_another_items_exact_match(self):
+		rows = [
+			{
+				"name": "A-PAD", "item_code": "A-PAD", "item_name": "Pad", "stock_uom": "Nos",
+				"item_group": "Tools", "brand": "Brand", "barcode": "111 222",
+				"barcode_text": "111 222", "barcodes": ["111 222"],
+			},
+			{
+				"name": "Z-PEN", "item_code": "Z-PEN", "item_name": "Pen", "stock_uom": "Nos",
+				"item_group": "Tools", "brand": "Brand", "barcode": "222",
+				"barcode_text": "222", "barcodes": ["222"],
+			},
+		]
+
+		catalog = search._build_item_catalog(rows)
+
+		self.assertEqual(search._ranked_item_codes("222", 10, catalog=catalog)[0], "Z-PEN")
+		self.assertEqual(search._ranked_item_codes("111 222", 10, catalog=catalog), ["A-PAD"])
 
 	def test_like_wildcards_are_literal_in_memory_matching(self):
 		rows = [
@@ -304,7 +325,7 @@ def legacy_ranked_item_codes(rows, term, limit):
 			row = dict(source_row)
 		else:
 			row = dict(zip(
-				("name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text"),
+				("name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text", "barcodes"),
 				source_row,
 			))
 		name = str(row.get("name") or row.get("item_code") or "")
@@ -312,7 +333,7 @@ def legacy_ranked_item_codes(rows, term, limit):
 			continue
 		row["name"] = name
 		barcode_text = str(row.get("barcode_text") or "")
-		barcodes = barcode_text.split()
+		barcodes = [str(value or "") for value in (row.get("barcodes") or ()) if str(value or "")]
 		if row.get("barcode") and row.get("barcode") not in barcodes:
 			barcodes.insert(0, row.get("barcode"))
 		for barcode in barcodes:
@@ -383,7 +404,8 @@ class TestPass3SearchOptimizations(unittest.TestCase):
 		self.assertNotIn("rows_by_name", catalog)
 		self.assertEqual(catalog["item_tuples"][0], ("T-1", "Tuple Item", "Nos", "123"))
 		self.assertEqual(catalog["index_by_name"]["T-1"], 0)
-		self.assertEqual(catalog["exact_barcode_map"]["456"], "T-1")
+		self.assertNotIn("456", catalog["exact_barcode_map"])
+		self.assertEqual(catalog["exact_barcode_map"]["123"], "T-1")
 		self.assertEqual(catalog["names"], ["T-1", "A-PREFIX"])
 
 	def test_flat_blob_ranking_matches_legacy_loop_on_differential_fuzz_corpus(self):
@@ -626,6 +648,66 @@ class TestPass3SearchOptimizations(unittest.TestCase):
 		self.assertEqual(result[0].actual_qty, 12)
 		self.assertEqual(result[1].rate, 0)
 		self.assertEqual(result[1].actual_qty, 4)
+
+class TestRankCache(unittest.TestCase):
+	def setUp(self):
+		search._ITEM_CATALOG_CACHE.clear()
+
+	def tearDown(self):
+		search.frappe.session.user = "counter@example.com"
+
+	def _run_search(self, catalog, user, permitted_codes, rate, qty):
+		def permitted(item_codes):
+			return [code for code in item_codes if code in permitted_codes]
+
+		def fetch_rates(rows, warehouse, price_list, customer=None, uom=None):
+			for item in rows:
+				item.rate = rate
+				item.actual_qty = qty
+			return rows
+
+		search.frappe.session.user = user
+		with (
+			patch.object(search, "_get_item_catalog", return_value=catalog),
+			patch.object(search, "_require_counter_user", return_value=None),
+			patch.object(search, "_validate_warehouse", return_value="W"),
+			patch.object(search, "_validate_price_list", return_value="PL"),
+			patch.object(search, "_item_permission_restrictions_active", return_value=True),
+			patch.object(search, "_permitted_item_codes", side_effect=permitted),
+			patch.object(search, "_fetch_rates_and_quantities", side_effect=fetch_rates),
+		):
+			return search.search_items("red", "W", "PL", limit=2)
+
+	def test_shared_rank_cache_serves_distinct_restricted_actors_with_live_per_request_values(self):
+		catalog = search._build_item_catalog(catalog_rows())
+		catalog["rank"]("red", 2)
+
+		first = self._run_search(catalog, "actor-one@example.com", {"A-PREFIX"}, 11.0, 5)
+		hits_after_first = catalog["rank"].cache_info().hits
+		second = self._run_search(catalog, "actor-two@example.com", {"B-SUBSTRING"}, 22.0, 9)
+
+		self.assertGreaterEqual(catalog["rank"].cache_info().hits, hits_after_first)
+		self.assertGreater(hits_after_first, 0)
+		self.assertEqual([row["item_code"] for row in first["items"]], ["A-PREFIX"])
+		self.assertEqual([row["item_code"] for row in second["items"]], ["B-SUBSTRING"])
+		self.assertEqual((first["items"][0]["rate"], first["items"][0]["actual_qty"]), (11.0, 5))
+		self.assertEqual((second["items"][0]["rate"], second["items"][0]["actual_qty"]), (22.0, 9))
+
+	def test_rank_cache_is_scoped_to_snapshot_and_renamed_item_reranks(self):
+		catalog_v1 = search._build_item_catalog(catalog_rows())
+		renamed_rows = [dict(row) for row in catalog_rows()]
+		renamed_rows[0]["item_name"] = "Small Hammer"
+		catalog_v2 = search._build_item_catalog(renamed_rows)
+
+		self.assertIsNot(catalog_v1["rank"], catalog_v2["rank"])
+
+		first = self._run_search(catalog_v1, "actor-one@example.com", {"A-PREFIX", "B-SUBSTRING", "C-EXACT"}, 1.0, 1)
+		second = self._run_search(catalog_v2, "actor-one@example.com", {"A-PREFIX", "B-SUBSTRING", "C-EXACT"}, 1.0, 1)
+
+		self.assertIn("A-PREFIX", [row["item_code"] for row in first["items"]])
+		self.assertNotIn("A-PREFIX", [row["item_code"] for row in second["items"]])
+		self.assertEqual([row["item_code"] for row in second["items"]], ["C-EXACT", "B-SUBSTRING"])
+
 
 
 if __name__ == "__main__":

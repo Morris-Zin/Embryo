@@ -1,0 +1,39 @@
+[package]
+name = "khitmee-desktop"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Native Slint Khitmee counter migration pilot"
+
+[features]
+default = ["encrypted-catalog"]
+encrypted-catalog = ["khitmee-catalog/sqlcipher"]
+
+[dependencies]
+khitmee-catalog = { path = "../khitmee-catalog", default-features = false }
+khitmee-erp = { path = "../khitmee-erp" }
+serde.workspace = true
+serde_json.workspace = true
+slint = { workspace = true, features = ["unstable-winit-030"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = "0.10"
+regex = "1"
+csv = "1.4"
+hayro = "0.9"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+keyring = "4.2.0"
+reqwest = { version = "0.12.24", default-features = false, features = ["blocking", "json", "cookies", "charset", "http2", "system-proxy", "gzip"] }
+
+# Embedded print-preview shell reusing the web counter UI inside the desktop window.
+print-shell = { package = "tauri", version = "2" }
+
+[target.'cfg(windows)'.dependencies]
+tempfile = "3"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+slint-build.workspace = true
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"
+fontique = { version = "=0.12.0", features = ["fontconfig-dlopen"] }

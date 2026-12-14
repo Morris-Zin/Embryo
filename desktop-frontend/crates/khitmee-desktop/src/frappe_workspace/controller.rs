@@ -1,7 +1,7 @@
+use super::chart_filters::{apply_chart_data, chart_settings, fetch_filtered_chart};
 use crate::frappe_core::boot::{frappe_extract_boot, frappe_html_description_text};
 use crate::frappe_views::dashboard::{is_currency_field, merged_filters, DynamicContext};
 use khitmee_erp::sysdefaults::SysDefaults;
-use khitmee_erp::views::parse_dashboard_chart_response;
 use serde_json::{json, Value};
 use crate::frappe_workspace::state::{
     default_config_path, load_remembered_server, save_remembered_server, AwesomebarState,
@@ -75,7 +75,9 @@ pub struct WorkspaceChartPointViewModel {
 pub struct WorkspaceChartCardViewModel {
     pub chart_name: String,
     pub label: String,
+    pub source_label: String,
     pub chart_type: String,
+    pub has_filter_dialog: bool,
     pub summary_text: String,
     pub legend_text: String,
     pub ticks: Vec<String>,
@@ -337,114 +339,149 @@ impl WorkspaceController {
 
     pub(crate) fn hydrate_workspace_page(
         client: &ErpClient,
+        user: &str,
         page: &mut WorkspacePage,
         publish: Option<&(dyn Fn(WorkspaceWidget) + Sync)>,
     ) {
-        let boot = retry_when_busy(|| client.app_html()).ok()
-            .and_then(|html| frappe_extract_boot(&html)).unwrap_or(Value::Null);
+        let (boot, settings, system_defaults) = std::thread::scope(|scope| {
+            let system_defaults = scope.spawn(|| client.system_defaults());
+            let settings = (!page.charts.is_empty()).then(|| scope.spawn(|| chart_settings(client, user).ok().flatten().unwrap_or_default()));
+            let boot = retry_when_busy(|| client.app_html()).ok()
+                .and_then(|html| frappe_extract_boot(&html)).unwrap_or(Value::Null);
+            (boot, settings.map(|handle| handle.join().expect("Dashboard Settings request")).unwrap_or(Value::Null),
+                system_defaults.join().expect("System Settings request"))
+        });
         let today = boot["server_date"].as_str().map(str::to_owned).unwrap_or_else(|| {
             chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).date_naive().to_string()
         });
         let context = DynamicContext::from_boot(&boot, today);
-        let defaults = workspace_currency(client, &boot, &context.default_company);
+        let defaults = workspace_currency(client, system_defaults, &boot, &context.default_company);
         let context = &context;
         let defaults = &defaults;
         let boot = &boot;
+        let settings = &settings;
+        let metadata = CardMetadata::default();
+        let metadata = &metadata;
 
-        // Keep fan-out bounded even on workspaces with many widgets.
-        let middle = page.number_cards.len().div_ceil(2);
-        let (first, second) = page.number_cards.split_at_mut(middle);
+        let jobs = page.number_cards.iter_mut().enumerate().map(|(index, card)| HydrationJob::Card(index, card))
+            .chain(page.shortcuts.iter_mut().enumerate().map(|(index, shortcut)| HydrationJob::Shortcut(index, shortcut)))
+            .chain(page.charts.iter_mut().enumerate().map(|(index, chart)| HydrationJob::Chart(index, chart)))
+            .collect::<std::collections::VecDeque<_>>();
+        let workers = jobs.len().min(WORKSPACE_HYDRATION_CONCURRENCY);
+        let jobs = std::sync::Mutex::new(jobs);
         std::thread::scope(|scope| {
-            if !second.is_empty() {
-                scope.spawn(|| Self::hydrate_number_cards(client, second, context, defaults, middle, publish));
-            }
-            Self::hydrate_number_cards(client, first, context, defaults, 0, publish);
-            for (index, shortcut) in page.shortcuts.iter_mut().enumerate() {
-                if shortcut.count_text.is_empty()
-                    && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
-                    && !shortcut.stats_filter.is_empty()
-                {
-                    if let Ok(count) = retry_when_busy(|| {
-                        client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
-                    }) {
-                        shortcut.count_text = count.to_string();
-                        if let Some(publish) = publish {
-                            publish(WorkspaceWidget::ShortcutCount(index, shortcut.count_text.clone()));
-                        }
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let Some(job) = jobs.lock().expect("workspace hydration queue").pop_front() else { break };
+                    match job {
+                        HydrationJob::Card(index, card) => Self::hydrate_number_card(client, card, context, defaults, metadata, index, publish),
+                        HydrationJob::Shortcut(index, shortcut) => Self::hydrate_shortcut(client, shortcut, index, publish),
+                        HydrationJob::Chart(index, chart) => Self::hydrate_chart(client, chart, boot, context, settings, index, publish),
                     }
-                }
-            }
-            for (index, chart) in page.charts.iter_mut().enumerate() {
-                let previous = publish.map(|_| chart.clone());
-                let Ok(bundle) = retry_when_busy(|| client.load_doc_with_info("Dashboard Chart", &chart.chart_name)) else { continue };
-                let doc = &bundle.doc;
-                if let Some(chart_type) = doc["type"].as_str() {
-                    chart.chart_type = chart_type.to_owned();
-                }
-                if let Some(text) = doc["empty_state_message"].as_str().filter(|text| !text.is_empty()) {
-                    chart.summary_text = text.to_owned();
-                }
-                let parse = |key: &str| -> serde_json::Map<String, Value> {
-                    doc[key].as_str().and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or_default()
-                };
-                let mut filters = parse("filters_json");
-                for (key, expression) in parse("dynamic_filters_json") {
-                    let Some(expression) = expression.as_str() else { continue };
-                    let value = if expression == "erpnext.utils.get_fiscal_year()" {
-                        boot.pointer("/current_fiscal_year/0").cloned()
-                    } else {
-                        context.evaluate(expression)
-                    };
-                    if let Some(value) = value { filters.insert(key, value); }
-                }
-                let filters = Value::Object(filters);
-                let data = match doc["chart_type"].as_str() {
-                    Some("Custom") => {
-                        doc["source"].as_str().and_then(|source| workspace_chart_source(client, source)).and_then(|method| {
-                            retry_when_busy(|| client.post_method(&method, &json!({
-                                "chart_name": chart.chart_name,
-                                "filters": filters.to_string(),
-                                "refresh": 1,
-                            }))).ok()
-                        })
-                    }
-                    Some("Report") if filters["company"].as_str() == Some("") => None,
-                    _ => retry_when_busy(|| {
-                        client.dashboard_chart_get_raw(&chart.chart_name, Some(&filters), false, None, None, None, None)
-                    }).ok(),
-                };
-                if let Some(payload) = data {
-                    let chart_type = doc["type"].as_str().unwrap_or(&chart.chart_type);
-                    let data = parse_dashboard_chart_response(&chart.chart_name, chart_type, &payload);
-                    if let Some(series) = data.datasets.first().filter(|series| series.values.iter().any(|value| *value != 0.0)) {
-                        chart.series_values = series.values.clone();
-                        chart.series_labels = data.labels;
-                        chart.series_name = series.name.clone();
-                        chart.chart_type = data.chart_type;
-                        chart.summary_text = "Last synced just now".to_owned();
-                    }
-                }
-                if let Some(publish) = publish.filter(|_| previous.as_ref() != Some(&*chart)) {
-                    publish(WorkspaceWidget::Chart(index, chart.clone()));
-                }
+                });
             }
         });
     }
 
-    fn hydrate_number_cards(
+    fn hydrate_shortcut(
         client: &ErpClient,
-        cards: &mut [WorkspaceNumberCard],
-        context: &DynamicContext,
-        defaults: &SysDefaults,
-        start: usize,
+        shortcut: &mut khitmee_erp::workspace::WorkspaceShortcut,
+        index: usize,
         publish: Option<&(dyn Fn(WorkspaceWidget) + Sync)>,
     ) {
-        let mut metadata = std::collections::HashMap::new();
-        for (index, card) in cards.iter_mut().enumerate() {
+        if shortcut.count_text.is_empty()
+            && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
+            && !shortcut.stats_filter.is_empty()
+        {
+            if let Ok(count) = retry_when_busy(|| {
+                client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
+            }) {
+                shortcut.count_text = count.to_string();
+                if let Some(publish) = publish {
+                    publish(WorkspaceWidget::ShortcutCount(index, shortcut.count_text.clone()));
+                }
+            }
+        }
+    }
+
+    fn hydrate_chart(
+        client: &ErpClient,
+        chart: &mut khitmee_erp::workspace::WorkspaceChart,
+        boot: &Value,
+        context: &DynamicContext,
+        settings: &Value,
+        index: usize,
+        publish: Option<&(dyn Fn(WorkspaceWidget) + Sync)>,
+    ) {
+        let previous = publish.map(|_| chart.clone());
+        let Ok(bundle) = retry_when_busy(|| client.load_doc_with_info("Dashboard Chart", &chart.chart_name)) else { return };
+        let doc = &bundle.doc;
+        if let Some(chart_type) = doc["type"].as_str() {
+            chart.chart_type = chart_type.to_owned();
+        }
+        if let Some(text) = doc["empty_state_message"].as_str().filter(|text| !text.is_empty()) {
+            chart.summary_text = text.to_owned();
+        }
+        let parse = |key: &str| -> serde_json::Map<String, Value> {
+            doc[key].as_str().and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or_default()
+        };
+        let mut filters = parse("filters_json");
+        for (key, expression) in parse("dynamic_filters_json") {
+            let Some(expression) = expression.as_str() else { continue };
+            let value = if expression == "erpnext.utils.get_fiscal_year()" {
+                boot.pointer("/current_fiscal_year/0").cloned()
+            } else {
+                context.evaluate(expression)
+            };
+            if let Some(value) = value { filters.insert(key, value); }
+        }
+        let config = &settings[&chart.chart_name];
+        let override_filters = config.get("filters");
+        let filters = override_filters.cloned().unwrap_or_else(|| Value::Object(filters));
+        chart.source = khitmee_erp::workspace::WorkspaceChartSource::from_doc(doc, &filters);
+        chart.effective_filters = filters.clone();
+        chart.has_filter_dialog = matches!(doc["chart_type"].as_str(), Some("Report" | "Custom"));
+        let data = if override_filters.is_some() {
+            fetch_filtered_chart(client, doc, config, &filters, false).ok()
+        } else {
+            match doc["chart_type"].as_str() {
+                Some("Custom") => {
+                    doc["source"].as_str().and_then(|source| workspace_chart_source(client, source)).and_then(|method| {
+                        retry_when_busy(|| client.post_method(&method, &json!({
+                            "chart_name": chart.chart_name,
+                            "filters": filters.to_string(),
+                            "refresh": 1,
+                        }))).ok()
+                    })
+                }
+                Some("Report") if filters["company"].as_str() == Some("") => None,
+                _ => retry_when_busy(|| {
+                    client.dashboard_chart_get_raw(&chart.chart_name, Some(&filters), false, None, None, None, None)
+                }).ok(),
+            }
+        };
+        if let Some(payload) = data {
+            apply_chart_data(chart, &payload);
+        }
+        if let Some(publish) = publish.filter(|_| previous.as_ref() != Some(&*chart)) {
+            publish(WorkspaceWidget::Chart(index, chart.clone()));
+        }
+    }
+
+    fn hydrate_number_card(
+        client: &ErpClient,
+        card: &mut WorkspaceNumberCard,
+        context: &DynamicContext,
+        defaults: &SysDefaults,
+        metadata: &CardMetadata,
+        index: usize,
+        publish: Option<&(dyn Fn(WorkspaceWidget) + Sync)>,
+    ) {
+        {
             let document = retry_when_busy(|| client.load_doc_with_info("Number Card", &card.name))
                 .map(|bundle| bundle.doc)
                 .or_else(|_| retry_when_busy(|| client.get_document("Number Card", &card.name)));
-            let Ok(doc) = document else { continue };
+            let Ok(doc) = document else { return };
             card.function = doc["function"].as_str().unwrap_or(&card.function).to_owned();
             card.document_type = doc["document_type"].as_str().unwrap_or(&card.document_type).to_owned();
             card.color = doc["color"].as_str().unwrap_or(&card.color).to_owned();
@@ -453,18 +490,16 @@ impl WorkspaceController {
             let result = retry_when_busy(|| client.number_card_get_result(&doc, Some(&filters)));
             let Ok(result) = result else {
                 if let Some(publish) = publish {
-                    publish(WorkspaceWidget::NumberCard(start + index, card.clone()));
+                    publish(WorkspaceWidget::NumberCard(index, card.clone()));
                 }
-                continue;
+                return;
             };
             let raw = result.value;
             card.value_text = raw.to_string();
             let is_count = card.function.eq_ignore_ascii_case("Count");
             let field = doc["aggregate_function_based_on"].as_str().unwrap_or("");
             let is_currency = !field.is_empty() && is_currency_field(
-                metadata.entry(card.document_type.clone()).or_insert_with(|| {
-                    retry_when_busy(|| client.doctype_metadata(&card.document_type)).unwrap_or_default()
-                }),
+                metadata.get(client, &card.document_type).get().unwrap_or(&Value::Null),
                 &card.document_type,
                 field,
             );
@@ -491,7 +526,7 @@ impl WorkspaceController {
                 }
             }
             if let Some(publish) = publish {
-                publish(WorkspaceWidget::NumberCard(start + index, card.clone()));
+                publish(WorkspaceWidget::NumberCard(index, card.clone()));
             }
         }
     }
@@ -520,7 +555,7 @@ impl WorkspaceController {
         let result = client
             .workspace_desktop_page(workspace_name)
             .map(|mut page| {
-                Self::hydrate_workspace_page(&client, &mut page, None);
+                Self::hydrate_workspace_page(&client, self.login.logged_user.as_deref().unwrap_or(client.username()), &mut page, None);
                 page
             })
             .map_err(|err| err.to_string());
@@ -658,10 +693,9 @@ impl WorkspaceController {
         }
     }
 
-    pub fn handle_chart_click(&self, chart_name: &str) -> WorkspaceNavigationTarget {
-        WorkspaceNavigationTarget::Dashboard {
-            dashboard_name: chart_name.trim().to_owned(),
-        }
+    pub fn chart_source(&self, chart_name: &str) -> Option<khitmee_erp::workspace::WorkspaceChartSource> {
+        self.workspace.current_page.as_ref()?.charts.iter()
+            .find(|chart| chart.chart_name == chart_name)?.source.clone()
     }
 
     pub fn awesomebar_view_models(&self) -> Vec<AwesomebarItemViewModel> {
@@ -765,7 +799,9 @@ impl WorkspaceController {
                     .map(|c| WorkspaceChartCardViewModel {
                         chart_name: c.chart_name.clone(),
                         label: c.label.clone(),
+                        source_label: c.source.as_ref().map_or_else(String::new, |source| source.label()),
                         chart_type: c.chart_type.clone(),
+                        has_filter_dialog: c.has_filter_dialog,
                         summary_text: c.summary_text.clone(),
                         legend_text: if c.series_name.is_empty() { c.label.clone() } else { c.series_name.clone() },
                         ticks: chart_axis_ticks(&c.series_values),
@@ -1068,8 +1104,7 @@ fn workspace_chart_source(client: &ErpClient, source: &str) -> Option<String> {
     method.captures(config.as_str()?).and_then(|parts| parts.get(1)).map(|value| value.as_str().to_owned())
 }
 
-fn workspace_currency(client: &ErpClient, boot: &Value, company: &str) -> SysDefaults {
-    let mut defaults = client.system_defaults();
+fn workspace_currency(client: &ErpClient, mut defaults: SysDefaults, boot: &Value, company: &str) -> SysDefaults {
     let mut currency = boot["sysdefaults"]["currency"].as_str().unwrap_or("").to_owned();
     if !company.is_empty() {
         if let Ok(doc) = retry_when_busy(|| client.get_document("Company", company)) {
@@ -1105,4 +1140,23 @@ fn workspace_short_number(value: f64) -> (f64, &'static str) {
         else { (1.0, "") };
     // Desk rounds the shortened mantissa before applying the field's precision.
     if suffix.is_empty() { (value, suffix) } else { ((value / divisor * 100.0).round() / 100.0, suffix) }
+}
+
+const WORKSPACE_HYDRATION_CONCURRENCY: usize = 6;
+
+enum HydrationJob<'a> {
+    Card(usize, &'a mut WorkspaceNumberCard),
+    Shortcut(usize, &'a mut khitmee_erp::workspace::WorkspaceShortcut),
+    Chart(usize, &'a mut khitmee_erp::workspace::WorkspaceChart),
+}
+
+#[derive(Default)]
+struct CardMetadata(std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::OnceLock<Value>>>>);
+
+impl CardMetadata {
+    fn get(&self, client: &ErpClient, doctype: &str) -> std::sync::Arc<std::sync::OnceLock<Value>> {
+        let slot = self.0.lock().expect("number card metadata").entry(doctype.to_owned()).or_default().clone();
+        slot.get_or_init(|| retry_when_busy(|| client.doctype_metadata(doctype)).unwrap_or_default());
+        slot
+    }
 }

@@ -9,7 +9,7 @@ from frappe.utils import cint, cstr, flt, nowdate, nowtime, random_string
 from erpnext.stock.doctype.stock_entry.stock_entry import make_stock_in_entry
 from erpnext.stock.get_item_details import get_conversion_factor
 
-from khitmee_ops.api import sale_posting
+from khitmee_ops.api import edge_bridge, sale_posting
 from khitmee_ops.api.invoice_series import counter_series_reservation
 
 from khitmee_ops.api.payloads import (
@@ -238,9 +238,17 @@ def _load_idempotent_document(existing, for_update=False):
 	return doc
 
 
+def _cancelled_voucher_message(doctype, name):
+	return _(
+		"The {0} {1} was cancelled. Ask a supervisor to reconcile it before accepting payment or releasing goods."
+	).format(doctype, name)
+
+
 def _load_replay_document(existing, fingerprint, key, legacy_fingerprint, sale, *, for_update=False):
 	legacy_match = _verify_replay(existing, fingerprint, key, legacy_fingerprint)
 	doc = _load_idempotent_document(existing, for_update=for_update)
+	if doc and cint(getattr(doc, "docstatus", 1)) != 1:
+		frappe.throw(_cancelled_voucher_message(doc.doctype, doc.name), frappe.ValidationError)
 	if legacy_match and doc and (sale is None or not _legacy_sale_matches(doc, sale)):
 		_throw_replay_conflict(key)
 	return doc
@@ -768,6 +776,7 @@ def submit_sale(
 	override_rate is explicitly flagged AND the user may edit selling prices.
 	"""
 	_require_logged_in()
+	edge_bridge.reject_external_voucher_dispatch()
 	override_rate = _truthy(override_rate)
 	try:
 		client_voucher_id = normalize_client_voucher_id(client_voucher_id)
@@ -1119,6 +1128,7 @@ def submit_transfer(
 	printer_type="voucher",
 ):
 	_require_logged_in()
+	edge_bridge.reject_external_voucher_dispatch()
 	frappe.has_permission("Stock Entry", ptype="create", throw=True)
 	frappe.has_permission("Stock Entry", ptype="submit", throw=True)
 

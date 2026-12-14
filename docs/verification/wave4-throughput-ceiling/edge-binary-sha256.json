@@ -1,0 +1,11 @@
+{
+  "active_link": "/srv/khitmee-w4-throughput/bin/khitmee-edge-candidate",
+  "khitmee-edge-baseline": {
+    "bytes": 8258064,
+    "sha256": "cf537b23679f0e8def7240d3b6aaca05bf8312279d8d611cff27fa40641d5f4d"
+  },
+  "khitmee-edge-candidate": {
+    "bytes": 8231648,
+    "sha256": "7ff7341e1b4231a3d98918c58aa4179d6a6daf737e0436403b3eb1f82abc21a2"
+  }
+}

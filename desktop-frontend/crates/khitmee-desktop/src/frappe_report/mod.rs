@@ -1,5 +1,11 @@
 pub mod export;
 pub mod format;
+pub(crate) mod chart;
+mod chart_selection;
+mod dashboard_actions;
+pub(crate) use chart_selection::{ChartSelection, CHART_TYPES};
+pub(crate) use dashboard_actions::{DashboardItem, CARD_FUNCTIONS};
+mod grouping;
 
 use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
 use self::format::{
@@ -7,8 +13,9 @@ use self::format::{
     value_as_f64, value_to_text,
 };
 use chrono::{Local, Months, NaiveDate};
+use grouping::GroupOptions;
 use khitmee_erp::report::{
-    ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata,
+    BuilderAggregate, BuilderGroup, ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata,
     ReportResult, ReportRow,
 };
 use khitmee_erp::ErpClient;
@@ -90,6 +97,17 @@ fn report_filter_env_overrides() -> Option<Map<String, Value>> {
         .ok()?
         .as_object()
         .cloned()
+}
+
+fn multiselect_parts(value: &str) -> (Option<Vec<String>>, String) {
+    let mut stream = serde_json::Deserializer::from_str(value).into_iter::<Vec<String>>();
+    if value.trim_start().starts_with('[') {
+        if let Some(Ok(selected)) = stream.next() {
+            let rest = value[stream.byte_offset()..].trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+            return (Some(selected), rest.trim().to_owned());
+        }
+    }
+    (None, value.rsplit(',').next().unwrap_or_default().trim().to_owned())
 }
 
 fn apply_report_filter_overrides(filters: &mut [FilterState], overrides: &Map<String, Value>) {
@@ -204,6 +222,8 @@ pub struct ReportViewState {
     pub mode: ReportMode,
     pub filters: Vec<FilterState>,
     pub result: Option<ReportResult>,
+    result_filters: Value,
+    synchronous_prepared_result: bool,
     pub sort_column: Option<usize>,
     pub sort_ascending: bool,
     pub default_currency: String,
@@ -225,6 +245,8 @@ impl Default for ReportViewState {
             mode: ReportMode::QueryOrScript,
             filters: Vec::new(),
             result: None,
+            result_filters: Value::Null,
+            synchronous_prepared_result: false,
             sort_column: None,
             sort_ascending: true,
             default_currency: "MMK".to_owned(),
@@ -242,6 +264,9 @@ impl Default for ReportViewState {
 pub struct ReportController {
     state: ReportViewState,
     builder_metadata: Option<Value>,
+    builder_group_options: GroupOptions,
+    chart_selection: Option<ChartSelection>,
+    builder_group_dirty: bool,
 }
 
 impl ReportController {
@@ -264,11 +289,20 @@ impl ReportController {
                 ..ReportViewState::default()
             },
             builder_metadata: None,
+            builder_group_options: GroupOptions::default(),
+            chart_selection: None,
+            builder_group_dirty: false,
         }
     }
 
     pub fn state(&self) -> &ReportViewState {
         &self.state
+    }
+
+    pub(crate) fn chart_plot(&self) -> crate::ReportChartPlot {
+        self.state.result.as_ref().and_then(|result| result.chart.as_ref())
+            .filter(|chart| !chart.labels.is_empty() && !chart.datasets.is_empty())
+            .map_or_else(Default::default, chart::project)
     }
 
     pub fn state_mut(&mut self) -> &mut ReportViewState {
@@ -316,6 +350,9 @@ impl ReportController {
 
     pub(crate) fn begin_route_load(&mut self, name: String, builder: bool) {
         self.builder_metadata = None;
+        self.builder_group_options = GroupOptions::default();
+        self.chart_selection = None;
+        self.builder_group_dirty = false;
         self.state = ReportViewState {
             report_name: name,
             report_type: if builder { "Report Builder" } else { "Query Report" }.into(),
@@ -329,6 +366,9 @@ impl ReportController {
     pub(crate) fn for_run(&self) -> Self {
         Self {
             builder_metadata: self.builder_metadata.clone(),
+            builder_group_options: self.builder_group_options.clone(),
+            chart_selection: None,
+            builder_group_dirty: self.builder_group_dirty,
             state: ReportViewState {
                 report_name: self.state.report_name.clone(),
                 report_type: self.state.report_type.clone(),
@@ -351,7 +391,10 @@ impl ReportController {
             }
             self.state.builder_has_more = run.state.builder_has_more;
             self.apply_report_result(result);
+            self.state.result_filters = run.state.result_filters;
+            self.state.synchronous_prepared_result = run.state.synchronous_prepared_result;
         }
+        self.builder_group_dirty = run.builder_group_dirty;
         self.state.is_loading = false;
         self.state.error_message = run.state.error_message;
         self.state.status_message = run.state.status_message;
@@ -375,6 +418,25 @@ impl ReportController {
         report_name: &str,
         route_filters: &Map<String, Value>,
     ) -> Result<(), String> {
+        self.load_query_report(client, report_name, route_filters, false)
+    }
+
+    pub(crate) fn open_query_report_from_chart(
+        &mut self,
+        client: &ErpClient,
+        report_name: &str,
+        route_filters: &Map<String, Value>,
+    ) -> Result<(), String> {
+        self.load_query_report(client, report_name, route_filters, true)
+    }
+
+    fn load_query_report(
+        &mut self,
+        client: &ErpClient,
+        report_name: &str,
+        route_filters: &Map<String, Value>,
+        chart_source: bool,
+    ) -> Result<(), String> {
         self.state.is_loading = true;
         self.state.error_message = None;
         self.state.status_message = None;
@@ -396,7 +458,19 @@ impl ReportController {
             apply_report_filter_overrides(&mut self.state.filters, overrides);
         }
 
-        apply_report_filter_overrides(&mut self.state.filters, route_filters);
+        let mut filters = route_filters.clone();
+        if chart_source {
+            for filter in &self.state.filters {
+                let def = &filter.def;
+                let has_saved_date = filters.get(&def.fieldname)
+                    .is_some_and(|value| !value.is_null() && value.as_str() != Some(""));
+                if matches!(def.fieldtype.as_str(), "Date" | "DateRange") && !def.default_value.is_empty()
+                    && (def.mandatory || has_saved_date) {
+                    filters.remove(&def.fieldname);
+                }
+            }
+        }
+        apply_report_filter_overrides(&mut self.state.filters, &filters);
         if self.wait_for_required_filters() {
             return Ok(());
         }
@@ -406,7 +480,8 @@ impl ReportController {
             return Ok(());
         }
 
-        self.run_active_report(client, true)
+        self.run_active_report(client, route_filters.get("ignore_prepared_report")
+            .map_or(!chart_source, |value| crate::frappe_core::boot::frappe_boolish(Some(value))))
     }
 
     /// Configures Report Builder mode and executes the query via `frappe.desk.reportview.get`.
@@ -424,6 +499,7 @@ impl ReportController {
         self.state.report_type = "Report Builder".to_owned();
         self.state.ref_doctype = request.doctype.clone();
         self.state.mode = ReportMode::ReportBuilder(request);
+        self.builder_group_dirty = false;
         self.state.filters.clear();
         self.state.result = None;
         self.state.sort_column = None;
@@ -433,7 +509,7 @@ impl ReportController {
         self.builder_metadata = None;
     }
 
-    pub fn set_builder_columns(&mut self, fields: Vec<String>, metadata: Value, settings: Option<&Value>) {
+    pub fn set_builder_columns(&mut self, fields: Vec<String>, metadata: Value, bundle: &Value, settings: Option<&Value>) {
         if let ReportMode::ReportBuilder(request) = &mut self.state.mode {
             let settings = settings.unwrap_or(&Value::Null);
             request.fields = settings["fields"].as_array().map(|saved| saved.iter().filter_map(|row| {
@@ -482,7 +558,7 @@ impl ReportController {
                         .iter().find(|field| field["fieldname"].as_str() == Some(&fieldname))
                         .and_then(|field| field["options"].as_str()).unwrap_or_default().to_owned();
                     let default_value = request.filters.as_array().into_iter().flatten()
-                        .find(|row| row[1].as_str() == Some(&fieldname) && row[2].as_str() == Some("="))
+                        .find(|row| row[0] == request.doctype && row[1] == fieldname && row[2] == "=")
                         .map(|row| value_to_text(&row[3])).unwrap_or_default();
                     FilterState::from_def(ReportFilterDef {
                         wildcard_filter: matches!(fieldtype.as_str(), "Data" | "Small Text" | "Text"),
@@ -491,18 +567,95 @@ impl ReportController {
                         fieldname, label, fieldtype, options, default_value, mandatory: false,
                     })
                 }).collect();
+            self.builder_group_options = GroupOptions::new(&request.doctype, &metadata, bundle);
+            request.group_by = self.builder_group_options.saved(&request.doctype, &settings["group_by"]);
             self.builder_metadata = Some(metadata);
         }
     }
 
+    pub(crate) fn apply_builder_group_url(&mut self, raw: &str) {
+        let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return };
+        if raw.is_empty() {
+            request.group_by = None;
+            return;
+        }
+        let Ok((field, source, function)) = serde_json::from_str::<(String, Option<String>, String)>(raw) else { return };
+        let settings = json!({"group_by": field, "aggregate_on": source, "aggregate_function": function});
+        if let Some(group) = self.builder_group_options.saved(&request.doctype, &settings) {
+            if request.group_by.as_ref() != Some(&group) {
+                request.group_by = Some(group);
+                self.builder_group_dirty = true;
+            }
+        }
+    }
+
+    pub(crate) fn builder_search_options(&self) -> Option<Vec<(String, String)>> {
+        let ReportMode::ReportBuilder(request) = &self.state.mode else { return None };
+        let mut options = request.filters.as_array().into_iter().flatten().filter_map(|row| {
+            let [doctype, field, operator, value, ..] = row.as_array()?.as_slice() else { return None };
+            let (doctype, field) = (doctype.as_str()?, field.as_str()?);
+            let key = if doctype == request.doctype { field.to_owned() } else { format!("{doctype}.{field}") };
+            let value = if operator == "=" {
+                let text = value_to_text(value);
+                if serde_json::from_str::<Vec<Value>>(&text).is_ok() {
+                    json!(["=", text]).to_string()
+                } else {
+                    text
+                }
+            } else {
+                json!([operator, value]).to_string()
+            };
+            Some((key, value))
+        }).collect::<Vec<_>>();
+        let grouping = request.group_by.as_ref().map_or_else(String::new, |group| {
+            json!(grouping::setting_values(group)).to_string()
+        });
+        options.push(("_group_by".into(), grouping));
+        Some(options)
+    }
+
+    pub(crate) fn save_builder_group(&mut self, client: &ErpClient) {
+        let ReportMode::ReportBuilder(request) = &self.state.mode else { return };
+        if !self.builder_group_dirty || client.username() == "Guest" { return; }
+        let group = request.group_by.as_ref().map_or(Value::Null, |group| {
+            let (field, source, function) = grouping::setting_values(group);
+            json!({"group_by": field, "aggregate_on": source, "aggregate_function": function})
+        });
+        let save = || {
+            let settings = client.get_user_settings(&request.doctype)?;
+            let mut view = settings.get("Report").and_then(Value::as_object).cloned().unwrap_or_default();
+            if view.get("group_by").unwrap_or(&Value::Null) != &group {
+                view.insert("group_by".into(), group.clone());
+                client.save_user_settings(&request.doctype, &Map::from_iter([
+                    ("Report".to_owned(), Value::Object(view)),
+                ]))?;
+            }
+            Ok(())
+        };
+        match khitmee_erp::views::retry_when_busy(save) {
+            Ok(()) => self.builder_group_dirty = false,
+            Err(error) => self.state.status_message = Some(format!("Could not save report grouping: {error}")),
+        }
+    }
+
+    pub(crate) fn builder_group_is_dirty(&self) -> bool {
+        self.builder_group_dirty
+    }
+
     pub(crate) fn builder_page(&self) -> Option<(usize, bool, bool)> {
         let ReportMode::ReportBuilder(request) = &self.state.mode else { return None };
-        let ascending = request.order_by.as_deref().is_some_and(|order| order.ends_with(" asc"));
+        let ascending = request.group_by.is_none()
+            && request.order_by.as_deref().is_some_and(|order| order.ends_with(" asc"));
         Some((request.page_length, ascending, self.state.builder_has_more))
     }
 
     pub(crate) fn builder_sort_label(&self) -> String {
         let ReportMode::ReportBuilder(request) = &self.state.mode else { return String::new() };
+        if request.group_by.is_some() {
+            return self.state.result.as_ref().and_then(|result| result.columns.iter()
+                .find(|column| column.fieldname == "_aggregate_column"))
+                .map_or_else(|| "Aggregate".into(), |column| column.label.clone());
+        }
         let field = request.order_by.as_deref().and_then(|order| order.rsplit_once(' ').map(|(field, _)| field))
             .unwrap_or("creation").rsplit('.').next().unwrap_or("creation").trim_matches('`');
         match field {
@@ -523,12 +676,57 @@ impl ReportController {
         }
     }
 
-    pub(crate) fn set_builder_group(&mut self, field: &str) -> bool {
+    pub(crate) fn builder_group_controls(&self) -> crate::ReportGroupingControls {
+        let ReportMode::ReportBuilder(request) = &self.state.mode else { return Default::default() };
+        let options = &self.builder_group_options;
+        let fields = GroupOptions::labels(&options.fields, &request.doctype);
+        let numbers = GroupOptions::labels(&options.numbers, &request.doctype);
+        let (field, function, number) = request.group_by.as_ref().map_or((-1, 0, -1), |group| {
+            let field = options.fields.iter().position(|option| option.field == group.field)
+                .map_or(-1, |index| index as i32);
+            let (function, source) = match &group.aggregate {
+                BuilderAggregate::Count => (0, None),
+                BuilderAggregate::Sum(field) => (1, Some(field)),
+                BuilderAggregate::Average(field) => (2, Some(field)),
+            };
+            let number = options.numbers.iter().position(|option| Some(&option.field) == source)
+                .map_or(-1, |index| index as i32);
+            (field, function, number)
+        });
+        crate::ReportGroupingControls {
+            fields: crate::frappe_core::state::slint_model(fields.into_iter().map(Into::into).collect()),
+            numbers: crate::frappe_core::state::slint_model(numbers.into_iter().map(Into::into).collect()),
+            field, function, number,
+        }
+    }
+
+    pub(crate) fn set_builder_group(&mut self, field: i32, function: i32, number: i32) -> bool {
         let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return false };
-        if !field.is_empty() && !self.state.filters.iter().any(|filter| filter.def.fieldname == field) {
+        let mut group = None;
+        if let Some(option) = self.builder_group_options.fields.get(field as usize) {
+            let field = option.field.clone();
+            let aggregate = match function {
+                0 => BuilderAggregate::Count,
+                1 | 2 => {
+                    let Some(source) = self.builder_group_options.numbers.get(number as usize) else { return false };
+                    if source.field.doctype != request.doctype && source.field.doctype != field.doctype {
+                        self.state.error_message = Some("Parent-to-child or child-to-different-child grouping is not allowed.".into());
+                        return false;
+                    }
+                    if function == 1 { BuilderAggregate::Sum(source.field.clone()) }
+                    else { BuilderAggregate::Average(source.field.clone()) }
+                }
+                _ => return false,
+            };
+            group = Some(BuilderGroup { field, aggregate });
+        }
+        if request.group_by == group {
             return false;
         }
-        request.group_by = (!field.is_empty()).then(|| field.to_owned());
+        request.group_by = group;
+        self.builder_group_dirty = true;
+        request.start = 0;
+        self.state.sort_column = None;
         true
     }
 
@@ -540,6 +738,7 @@ impl ReportController {
             }
             request.page_length = size;
         } else {
+            if request.group_by.is_some() { return false; }
             let Some(order) = request.order_by.as_mut() else { return false };
             let (field, direction) = order.rsplit_once(' ').unwrap_or((order, "desc"));
             *order = format!("{field} {}", if direction.eq_ignore_ascii_case("desc") { "asc" } else { "desc" });
@@ -562,7 +761,7 @@ impl ReportController {
         let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return };
         let Some(filter) = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname) else { return };
         let Some(rows) = request.filters.as_array_mut() else { return };
-        rows.retain(|row| row[1].as_str() != Some(fieldname));
+        rows.retain(|row| row[0] != request.doctype || row[1] != fieldname);
         let value = filter.value.trim();
         if !value.is_empty() {
             let (operator, value) = if filter.def.wildcard_filter {
@@ -580,13 +779,15 @@ impl ReportController {
     pub fn set_filter_value(&mut self, fieldname: &str, value: impl Into<String>) {
         let value = value.into();
         if let ReportMode::ReportBuilder(request) = &mut self.state.mode {
-            if !self.state.filters.iter().any(|filter| filter.def.fieldname == fieldname)
-                && request.fields.iter().any(|field| field == fieldname)
+            let child_filter = builder_child_filter_key(request, fieldname);
+            if child_filter.is_some() || (!self.state.filters.iter().any(|filter| filter.def.fieldname == fieldname)
+                && request.fields.iter().any(|field| field == fieldname))
             {
+                let (doctype, field) = child_filter.unwrap_or((&request.doctype, fieldname));
                 if let Some(rows) = request.filters.as_array_mut() {
-                    rows.retain(|row| row[1].as_str() != Some(fieldname));
+                    rows.retain(|row| row[0] != doctype || row[1] != field);
                     if !value.trim().is_empty() {
-                        rows.push(json!([request.doctype, fieldname, "like", format!("%{}%", value.trim())]));
+                        rows.push(json!([doctype, field, "like", format!("%{}%", value.trim())]));
                     }
                 }
                 return;
@@ -668,7 +869,9 @@ impl ReportController {
             if filter.def.fieldtype == "Check" {
                 map.insert(filter.def.fieldname.clone(), json!(if filter.checked { 1 } else { 0 }));
             } else if matches!(filter.def.fieldtype.as_str(), "MultiSelect" | "MultiSelectList") {
-                let values = filter.value.split(',').map(str::trim).filter(|value| !value.is_empty()).collect::<Vec<_>>();
+                let values = serde_json::from_str::<Vec<String>>(&filter.value).unwrap_or_else(|_| {
+                    filter.value.split(',').map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned).collect()
+                });
                 if !values.is_empty() {
                     map.insert(filter.def.fieldname.clone(), json!(values));
                 }
@@ -711,6 +914,8 @@ impl ReportController {
                     self.state.builder_has_more = result.rows.len() >= request.page_length;
                 }
                 self.apply_report_result(result);
+                self.state.synchronous_prepared_result = self.state.prepared_report
+                    && ignore_prepared_report && matches!(self.state.mode, ReportMode::QueryOrScript);
                 Ok(())
             }
             Err(err) => {
@@ -733,12 +938,21 @@ impl ReportController {
 
     /// Stores a `ReportResult` directly in state (re-applying active sort if any).
     pub fn apply_report_result(&mut self, mut result: ReportResult) {
-        if matches!(self.state.mode, ReportMode::ReportBuilder(_)) {
-            apply_builder_metadata(&mut result, self.builder_metadata.as_ref());
+        if result.chart.is_none() {
+            result.chart = self.chart_selection.as_ref().and_then(|selection| selection.chart(&result));
+        }
+        if let ReportMode::ReportBuilder(request) = &self.state.mode {
+            if let Some(group) = &request.group_by {
+                self.builder_group_options.apply_columns(group, &mut result.columns);
+            } else {
+                apply_builder_metadata(&mut result, self.builder_metadata.as_ref());
+            }
         }
         self.state.report_name = result.report_name.clone();
         self.state.status_message = result.message.clone();
         self.state.error_message = None;
+        self.state.result_filters = self.filters_json();
+        self.state.synchronous_prepared_result = false;
         self.state.result = Some(result);
         if let Some(col_idx) = self.state.sort_column {
             self.sort_rows_in_place(col_idx, self.state.sort_ascending);
@@ -866,9 +1080,9 @@ impl ReportController {
             return None;
         }
         let query = if filter.def.fieldtype == "MultiSelectList" {
-            filter.value.rsplit(',').next().unwrap_or_default()
+            multiselect_parts(&filter.value).1
         } else {
-            &filter.value
+            filter.value.clone()
         };
         let filters: Map<String, Value> = filter.def.link_search_filters.iter().filter_map(|condition| {
             let dependency = self.state.filters.iter()
@@ -886,11 +1100,17 @@ impl ReportController {
     pub(crate) fn choose_filter_link(&mut self, fieldname: &str, selected: &str) {
         let Some(filter) = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname) else { return };
         let value = if filter.def.fieldtype == "MultiSelectList" {
-            let mut values = filter.value.split(',').map(str::trim).collect::<Vec<_>>();
-            values.pop();
-            values.retain(|value| !value.is_empty() && *value != selected);
-            values.push(selected);
-            values.join(", ")
+            if let (Some(mut values), _) = multiselect_parts(&filter.value) {
+                values.retain(|value| value != selected);
+                values.push(selected.to_owned());
+                serde_json::to_string(&values).unwrap_or_default()
+            } else {
+                let mut values = filter.value.split(',').map(str::trim).collect::<Vec<_>>();
+                values.pop();
+                values.retain(|value| !value.is_empty() && *value != selected);
+                values.push(selected);
+                values.join(", ")
+            }
         } else {
             selected.to_owned()
         };
@@ -990,8 +1210,9 @@ impl ReportController {
 
     fn builder_filter_value(&self, field: &str) -> String {
         let ReportMode::ReportBuilder(request) = &self.state.mode else { return String::new() };
+        let (doctype, field) = builder_child_filter_key(request, field).unwrap_or((&request.doctype, field));
         request.filters.as_array().into_iter().flatten()
-            .find(|row| row[1].as_str() == Some(field))
+            .find(|row| row[0] == doctype && row[1] == field)
             .map(|row| {
                 let value = value_to_text(&row[3]);
                 if row[2] == "like" { value.trim_matches('%').to_owned() } else { value }
@@ -1079,6 +1300,12 @@ fn apply_builder_metadata(result: &mut ReportResult, metadata: Option<&Value>) {
             }
         }
     }
+}
+
+fn builder_child_filter_key<'a>(request: &ReportBuilderRequest, column: &'a str) -> Option<(&'a str, &'a str)> {
+    let group = request.group_by.as_ref()?;
+    let (doctype, field) = column.split_once(':')?;
+    (group.field.doctype == doctype && group.field.fieldname == field).then_some((doctype, field))
 }
 
 fn project_explicit_total_row(
@@ -1272,6 +1499,29 @@ mod tests {
         assert_eq!(filters[0].value, "2026-11-26");
         assert!(filters[1].checked);
         assert_eq!(filters[1].value, "1");
+    }
+
+    #[test]
+    fn chart_multiselect_override_stays_editable_in_the_filter_picker() {
+        let mut ctrl = ReportController::new("MMK");
+        ctrl.state.filters = vec![FilterState::from_def(ReportFilterDef {
+            fieldname: "warehouse".to_owned(),
+            label: "Warehouse".to_owned(),
+            fieldtype: "MultiSelectList".to_owned(),
+            options: "Warehouse".to_owned(),
+            default_value: String::new(),
+            mandatory: false,
+            wildcard_filter: false,
+            hidden: false,
+            link_search_filters: Vec::new(),
+        })];
+        let overrides = json!({"warehouse": ["Warehouse A", "Store, North"]});
+        apply_report_filter_overrides(&mut ctrl.state.filters, overrides.as_object().unwrap());
+        ctrl.state.filters[0].value.push_str(", Ware");
+        assert_eq!(ctrl.filter_link_search("warehouse").unwrap().1, "Ware");
+        ctrl.choose_filter_link("warehouse", "Warehouse C");
+        assert_eq!(serde_json::from_str::<Vec<String>>(&ctrl.state.filters[0].value).unwrap(),
+            ["Warehouse A", "Store, North", "Warehouse C"]);
     }
 
     #[test]

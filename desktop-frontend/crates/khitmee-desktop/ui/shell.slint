@@ -53,7 +53,7 @@ export component AppShell inherits FocusScope {
     in property <[DeskSidebarModule]> desk-sidebar-dock;
     in property <[DeskSidebarModule]> desk-sidebar-apps;
     callback desk-sidebar-app-selected(string);
-    callback desk-sidebar-module-selected(string);
+    callback desk-sidebar-module-selected(string, string, string);
     callback desk-sidebar-row-selected(int, bool);
     in property <string> user-initial: "A";
     in property <string> user-name: "Administrator";
@@ -120,7 +120,7 @@ export component AppShell inherits FocusScope {
         search => { root.open-awesomebar(); }
         logout => { root.logout(); }
         toggle-dark => { root.toggle-dark-mode(); }
-        module-selected(name) => { root.desk-sidebar-module-selected(name); }
+        module-selected(name, link-type, link-to) => { root.desk-sidebar-module-selected(name, link-type, link-to); }
         row-selected(index, expanded) => { root.desk-sidebar-row-selected(index, expanded); }
     }
 

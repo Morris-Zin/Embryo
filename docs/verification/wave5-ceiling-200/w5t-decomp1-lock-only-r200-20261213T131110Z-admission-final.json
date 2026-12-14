@@ -1,0 +1,1 @@
+{"python-report": {"admitted_total": 0, "avg_wait_ms": 0.0, "max_waiters": 1, "permits": 1, "queue_full_total": 0, "queue_timeout_ms": 30000, "queue_timeout_total": 0, "waiting": 0}, "python-stock-write": {"admitted_total": 0, "avg_wait_ms": 0.0, "max_waiters": 8, "permits": 0, "queue_full_total": 0, "queue_timeout_ms": 30000, "queue_timeout_total": 0, "waiting": 0}}

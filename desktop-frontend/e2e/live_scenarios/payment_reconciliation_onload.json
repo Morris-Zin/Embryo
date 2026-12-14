@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "payment_reconciliation_onload",
+  "steps": [
+    "open_route /app/payment-reconciliation/Payment%20Reconciliation",
+    "route_is /app/payment-reconciliation/Payment%20Reconciliation",
+    "control_shown Company",
+    "control_shown Party Type",
+    {"assert": "control_shown", "value": "Get Unreconciled Entries", "present": false}
+  ]
+}

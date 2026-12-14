@@ -1,0 +1,8 @@
+teardown_start=2026-12-12T10:07:12Z
+compose_before=khitmee-w2-throughput-backend-1 khitmee-w2-throughput-db-1 khitmee-w2-throughput-frontend-1 khitmee-w2-throughput-khitmee-edge-1 khitmee-w2-throughput-redis-cache-1 khitmee-w2-throughput-redis-queue-1 
+compose_after=
+lockpid=775825
+lock_probe=free
+lock_processes=
+orphan_sleep=
+teardown_end=2026-12-12T10:07:34Z

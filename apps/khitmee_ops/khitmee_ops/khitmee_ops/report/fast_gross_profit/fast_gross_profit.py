@@ -1629,6 +1629,13 @@ def execute(filters=None):
 	validate_date_range(filters)
 	filters.currency = frappe.get_cached_value("Company", filters.company, "default_currency")
 
+	from khitmee_ops.api import edge_bridge
+
+	if edge_bridge.edge_enabled_for("gp"):
+		edge_result = edge_bridge.dispatch_fast_gross_profit(frappe, dict(filters))
+		if edge_result is not None:
+			return edge_result
+
 	from khitmee_ops.profit_summary import query_profit
 
 	result = query_profit(filters)

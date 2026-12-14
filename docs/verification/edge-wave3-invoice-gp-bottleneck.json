@@ -1,0 +1,249 @@
+{
+  "schema": "edge-wave3-invoice-gp-bottleneck-v1",
+  "created_utc": "2026-12-12T16:38:42.425413+00:00",
+  "branch": "t3/w3-invoice-gp",
+  "baseline_commit": "7966264e",
+  "evidence_commit": "80c66928",
+  "objective_metric": "reliable completion and memory fit of invoice-grouped Gross Profit report traffic on the 2 vCPU / 2 GiB ERPNext stack",
+  "target_shapes": {
+    "primary": [
+      "fastgp_invoice_1d_shop1_ret0",
+      "fastgp_invoice_1d_shop1_ret1"
+    ],
+    "definition": "Fast Gross Profit with group_by=Invoice and no invoice_page; ret0/ret1 vary include_returned_invoices",
+    "scaling_control": "fastgp_invoice_30d_shop1_ret1",
+    "paginated_control": "fastgp_invoice_1d_shop1_page1_ret1_control"
+  },
+  "commands": [
+    "flock /tmp/khitmee-wave2-heavy.lock python3 tools/khitmee_w3_phase1_probe.py --samples 7 --memory-samples 3 --warmups 1 --json-out /tmp/khitmee-w3-phase1-python-cost.json",
+    "single-shot authenticated Fast Gross Profit requests through shared perf Edge http://127.0.0.1:18088, using tools/report_delivery_probe.py transport helpers and /mnt/e/Khitmee-ERPNext/perf-suite/docker/.env credentials"
+  ],
+  "measurement_environment": {
+    "project": "khitmee-perf",
+    "site": "bench-loadtest.localhost",
+    "probe_mode": "isolated ephemeral frappe/erpnext:v16.60.0 sidecar, read-only report execution, 768 MiB container memory limit, branch apps/khitmee_ops bind-mounted ahead of the image copy",
+    "edge_bridge": "KHITMEE_EDGE_URL explicitly cleared in the probe worker and sidecar so frappe.desk.query_report.run exercised the Python path",
+    "database": "shared khitmee-perf MariaDB; no writes intended or required",
+    "samples_per_case": 7,
+    "memory_samples_per_case": 3,
+    "warmups_per_worker": 1
+  },
+  "fallback_cause": {
+    "direct_cause": "invoice_page is absent",
+    "rust_evidence": "backend-rust/crates/khitmee-profit/src/invoice_detail.rs parse_invoice_filters(require_page=true) returns FallbackReason::UnsupportedEndpoint when parse_invoice_page(map.get(\"invoice_page\")) is None",
+    "router_evidence": "backend-rust/crates/khitmee-profit/src/lib.rs routes group_by=Invoice query-report requests only to invoice_detail::run_invoice_detail_page",
+    "python_path": "apps/khitmee_ops/khitmee_ops/profit_summary/query.py::_run_detail treats missing invoice_page as the full unpaginated detail path: preflight_detail_input_rows, evaluate_work_budget, then run_detail_gross_profit",
+    "paginated_control": "the same one-day shape with invoice_page=1 is already served by handler=rust"
+  },
+  "live_edge_dispatch": {
+    "fastgp_invoice_1d_shop1_ret0": {
+      "status": 200,
+      "rows": 71,
+      "total_ms_single_request": 175.035852,
+      "payload_bytes": 38420,
+      "edge_handler": "fallback",
+      "fallback_reason": "unsupported_endpoint"
+    },
+    "fastgp_invoice_1d_shop1_ret1": {
+      "status": 200,
+      "rows": 71,
+      "total_ms_single_request": 35.273674,
+      "payload_bytes": 38420,
+      "edge_handler": "fallback",
+      "fallback_reason": "unsupported_endpoint"
+    },
+    "fastgp_invoice_1d_shop1_page1_ret1_control": {
+      "status": 200,
+      "rows": 50,
+      "total_ms_single_request": 7.10963,
+      "payload_bytes": 27845,
+      "edge_handler": "rust",
+      "fallback_reason": null
+    }
+  },
+  "python_cost": {
+    "fastgp_invoice_1d_shop1_ret0": {
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD",
+        "group_by": "Invoice",
+        "include_returned_invoices": 0
+      },
+      "target": true,
+      "status": "ok",
+      "rows": 71,
+      "serialized_bytes_p50": 47126,
+      "latency_total_ms": {
+        "n": 7,
+        "min": 28.757,
+        "p50": 30.522,
+        "p95": 32.221,
+        "max": 32.377,
+        "mean": 30.551
+      },
+      "latency_run_ms_p50": 30.136,
+      "latency_serialize_ms_p50": 0.388,
+      "python_tracemalloc_peak_mib_p50": 0.223,
+      "cold_first_iteration": {
+        "total_ms": 2372.391,
+        "vmrss_delta_mib": 55.676,
+        "vmhwm_delta_mib": 55.477,
+        "vmrss_after_gc_mib": 111.008
+      },
+      "sample_vmhwm_max_mib": 111.039,
+      "memory_iteration_vmhwm_max_mib": 111.039,
+      "memory_iteration_vmrss_max_mib": 111.039
+    },
+    "fastgp_invoice_1d_shop1_ret1": {
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD",
+        "group_by": "Invoice",
+        "include_returned_invoices": 1
+      },
+      "target": true,
+      "status": "ok",
+      "rows": 71,
+      "serialized_bytes_p50": 47126,
+      "latency_total_ms": {
+        "n": 7,
+        "min": 33.378,
+        "p50": 36.381,
+        "p95": 37.504,
+        "max": 37.745,
+        "mean": 35.838
+      },
+      "latency_run_ms_p50": 35.937,
+      "latency_serialize_ms_p50": 0.444,
+      "python_tracemalloc_peak_mib_p50": 0.223,
+      "cold_first_iteration": {
+        "total_ms": 931.812,
+        "vmrss_delta_mib": 49.875,
+        "vmhwm_delta_mib": 49.668,
+        "vmrss_after_gc_mib": 104.734
+      },
+      "sample_vmhwm_max_mib": 104.758,
+      "memory_iteration_vmhwm_max_mib": 104.758,
+      "memory_iteration_vmrss_max_mib": 104.758
+    },
+    "fastgp_invoice_30d_shop1_ret1": {
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD",
+        "group_by": "Invoice",
+        "include_returned_invoices": 1
+      },
+      "target": false,
+      "status": "ok",
+      "rows": 24554,
+      "serialized_bytes_p50": 16127035,
+      "latency_total_ms": {
+        "n": 7,
+        "min": 9091.949,
+        "p50": 9209.986,
+        "p95": 9258.904,
+        "max": 9260.48,
+        "mean": 9192.216
+      },
+      "latency_run_ms_p50": 9081.695,
+      "latency_serialize_ms_p50": 132.341,
+      "python_tracemalloc_peak_mib_p50": 64.684,
+      "cold_first_iteration": {
+        "total_ms": 9973.113,
+        "vmrss_delta_mib": 127.102,
+        "vmhwm_delta_mib": 126.816,
+        "vmrss_after_gc_mib": 166.543
+      },
+      "sample_vmhwm_max_mib": 196.84,
+      "memory_iteration_vmhwm_max_mib": 264.363,
+      "memory_iteration_vmrss_max_mib": 264.363
+    },
+    "fastgp_invoice_1d_shop1_page1_ret1_control": {
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD",
+        "group_by": "Invoice",
+        "include_returned_invoices": 1,
+        "invoice_page": 1
+      },
+      "target": false,
+      "status": "ok",
+      "rows": 50,
+      "serialized_bytes_p50": 34253,
+      "latency_total_ms": {
+        "n": 7,
+        "min": 21.744,
+        "p50": 22.361,
+        "p95": 22.954,
+        "max": 22.962,
+        "mean": 22.359
+      },
+      "latency_run_ms_p50": 22.053,
+      "latency_serialize_ms_p50": 0.294,
+      "python_tracemalloc_peak_mib_p50": 0.276,
+      "cold_first_iteration": {
+        "total_ms": 1498.357,
+        "vmrss_delta_mib": 49.699,
+        "vmhwm_delta_mib": 49.023,
+        "vmrss_after_gc_mib": 104.316
+      },
+      "sample_vmhwm_max_mib": 104.344,
+      "memory_iteration_vmhwm_max_mib": 104.352,
+      "memory_iteration_vmrss_max_mib": 104.352
+    }
+  },
+  "scaling_evidence": {
+    "measured_30d": "24,554 output rows and about 16.1 MiB serialized JSON cost p50 9.210 s in process; the isolated worker reached 264.363 MiB RSS/VmHWM during memory-traced runs, above the 256 MiB Gunicorn worker cgroup budget",
+    "existing_offline_fixture": "perf-suite/offload/benchmark-evidence/mariadb-1189-vs-11810-20261128 fastgp-invoice-scaling.json previously showed scoped Python detail cost rising from roughly 55 ms at 382 rows to roughly 305 ms at 3,741 rows and 7.4 s at 37,489 rows"
+  },
+  "manager_frequency": {
+    "browser_default": "the Fast Gross Profit browser filter definition defaults invoice_page to 1 whenever group_by=Invoice, so ordinary browser report use is paginated",
+    "objective_workload_frequency": "the wave-2 2 GiB acceptance workload deliberately models manager/API unpaginated report consumers: PYTHON_REPORT_WORKLOAD in tools/edge_memory_probe.py submits Gross Profit group_by=Invoice without invoice_page in a closed loop",
+    "wave2_baseline_gp_invoice_attempts_median_per_run": 14.5,
+    "wave2_baseline_stock_balance_attempts_median_per_run": 14.5,
+    "wave2_baseline_gp_invoice_share_of_python_report_stream_percent": 50.0,
+    "wave2_baseline_python_report_status_counts_merged": [
+      {
+        "admission_rejection": "upstream_or_success",
+        "count": 58,
+        "ok": false,
+        "status": "502"
+      }
+    ],
+    "scope_limit": "no production analytics were available; this frequency is measured in the objective acceptance workload, not claimed as browser-user frequency"
+  },
+  "wave2_memory_context": {
+    "backend_rss_peak_mib_median": 284.508,
+    "backend_oom_kill_count_median": 15.5,
+    "edge_rss_peak_mib_median": 54.142,
+    "db_rss_peak_mib_median": 302.144,
+    "admission_counter_note": "admitted_total deltas include the two serial warmup report admissions in each run; queue-timeout deltas do not. Measurement-period upstream admissions are represented by the upstream 502 report rows."
+  },
+  "materiality_decision": {
+    "decision": "material",
+    "gate": "target accounts for at least 15 percent of the measured objective-metric stream or projects at least 10 percent improvement",
+    "measured_share_percent": 50.0,
+    "threshold_percent": 15,
+    "rationale": "In the wave-2 objective memory/reliability workload, unpaginated invoice-grouped Gross Profit and Stock Balance each had median 14.5 attempts per baseline run, so the invoice target is half of the Python fallback report stream. All 58 merged measurement-period Python report rows were upstream/status 502 failures. Removing the invoice half is therefore directly material to report completion and Python worker memory pressure even before latency is considered.",
+    "latency_context_not_gate": "The native paginated control completed a single HTTP request in 7.110 ms versus 35.274 ms for the warm unpaginated ret1 fallback, while in-process Python medians were 22.361 ms for paginated Python and 30.522/36.381 ms for the unpaginated targets. These are different row counts and are corroborating context, not the materiality proof."
+  },
+  "measurement_limits": [
+    "tracemalloc bytes are Python allocation peaks only and exclude allocator fragmentation, mysqlclient native buffers, and framework baseline memory; RSS/VmHWM values are therefore also reported",
+    "small one-day reports leave little steady-state RSS delta because the first warm-up already raised the interpreter/framework high-water mark",
+    "the ret0 live-edge request was the first authenticated report in its process and includes cold cost; use the in-process medians for target latency comparisons",
+    "the exact manager/browser share outside the benchmark cannot be inferred from this repository alone"
+  ],
+  "raw_evidence_files": [
+    "docs/verification/edge-wave3-invoice-gp-python-cost-raw.json",
+    "docs/verification/edge-wave3-invoice-gp-edge-fallback-raw.json",
+    "docs/verification/edge-wave2-peak-ram-phase2-receipt.json"
+  ]
+}

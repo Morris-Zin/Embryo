@@ -1,0 +1,400 @@
+{
+  "w4t-screen2-r120-20261213T043148Z": {
+    "events": 7724,
+    "python_write_count": 120,
+    "python_write_overlap_count": 32,
+    "python_write_active_at_start_hist": {
+      "0": 97,
+      "1": 20,
+      "2": 3
+    },
+    "sale10_with_python_write_active_at_start": {
+      "count": 203,
+      "duration_ms": {
+        "n": 203,
+        "mean": 233.611,
+        "p50": 94,
+        "p95": 600,
+        "max": 1154
+      },
+      "slow_ge500": 23,
+      "slow_ge1500": 0
+    },
+    "sale10_without_python_write_active_at_start": {
+      "count": 518,
+      "duration_ms": {
+        "n": 518,
+        "mean": 78.768,
+        "p50": 72,
+        "p95": 98,
+        "max": 1388
+      },
+      "slow_ge500": 1,
+      "slow_ge1500": 0
+    },
+    "sale10_slow_ge500_with_python_active_fraction": 0.9583,
+    "sale50_with_python_write_active_at_start": {
+      "count": 38,
+      "duration_ms": {
+        "n": 38,
+        "mean": 468.868,
+        "p50": 186,
+        "p95": 1889,
+        "max": 2697
+      },
+      "slow_ge500": 10,
+      "slow_ge1500": 3
+    },
+    "sale50_without_python_write_active_at_start": {
+      "count": 154,
+      "duration_ms": {
+        "n": 154,
+        "mean": 113.188,
+        "p50": 107,
+        "p95": 139,
+        "max": 821
+      },
+      "slow_ge500": 1,
+      "slow_ge1500": 0
+    },
+    "sale50_slow_ge500_with_python_active_fraction": 0.9091,
+    "transfer_with_python_write_active_at_start": {
+      "count": 34,
+      "duration_ms": {
+        "n": 34,
+        "mean": 605.0,
+        "p50": 345,
+        "p95": 3616,
+        "max": 4234
+      },
+      "slow_ge500": 11,
+      "slow_ge1500": 2
+    },
+    "transfer_without_python_write_active_at_start": {
+      "count": 86,
+      "duration_ms": {
+        "n": 86,
+        "mean": 127.43,
+        "p50": 123,
+        "p95": 167,
+        "max": 204
+      },
+      "slow_ge500": 0,
+      "slow_ge1500": 0
+    },
+    "transfer_slow_ge500_with_python_active_fraction": 1.0,
+    "python_write_overlapping": {
+      "purchase_receipt": {
+        "n": 16,
+        "mean": 2238.688,
+        "p50": 1987,
+        "p95": 4166,
+        "max": 4166
+      },
+      "purchase_invoice": {
+        "n": 16,
+        "mean": 1683.25,
+        "p50": 1653,
+        "p95": 2655,
+        "max": 2655
+      }
+    },
+    "python_write_isolated": {
+      "purchase_receipt": {
+        "n": 44,
+        "mean": 1526.886,
+        "p50": 1521,
+        "p95": 1694,
+        "max": 1734
+      },
+      "purchase_invoice": {
+        "n": 44,
+        "mean": 811.023,
+        "p50": 823,
+        "p95": 889,
+        "max": 937
+      }
+    },
+    "python_write_wall_fraction": 0.2454,
+    "python_write_multi_wall_fraction": 0.034,
+    "python_write_span_seconds": 587.496,
+    "sale10_by_minute": [
+      {
+        "minute": 0,
+        "n": 71,
+        "p95": 353,
+        "with_python_active": 16,
+        "slow_ge500": 1
+      },
+      {
+        "minute": 1,
+        "n": 70,
+        "p95": 312,
+        "with_python_active": 16,
+        "slow_ge500": 2
+      },
+      {
+        "minute": 2,
+        "n": 71,
+        "p95": 364,
+        "with_python_active": 22,
+        "slow_ge500": 2
+      },
+      {
+        "minute": 3,
+        "n": 71,
+        "p95": 472,
+        "with_python_active": 23,
+        "slow_ge500": 1
+      },
+      {
+        "minute": 4,
+        "n": 77,
+        "p95": 738,
+        "with_python_active": 25,
+        "slow_ge500": 8
+      },
+      {
+        "minute": 5,
+        "n": 71,
+        "p95": 268,
+        "with_python_active": 12,
+        "slow_ge500": 1
+      },
+      {
+        "minute": 6,
+        "n": 70,
+        "p95": 413,
+        "with_python_active": 18,
+        "slow_ge500": 2
+      },
+      {
+        "minute": 7,
+        "n": 71,
+        "p95": 468,
+        "with_python_active": 22,
+        "slow_ge500": 2
+      },
+      {
+        "minute": 8,
+        "n": 71,
+        "p95": 439,
+        "with_python_active": 22,
+        "slow_ge500": 2
+      },
+      {
+        "minute": 9,
+        "n": 77,
+        "p95": 468,
+        "with_python_active": 27,
+        "slow_ge500": 3
+      },
+      {
+        "minute": 10,
+        "n": 1,
+        "p95": 73,
+        "with_python_active": 0,
+        "slow_ge500": 0
+      }
+    ]
+  },
+  "w4t-screen3-r150-20261213T044325Z": {
+    "events": 9662,
+    "python_write_count": 150,
+    "python_write_overlap_count": 49,
+    "python_write_active_at_start_hist": {
+      "0": 112,
+      "1": 33,
+      "2": 5
+    },
+    "sale10_with_python_write_active_at_start": {
+      "count": 277,
+      "duration_ms": {
+        "n": 277,
+        "mean": 309.379,
+        "p50": 88,
+        "p95": 1067,
+        "max": 2981
+      },
+      "slow_ge500": 57,
+      "slow_ge1500": 7
+    },
+    "sale10_without_python_write_active_at_start": {
+      "count": 630,
+      "duration_ms": {
+        "n": 630,
+        "mean": 97.96,
+        "p50": 74,
+        "p95": 214,
+        "max": 1383
+      },
+      "slow_ge500": 7,
+      "slow_ge1500": 0
+    },
+    "sale10_slow_ge500_with_python_active_fraction": 0.8906,
+    "sale50_with_python_write_active_at_start": {
+      "count": 57,
+      "duration_ms": {
+        "n": 57,
+        "mean": 697.702,
+        "p50": 768,
+        "p95": 1623,
+        "max": 3892
+      },
+      "slow_ge500": 33,
+      "slow_ge1500": 3
+    },
+    "sale50_without_python_write_active_at_start": {
+      "count": 183,
+      "duration_ms": {
+        "n": 183,
+        "mean": 118.65,
+        "p50": 110,
+        "p95": 181,
+        "max": 342
+      },
+      "slow_ge500": 0,
+      "slow_ge1500": 0
+    },
+    "sale50_slow_ge500_with_python_active_fraction": 1.0,
+    "transfer_with_python_write_active_at_start": {
+      "count": 55,
+      "duration_ms": {
+        "n": 55,
+        "mean": 749.073,
+        "p50": 405,
+        "p95": 3283,
+        "max": 4155
+      },
+      "slow_ge500": 22,
+      "slow_ge1500": 6
+    },
+    "transfer_without_python_write_active_at_start": {
+      "count": 96,
+      "duration_ms": {
+        "n": 96,
+        "mean": 207.823,
+        "p50": 132,
+        "p95": 272,
+        "max": 2036
+      },
+      "slow_ge500": 4,
+      "slow_ge1500": 4
+    },
+    "transfer_slow_ge500_with_python_active_fraction": 0.8462,
+    "python_write_overlapping": {
+      "purchase_receipt": {
+        "n": 26,
+        "mean": 2280.308,
+        "p50": 2207,
+        "p95": 3000,
+        "max": 4815
+      },
+      "purchase_invoice": {
+        "n": 23,
+        "mean": 2057.783,
+        "p50": 2129,
+        "p95": 2734,
+        "max": 5064
+      }
+    },
+    "python_write_isolated": {
+      "purchase_receipt": {
+        "n": 49,
+        "mean": 1776.0,
+        "p50": 1721,
+        "p95": 2133,
+        "max": 3063
+      },
+      "purchase_invoice": {
+        "n": 52,
+        "mean": 988.423,
+        "p50": 922,
+        "p95": 1320,
+        "max": 3081
+      }
+    },
+    "python_write_wall_fraction": 0.351,
+    "python_write_multi_wall_fraction": 0.0653,
+    "python_write_span_seconds": 584.508,
+    "sale10_by_minute": [
+      {
+        "minute": 0,
+        "n": 87,
+        "p95": 807,
+        "with_python_active": 30,
+        "slow_ge500": 7
+      },
+      {
+        "minute": 1,
+        "n": 93,
+        "p95": 629,
+        "with_python_active": 28,
+        "slow_ge500": 6
+      },
+      {
+        "minute": 2,
+        "n": 87,
+        "p95": 842,
+        "with_python_active": 26,
+        "slow_ge500": 9
+      },
+      {
+        "minute": 3,
+        "n": 93,
+        "p95": 420,
+        "with_python_active": 25,
+        "slow_ge500": 3
+      },
+      {
+        "minute": 4,
+        "n": 87,
+        "p95": 1922,
+        "with_python_active": 35,
+        "slow_ge500": 15
+      },
+      {
+        "minute": 5,
+        "n": 93,
+        "p95": 544,
+        "with_python_active": 28,
+        "slow_ge500": 5
+      },
+      {
+        "minute": 6,
+        "n": 87,
+        "p95": 756,
+        "with_python_active": 28,
+        "slow_ge500": 10
+      },
+      {
+        "minute": 7,
+        "n": 93,
+        "p95": 379,
+        "with_python_active": 26,
+        "slow_ge500": 3
+      },
+      {
+        "minute": 8,
+        "n": 87,
+        "p95": 378,
+        "with_python_active": 26,
+        "slow_ge500": 4
+      },
+      {
+        "minute": 9,
+        "n": 93,
+        "p95": 357,
+        "with_python_active": 25,
+        "slow_ge500": 2
+      },
+      {
+        "minute": 10,
+        "n": 7,
+        "p95": 219,
+        "with_python_active": 0,
+        "slow_ge500": 0
+      }
+    ]
+  }
+}

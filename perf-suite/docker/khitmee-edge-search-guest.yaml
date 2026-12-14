@@ -1,0 +1,40 @@
+services:
+  cashier:
+    environment:
+      KHITMEE_EDGE_URL: http://edge-search:8088
+      KHITMEE_EDGE_SECTIONS: search
+      KHITMEE_EDGE_SEARCH_PILOT: "1"
+      KHITMEE_EDGE_STRICT: "0"
+      KHITMEE_EDGE_TIMEOUT: "1"
+
+  edge-search:
+    image: ${KHITMEE_EDGE_IMAGE:-python:3.12-slim}
+    pull_policy: ${PULL_POLICY:-missing}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    platform: linux/amd64
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 96m
+    cpu_shares: 1024
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: [/opt/edge]
+    environment:
+      KHITMEE_EDGE_BIND: "0.0.0.0:8088"
+      KHITMEE_SITE_NAME: ${SITE_NAME:-bench-loadtest.localhost}
+      KHITMEE_SITES_DIR: /home/frappe/frappe-bench/sites
+      KHITMEE_ORACLE_URL: http://backend:8000
+      KHITMEE_REDIS_URL: redis://redis-cache:6379/0
+      KHITMEE_SEARCH_ONLY: "1"
+      KHITMEE_SCHEDULER_ENABLED: "0"
+      KHITMEE_PARITY_INTERNAL_ENABLED: "0"
+      KHITMEE_DB_POOL_MAX: "4"
+      RUST_LOG: ${KHITMEE_EDGE_LOG:-info}
+    volumes:
+      - perf-sites:/home/frappe/frappe-bench/sites:ro
+      - /srv/khitmee-perf/bin/khitmee-edge:/opt/edge:ro
+    depends_on:
+      configurator:
+        condition: service_completed_successfully

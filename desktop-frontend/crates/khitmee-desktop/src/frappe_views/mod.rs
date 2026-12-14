@@ -210,6 +210,7 @@ impl FrappeViewsController {
         card_name: &str,
         from_column: &str,
         to_column: &str,
+        slot: usize,
     ) -> Result<(), String> {
         // The view asks for a column's next page through the same callback.
         if card_name == kanban::LOAD_MORE_CARD && from_column == to_column {
@@ -218,11 +219,11 @@ impl FrappeViewsController {
         match client {
             Some(client) => {
                 self.kanban
-                    .move_card_and_sync(client, card_name, from_column, to_column)
+                    .move_card_and_sync(client, card_name, from_column, to_column, slot)
             }
             None => self
                 .kanban
-                .move_card_local(card_name, from_column, to_column)
+                .move_card_local(card_name, from_column, to_column, slot)
                 .map(|_| ()),
         }
     }
