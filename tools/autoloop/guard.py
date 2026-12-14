@@ -508,6 +508,23 @@ def git_ls_tree(repo: Path, tree_ish: str, paths: Iterable[str] = ()) -> list[Tr
     return entries
 
 
+def git_noncanonical_tree_paths(repo: Path, tree_ish: str) -> list[str]:
+    proc = _run_git(repo, ["ls-tree", "-r", "-z", tree_ish])
+    paths: list[str] = []
+    for record in proc.stdout.split(b"\0"):
+        if not record:
+            continue
+        tab = record.find(b"\t")
+        if tab < 0:
+            raise GuardError(f"malformed raw git ls-tree record for {tree_ish!r}")
+        raw_path = record[tab + 1 :]
+        path = raw_path.decode("utf-8", errors="surrogateescape")
+        normalized_bytes = _normalize_posix_path(path).encode("utf-8", errors="surrogateescape")
+        if b"\\" in raw_path or normalized_bytes != raw_path:
+            paths.append(path)
+    return paths
+
+
 def git_merge_tree(repo: Path, base_sha: str, head_sha: str) -> str:
     """Run `git merge-tree --write-tree` and require exit 0 (clean merge)."""
     proc = _run_git(repo, ["merge-tree", "--write-tree", base_sha, head_sha], check=False)
@@ -1038,6 +1055,8 @@ def verify_phase2(
         decision = v.verify(v.Target(level, sid), frozen, snapshot)
         decisions[sid] = asdict(decision)
     result = {"obligation": obligation, "ok": all(item["ok"] for item in decisions.values()), "decisions": decisions}
+    if auto_merge_approved is not None:
+        result["auto_merge_approved"] = auto_merge_approved
     result["digest"] = contract_sha256(result)
     if evidence_error is not None:
         result["evidence_error"] = evidence_error
@@ -2381,6 +2400,12 @@ def verify_pr_integrity(
     # for an immutable object ID, since a named ref may move between lookups.
     pinned_head_tree = is_fast_forward and head_sha == resolved_head
     merge_tree_oid = head_tree_oid if pinned_head_tree else git_merge_tree(repo, resolved_base, resolved_head)
+
+    base_noncanonical = git_noncanonical_tree_paths(repo, resolved_base)
+    if base_noncanonical:
+        raise GuardError(
+            "noncanonical path in trusted base tree: " + ", ".join(sorted(base_noncanonical)[:10])
+        )
 
     target_diff = git_diff_tree_entries(repo, mb_target, resolved_head)
     main_diff = target_diff if mb_main == mb_target else git_diff_tree_entries(repo, mb_main, resolved_head)
