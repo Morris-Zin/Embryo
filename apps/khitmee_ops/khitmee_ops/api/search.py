@@ -1,3 +1,4 @@
+import re
 import sys
 import threading
 import time
@@ -30,6 +31,9 @@ CUSTOMER_PAGE_LENGTH = 50
 ITEM_SEARCH_VERSION_KEY = "khitmee_ops:item_search_version"
 _ITEM_CATALOG_CACHE = {}
 _ITEM_CATALOG_LOCK = threading.Lock()
+_BLOCK_ROWS = 32
+_TRIGRAM_BUCKETS = 4096
+_TRIGRAM = re.compile("...", re.DOTALL)
 _SEPARATOR_CANDIDATES = ("\x1f", "\x1e", "\x1d", "\x1c", "\ufdd0", "\ufdd1")
 
 
@@ -349,7 +353,37 @@ def _build_item_catalog(rows):
 	catalog["search_starts"] = search_starts
 	catalog["prefix_blob"] = "".join(prefix_parts)
 	catalog["prefix_starts"] = prefix_starts
+	catalog["blocks"] = _trigram_blocks(prepared, sep)
 	return _with_rank_cache(catalog)
+
+
+def _trigram_blocks(prepared, sep):
+	if len(prepared) < _BLOCK_ROWS * 8:
+		return None
+	blocks = [0] * _TRIGRAM_BUCKETS
+	for first in range(0, len(prepared), _BLOCK_ROWS):
+		fields = set()
+		for _name, _prefix_fields, search_fields in prepared[first:first + _BLOCK_ROWS]:
+			fields.update(search_fields)
+		blob = sep + sep.join(fields)
+		bit = 1 << (first // _BLOCK_ROWS)
+		grams = set()
+		for offset in range(3):
+			grams.update(_TRIGRAM.findall(blob, offset))
+		for gram in grams:
+			blocks[hash(gram) % _TRIGRAM_BUCKETS] |= bit
+	return blocks
+
+
+def _matching_blocks(blocks, needle, count):
+	if not blocks or len(needle) < 3:
+		return None
+	mask = -1
+	for offset in range(min(len(needle) - 2, 32)):
+		mask &= blocks[hash(needle[offset:offset + 3]) % _TRIGRAM_BUCKETS]
+		if not mask:
+			return 0
+	return None if mask.bit_count() * _BLOCK_ROWS * 4 >= count else mask
 
 
 def _with_rank_cache(catalog):
@@ -363,14 +397,26 @@ def _with_rank_cache(catalog):
 	return catalog
 
 
-def _iter_hits(blob, starts, needle):
-	if not needle or not starts:
+def _search_ranges(starts, end, mask):
+	if mask is None:
+		yield 0, end
 		return
-	pos, n, end = 0, len(starts), len(blob)
-	while (hit := blob.find(needle, pos)) >= 0:
-		i = bisect_right(starts, hit) - 1
-		yield i
-		pos = starts[i + 1] if i + 1 < n else end
+	while mask:
+		first = ((mask & -mask).bit_length() - 1) * _BLOCK_ROWS
+		mask &= mask - 1
+		stop = first + _BLOCK_ROWS
+		yield starts[first], starts[stop] if stop < len(starts) else end
+
+
+def _iter_hits(catalog, tier, needle):
+	blob = catalog[tier + "_blob"]
+	starts = catalog[tier + "_starts"]
+	mask = _matching_blocks(catalog["blocks"], needle, len(starts))
+	for pos, end in _search_ranges(starts, len(blob), mask):
+		while (hit := blob.find(needle, pos, end)) >= 0:
+			i = bisect_right(starts, hit) - 1
+			yield i
+			pos = starts[i + 1] if i + 1 < len(starts) else end
 
 
 def _get_item_catalog():
@@ -814,7 +860,7 @@ def _rank_snapshot(catalog, folded_term, limit):
 			return ordered[:cap]
 
 		prefix_matches = 0
-		for index in _iter_hits(catalog["prefix_blob"], catalog["prefix_starts"], sep + folded_term):
+		for index in _iter_hits(catalog, "prefix", sep + folded_term):
 			if prefix_matches >= limit:
 				break
 			item_code = catalog["names"][index]
@@ -822,7 +868,7 @@ def _rank_snapshot(catalog, folded_term, limit):
 				prefix_matches += 1
 			add(item_code)
 
-		for index in _iter_hits(catalog["search_blob"], catalog["search_starts"], folded_term):
+		for index in _iter_hits(catalog, "search", folded_term):
 			if len(ordered) >= cap:
 				break
 			add(catalog["names"][index])
