@@ -108,9 +108,10 @@ class FrappeHttpClient:
         *,
         json_body: dict[str, Any] | None = None,
         form_body: dict[str, str] | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> tuple[int, dict[str, str], bytes, list[str]]:
         data = None
-        headers = self._headers()
+        headers = self._headers(extra_headers)
         if json_body is not None:
             data = json.dumps(json_body, default=json_default).encode("utf-8")
             headers["Content-Type"] = "application/json"
@@ -161,6 +162,19 @@ class FrappeHttpClient:
                     self.csrf_token = str(msg["csrf_token"])
             except ValueError:
                 pass
+        app_status, _app_headers, app_raw, _app_cookies = self.request(
+            "GET",
+            "/app",
+            extra_headers={"Accept": "text/html,application/xhtml+xml"},
+        )
+        if 200 <= app_status < 400:
+            html = app_raw.decode("utf-8", errors="replace")
+            match = re.search(
+                r"(?:frappe\.csrf_token|window\.csrf_token)\s*=\s*[\"']([^\"']+)[\"']",
+                html,
+            )
+            if match:
+                self.csrf_token = match.group(1)
 
     def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         status, headers, raw, _cookies = self.request("POST", path, json_body=payload)
@@ -405,7 +419,7 @@ def install_prevsle_gate(
     def gated(args, *extra_args, **extra_kwargs):
         nonlocal fired
         result = original(args, *extra_args, **extra_kwargs)
-        if not fired and args.get("item_code") == item_code:
+        if not fired and result and args.get("item_code") == item_code:
             fired = True
             atomic_write_json(
                 held_path,
@@ -495,7 +509,7 @@ def worker_main(args: argparse.Namespace) -> int:
             result["voucher_no"] = doc.name
         frappe.db.commit()
         result["ok"] = True
-    except Exception as exc:  # noqa: BLE001 - worker errors are evidence, not process-fatal
+    except Exception as exc:
         frappe.db.rollback()
         result["ok"] = False
         result["error"] = f"{type(exc).__name__}: {exc}"
@@ -541,8 +555,12 @@ def parse_queue(raw: Any) -> list[list[Decimal]]:
     return out
 
 
+def normalize_queue(queue: list[list[Decimal]]) -> list[list[Decimal]]:
+    return [[qty, rate] for qty, rate in queue if abs(qty) > QTY_TOL]
+
+
 def queue_json(queue: list[list[Decimal]]) -> list[list[str]]:
-    return [[format(q, "f"), format(r, "f")] for q, r in queue]
+    return [[format(q, "f"), format(r, "f")] for q, r in normalize_queue(queue)]
 
 
 def consume_fifo(queue: list[list[Decimal]], qty: Decimal) -> Decimal:
@@ -601,11 +619,15 @@ def replay_fifo(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 row_bad.append("qty_after_transaction")
             if abs(actual_value - value) > VALUE_TOL:
                 row_bad.append("stock_value")
-            if (actual_queue or queue) and (
-                len(actual_queue) != len(queue)
+            actual_active_queue = normalize_queue(actual_queue)
+            expected_active_queue = normalize_queue(queue)
+            if (actual_active_queue or expected_active_queue) and (
+                len(actual_active_queue) != len(expected_active_queue)
                 or any(
                     abs(aq - eq) > QTY_TOL or abs(ar - er) > VALUE_TOL
-                    for (aq, ar), (eq, er) in zip(actual_queue, queue)
+                    for (aq, ar), (eq, er) in zip(
+                        actual_active_queue, expected_active_queue
+                    )
                 )
             ):
                 row_bad.append("stock_queue")
@@ -700,7 +722,7 @@ class EdgeCall:
             self.response = self.client.post_json(
                 "/api/method/khitmee_ops.api.vouchers.submit_transfer", self.payload
             )
-        except Exception as exc:  # noqa: BLE001 - capture transport failure in evidence JSON
+        except Exception as exc:
             self.error = f"{type(exc).__name__}: {exc}"
         finally:
             self.finished_at = time.monotonic()

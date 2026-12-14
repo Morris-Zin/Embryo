@@ -122,7 +122,7 @@ finally:
     frappe.destroy()
 PYFRAPPE
 
-ADMIN_PASSWORD_VALUE="$(sed -n 's/^ADMIN_PASSWORD=//p' "$DOCKER_DIR/.env" | tail -n 1 | tr -d '')"
+ADMIN_PASSWORD_VALUE="$(sed -n 's/^ADMIN_PASSWORD=//p' "$DOCKER_DIR/.env" | tail -n 1 | tr -d '\r')"
 compose exec -T -e S471_ADMIN_PASSWORD="$ADMIN_PASSWORD_VALUE" -w /home/frappe/frappe-bench/sites backend /home/frappe/frappe-bench/env/bin/python - "$SITE" <<"PYFRAPPE" >/dev/null
 import os
 import sys
