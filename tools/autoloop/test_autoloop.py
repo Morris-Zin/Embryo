@@ -268,6 +268,7 @@ class RecoveryGitHubClient:
         workflow_overrides: dict | None = None,
         head_repo_full_name: str = "Morris-Zin/Embryo",
         head_branch: str = "feature",
+        head_workflow_blob_sha: str = "d" * 40,
     ) -> None:
         self.head_sha = head_sha
         self.conclusion = conclusion
@@ -280,9 +281,19 @@ class RecoveryGitHubClient:
         self.workflow_overrides = dict(workflow_overrides or {})
         self.head_repo_full_name = head_repo_full_name
         self.head_branch = head_branch
+        self.head_workflow_blob_sha = head_workflow_blob_sha
         self.events: list[dict] = []
         self.writes: list[tuple[str, str, str]] = []
         self.after_success = None
+
+    def get_contents_blob_sha(self, path: str, ref: str) -> str:
+        if path != ".github/workflows/autoloop-gate.yml":
+            raise AssertionError(f"unexpected contents path {path}")
+        if ref == "main":
+            return "d" * 40
+        if ref == "refs/pull/55/head":
+            return self.head_workflow_blob_sha
+        raise AssertionError(f"unexpected contents ref {ref}")
 
     def get_workflow_run(self, run_id: int) -> dict:
         run = {
@@ -919,6 +930,59 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
             verify_pr_integrity(self.repo, publish_status_reporter=Reporter(), **kwargs)
         self.assertEqual(writes, ["success", "failure"])
 
+    def test_post_publish_recheck_retracts_success_when_owner_review_is_dismissed(self) -> None:
+        events = [
+            {"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"},
+            self._label_event("allow-auto-merge", "2026-11-29T13:01:00Z"),
+        ]
+        client = self._client(events)
+        kwargs = self._prepare_auto_contract_pr(client)
+        kwargs["pr_labels"] = ["autoloop", "allow-auto-merge"]
+        client._reviews = [{
+            "user": "Morris-Zin",
+            "state": "APPROVED",
+            "commit_id": kwargs["head_sha"],
+        }]
+        writes: list[str] = []
+
+        class Reporter:
+            def report_success(self) -> None:
+                writes.append("success")
+                client._reviews = [{
+                    "user": "Morris-Zin",
+                    "state": "DISMISSED",
+                    "commit_id": kwargs["head_sha"],
+                }]
+
+            def report_failure(self) -> None:
+                writes.append("failure")
+
+        with self.assertRaisesRegex(GuardError, "publish-time review recheck failed"):
+            verify_pr_integrity(self.repo, publish_status_reporter=Reporter(), **kwargs)
+        self.assertEqual(writes, ["success", "failure"])
+
+    def test_recovery_retracts_success_latch_when_integrity_job_fails(self) -> None:
+        head_sha = "b" * 40
+        client = RecoveryGitHubClient(head_sha, conclusion="failure")
+
+        def latest_success(sha: str, context: str) -> dict:
+            del sha
+            return {"context": context, "state": "success", "created_at": "2026-01-01T00:08:00Z"}
+
+        client.get_latest_commit_status = latest_success
+        result = recover_integrity_status(
+            client,
+            run_id=77,
+            head_sha=head_sha,
+            context="autoloop-integrity",
+            trusted_workflow_ref="main",
+        )
+
+        self.assertFalse(result["published"])
+        self.assertEqual(result["reason"], "integrity-job-not-success")
+        self.assertTrue(result["retracted"])
+        self.assertEqual(client.writes, [(head_sha, "failure", "autoloop-integrity")])
+
     def test_paginated_failure_latch_is_found_and_finalize_clears_it(self) -> None:
         class PaginatedStatusClient(FakeGitHubClient):
             api_url = "https://api.github.test"
@@ -1059,6 +1123,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
             run_id=77,
             head_sha=head_sha,
             context="autoloop-integrity",
+            trusted_workflow_ref="main",
             event_path=event_path,
         )
         self.assertTrue(recovered["published"])
@@ -1077,9 +1142,26 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                     run_id=77,
                     head_sha=head_sha,
                     context="autoloop-integrity",
+                    trusted_workflow_ref="main",
                 )
                 self.assertFalse(skipped["published"])
                 self.assertEqual(client.writes, [])
+
+    def test_recovery_refuses_success_when_evaluated_workflow_file_differs(self) -> None:
+        head_sha = "b" * 40
+        client = RecoveryGitHubClient(head_sha, head_workflow_blob_sha="e" * 40)
+
+        skipped = recover_integrity_status(
+            client,
+            run_id=77,
+            head_sha=head_sha,
+            context="autoloop-integrity",
+            trusted_workflow_ref="main",
+        )
+
+        self.assertFalse(skipped["published"])
+        self.assertEqual(skipped["reason"], "workflow-file-not-trusted")
+        self.assertEqual(client.writes, [])
 
     def test_recovery_rejects_successful_job_from_unexpected_workflow(self) -> None:
         head_sha = "b" * 40
@@ -1097,6 +1179,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                         run_id=77,
                         head_sha=head_sha,
                         context="autoloop-integrity",
+                        trusted_workflow_ref="main",
                     )
                 self.assertEqual(client.writes, [])
 
@@ -1117,6 +1200,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                         run_id=77,
                         head_sha=head_sha,
                         context="autoloop-integrity",
+                        trusted_workflow_ref="main",
                     )
                 self.assertEqual(client.writes, [])
 
@@ -1129,6 +1213,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                 run_id=77,
                 head_sha=head_sha,
                 context="autoloop-integrity",
+                trusted_workflow_ref="main",
                 event_path=event_path,
             )
         self.assertEqual(client.writes, [])
@@ -1151,6 +1236,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
             run_id=77,
             head_sha=head_sha,
             context="autoloop-integrity",
+            trusted_workflow_ref="main",
         )
 
         self.assertFalse(skipped["published"])
@@ -1174,6 +1260,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                 run_id=77,
                 head_sha=head_sha,
                 context="autoloop-integrity",
+                trusted_workflow_ref="main",
             )
         self.assertFalse(skipped["published"])
         self.assertEqual(skipped["reason"], "verified-pr-not-established")
@@ -1197,6 +1284,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
             run_id=77,
             head_sha=head_sha,
             context="autoloop-integrity",
+            trusted_workflow_ref="main",
         )
 
         self.assertFalse(skipped["published"])
@@ -1223,6 +1311,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                 run_id=77,
                 head_sha=head_sha,
                 context="autoloop-integrity",
+                trusted_workflow_ref="main",
             )
 
         self.assertFalse(skipped["published"])
@@ -1258,6 +1347,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                         run_id=77,
                         head_sha=head_sha,
                         context="autoloop-integrity",
+                        trusted_workflow_ref="main",
                     )
                 self.assertFalse(skipped["published"])
                 self.assertEqual(skipped["reason"], "verified-pr-not-established")
@@ -1289,6 +1379,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
             run_id=77,
             head_sha=head_sha,
             context="autoloop-integrity",
+            trusted_workflow_ref="main",
             event_path=event_path,
         )
 
@@ -1307,6 +1398,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
             run_id=77,
             head_sha=head_sha,
             context="autoloop-integrity",
+            trusted_workflow_ref="main",
         )
         self.assertFalse(skipped["published"])
         self.assertEqual(skipped["reason"], "live-pr-created-after-workflow-run")
@@ -1341,6 +1433,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                         run_id=77,
                         head_sha=head_sha,
                         context="autoloop-integrity",
+                        trusted_workflow_ref="main",
                     )
                 self.assertEqual(
                     client.writes,

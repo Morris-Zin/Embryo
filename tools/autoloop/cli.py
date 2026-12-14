@@ -226,6 +226,7 @@ def recover_integrity_status(
     run_id: int,
     head_sha: str,
     context: str,
+    trusted_workflow_ref: str,
     event_path: Path | None = None,
 ) -> dict[str, Any]:
     """Restore a verified integrity latch through a trusted workflow-run token."""
@@ -338,8 +339,23 @@ def recover_integrity_status(
         return skipped("integrity-job-not-unique")
     integrity_job = integrity_jobs[0]
     if integrity_job.get("conclusion") != "success":
-        return skipped("integrity-job-not-success")
+        result = skipped("integrity-job-not-success")
+        latest = github_client.get_latest_commit_status(head_sha, context)
+        result["retracted"] = False
+        if latest is not None and latest.get("state") == "success":
+            github_client.create_commit_status(
+                head_sha,
+                state="failure",
+                context=context,
+                description="Autoloop integrity no longer matches the live PR head or labels",
+            )
+            result["retracted"] = True
+        return result
     integrity_started = _parse_github_timestamp(integrity_job.get("started_at"), "integrity job started_at")
+
+    if not isinstance(trusted_workflow_ref, str) or not trusted_workflow_ref:
+        raise GuardError("recover-status-latch requires a trusted workflow ref")
+    trusted_blob = github_client.get_contents_blob_sha(AUTOLOOP_GATE_WORKFLOW_PATH, trusted_workflow_ref)
 
     live_verified_pr_numbers = pull_request_numbers(live_run, "live workflow run")
     event_verified_pr_numbers = (
@@ -428,6 +444,11 @@ def recover_integrity_status(
     pr_created = _parse_github_timestamp(verified_pr.get("created_at"), f"pull request {pr_number} created_at")
     if pr_created > run_started:
         return skipped("live-pr-created-after-workflow-run", pr_number)
+
+    pull_head_ref = f"refs/pull/{pr_number}/head"
+    evaluated_blob = github_client.get_contents_blob_sha(AUTOLOOP_GATE_WORKFLOW_PATH, pull_head_ref)
+    if evaluated_blob != trusted_blob:
+        return skipped("workflow-file-not-trusted", pr_number)
 
     relied_on_approval_labels = candidate_approval_labels.get(pr_number, set())
 
@@ -1735,6 +1756,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_recover.add_argument("--run-id", type=int, required=True)
     p_recover.add_argument("--head-sha", required=True)
     p_recover.add_argument("--context", default="autoloop-integrity")
+    p_recover.add_argument("--trusted-workflow-ref", required=True)
     p_recover.add_argument("--event-path", type=Path, default=None)
     for gate in ("integrated", "finalize"):
         p_vpi.add_argument(f"--legacy-{gate}-result", choices=("success", "failure", "skipped", "cancelled"),
@@ -2132,6 +2154,7 @@ def main(argv: list[str] | None = None) -> int:
                     run_id=args.run_id,
                     head_sha=args.head_sha,
                     context=args.context,
+                    trusted_workflow_ref=args.trusted_workflow_ref,
                     event_path=args.event_path,
                 )
             )

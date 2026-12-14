@@ -109,6 +109,8 @@ class PortableHostedWorkflowTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.event.repository.default_branch }}", recovery)
         self.assertIn("--run-id", recovery)
         self.assertIn("--head-sha", recovery)
+        self.assertIn("--trusted-workflow-ref", recovery)
+        self.assertIn("TRUSTED_WORKFLOW_REF: ${{ github.event.repository.default_branch }}", recovery)
         self.assertNotIn("github.event.pull_request.head.sha", recovery)
 
     def test_embryo_finalize_is_the_terminal_integrity_step(self) -> None:

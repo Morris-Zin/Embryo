@@ -1342,6 +1342,19 @@ class GitHubAPIClient:
             },
         )
 
+    def get_contents_blob_sha(self, path: str, ref: str) -> str:
+        if not path or path.startswith("/") or any(part in ("", ".", "..") for part in path.split("/")):
+            raise GuardError(f"invalid repository contents path {path!r}")
+        encoded_path = urllib.parse.quote(path, safe="/")
+        encoded_ref = urllib.parse.quote(str(ref), safe="")
+        data = self._request_json(
+            f"{self.api_url}/repos/{self.repo_slug}/contents/{encoded_path}?ref={encoded_ref}"
+        )
+        blob_sha = data.get("sha") if isinstance(data, dict) else None
+        if not isinstance(data, dict) or data.get("type") != "file" or not isinstance(blob_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", blob_sha):
+            raise GuardError(f"GitHub API returned malformed contents metadata for {path} at {ref}")
+        return blob_sha
+
     def get_workflow_run(self, run_id: int) -> dict[str, Any]:
         data = self._request_json(f"{self.api_url}/repos/{self.repo_slug}/actions/runs/{int(run_id)}")
         if not isinstance(data, dict):
@@ -1738,12 +1751,15 @@ def _assert_publish_time_pr_state(
     head_sha: str,
     required_labels: set[str],
     trusted_owners: set[str],
+    review_approval_required: bool = False,
+    committers: set[str] | None = None,
 ) -> None:
     """Re-read the live PR immediately before a successful finalize is published."""
     try:
         pushed_at = github_client.get_head_push_time(pr_number, head_sha)
         pr = github_client.get_pull_request(pr_number)
         live_events = github_client.get_pr_events(pr_number)
+        live_reviews = github_client.get_pr_reviews(pr_number) if review_approval_required else []
     except GuardError:
         raise
     except Exception as exc:
@@ -1773,6 +1789,38 @@ def _assert_publish_time_pr_state(
             raise _publish_label_error(label_name, "is no longer present on the live PR")
         if not _has_owner_label_event(live_events, label_name, trusted_owners, pushed_at):
             raise _publish_label_error(label_name, "is no longer fresh on the live PR")
+
+    if review_approval_required:
+        if not isinstance(live_reviews, list):
+            raise GuardError("publish-time review recheck failed: live PR review data was malformed")
+        effective_reviews = _resolve_effective_reviews(live_reviews)
+        committer_set = set(committers or ())
+        blocking_reviewers = sorted(
+            user
+            for user, info in effective_reviews.items()
+            if user not in committer_set and info["state"] == "CHANGES_REQUESTED"
+        )
+        if blocking_reviewers:
+            raise GuardError(
+                "publish-time review recheck failed: review changes requested by independent reviewer(s): "
+                + ", ".join(blocking_reviewers)
+            )
+        has_gh_approval = any(
+            user in trusted_owners
+            and user not in committer_set
+            and info["state"] == "APPROVED"
+            and info["commit_id"] == head_sha
+            for user, info in effective_reviews.items()
+        )
+        has_owner_label_approval = (
+            "owner-approved" in live_labels
+            and _has_owner_label_event(live_events, "owner-approved", trusted_owners, pushed_at)
+        )
+        if not (has_gh_approval or has_owner_label_approval):
+            raise GuardError(
+                "publish-time review recheck failed: review approval no longer has a trusted owner review "
+                "or a fresh owner-applied 'owner-approved' label"
+            )
 
 
 def _ever_owner_labeled(events: list[dict[str, Any]], label_name: str, trusted_owners: set[str]) -> bool:
@@ -2388,6 +2436,8 @@ def verify_pr_integrity(
 
     has_autoloop_label = "autoloop" in label_set
     ever_owner_autoloop_labeled = _ever_owner_labeled(pr_events, "autoloop", trusted_owners)
+    review_approval_required = False
+    committers: set[str] = set()
 
     def report_publish_success() -> None:
         if mode != "finalize" or github_client is None:
@@ -2400,6 +2450,8 @@ def verify_pr_integrity(
                 head_sha=resolved_head,
                 required_labels=publish_required_labels,
                 trusted_owners=trusted_owners,
+                review_approval_required=review_approval_required,
+                committers=committers,
             )
 
         recheck_live_pr()
@@ -3107,6 +3159,7 @@ def verify_pr_integrity(
                     f"bound to identity {identity_digest}; collect a fresh review for the current scoped change identity"
                 )
     if cloud_enabled or deep_enabled or run_data.get("oracle_mismatches"):
+        review_approval_required = True
         committers = {pr_author}
         for c in pr_commits_api:
             if c.get("author_login"):
