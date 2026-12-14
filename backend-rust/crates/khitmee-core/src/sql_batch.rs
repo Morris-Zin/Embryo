@@ -334,12 +334,13 @@ pub fn append_reserve_idempotency(
     user: &str,
     key: &str,
     fingerprint: &str,
+    printer_type: &str,
 ) {
     let _ = write!(
         sql,
         "INSERT INTO `{TAB_KHITMEE_IDEMPOTENCY_LOG}` \
          (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
-          `idempotency_key`, `request_fingerprint`) VALUES ("
+          `idempotency_key`, `request_fingerprint`, `printer_type`) VALUES ("
     );
     push_sql_str(sql, row_name);
     sql.push_str(", NOW(6), NOW(6), ");
@@ -350,6 +351,8 @@ pub fn append_reserve_idempotency(
     push_sql_str(sql, key);
     sql.push_str(", ");
     push_sql_str(sql, fingerprint);
+    sql.push_str(", ");
+    push_sql_str(sql, printer_type);
     sql.push_str(");\n");
 }
 

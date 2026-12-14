@@ -587,6 +587,63 @@ class TestIdempotencyLockCleanup(unittest.TestCase):
 		wait.assert_called_once()
 
 
+class TestCancelledVoucherReplay(unittest.TestCase):
+	def test_immediate_replay_rejects_cancelled_sales_and_transfers(self):
+		for doctype in ("Sales Invoice", "Stock Entry"):
+			with self.subTest(doctype=doctype):
+				existing = AttrDict(
+					reference_doctype=doctype,
+					reference_name=f"{doctype}-CANCELLED",
+					request_fingerprint="fingerprint",
+				)
+				doc = SimpleNamespace(doctype=doctype, name=existing.reference_name, docstatus=2)
+				with patch.object(vouchers, "_load_idempotent_document", return_value=doc):
+					with self.assertRaisesRegex(vouchers.frappe.ValidationError, "was cancelled"):
+						vouchers._load_replay_document(existing, "fingerprint", "key", None, None)
+
+	def test_lock_contention_wait_rejects_a_cancelled_voucher_instead_of_printing_it(self):
+		existing = AttrDict(
+			reference_doctype="Stock Entry",
+			reference_name="STE-CANCELLED",
+			request_fingerprint="fingerprint",
+		)
+		doc = SimpleNamespace(doctype="Stock Entry", name=existing.reference_name, docstatus=2)
+		with (
+			patch.object(vouchers, "_lookup_idempotency", return_value=existing),
+			patch.object(vouchers, "_load_idempotent_document", return_value=doc),
+		):
+			with self.assertRaisesRegex(vouchers.frappe.ValidationError, "was cancelled"):
+				vouchers._wait_for_idempotent_document("key", "fingerprint", attempts=1)
+
+
+class TestIdempotencyPrinterType(unittest.TestCase):
+	def test_reserve_idempotency_key_records_printer_type(self):
+		with patch.object(vouchers.frappe.db, "sql", return_value=[]) as sql:
+			self.assertTrue(vouchers._reserve_idempotency_key("key", "fingerprint", "a4"))
+
+		statement, params = sql.call_args.args[:2]
+		self.assertIn("`printer_type`", statement)
+		self.assertEqual(params[-1], "a4")
+
+	def test_run_idempotent_passes_sale_printer_type_to_the_durable_reservation(self):
+		lock = TestIdempotencyLockCleanup.Lock()
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-A4")
+		with (
+			patch.object(vouchers, "_lookup_idempotency", return_value=None),
+			patch.object(vouchers, "_acquire_idempotency_lock", return_value=lock),
+			patch.object(vouchers, "_reserve_idempotency_key", return_value=True) as reserve,
+			patch.object(vouchers, "_bind_reservation", return_value=None),
+			patch.object(vouchers, "_release_lock_after_transaction", return_value=None),
+		):
+			created_doc, created = vouchers._run_idempotent(
+				"client-a4", "sale", "Sales Invoice", "fingerprint", lambda: doc, printer_type="a4"
+			)
+
+		self.assertIs(created_doc, doc)
+		self.assertTrue(created)
+		self.assertEqual(reserve.call_args.args[2], "a4")
+
+
 class TestPass3IdempotencyAndDeadlockCorrectness(unittest.TestCase):
 	def setUp(self):
 		if not hasattr(vouchers.frappe.db, "rollback"):
@@ -726,7 +783,7 @@ class TestPass3IdempotencyAndDeadlockCorrectness(unittest.TestCase):
 			pending["general_ledger"] = name
 			return SimpleNamespace(doctype="Sales Invoice", name=name)
 
-		def reserve(key, fingerprint):
+		def reserve(key, fingerprint, printer_type=None):
 			pending["idempotency"] = key
 			return True
 

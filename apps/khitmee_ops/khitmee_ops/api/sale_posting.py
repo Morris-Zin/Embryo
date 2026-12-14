@@ -152,10 +152,15 @@ def _status(row, *, replay=False):
 		doc = frappe.get_doc("Sales Invoice", row.invoice)
 		vouchers._check_voucher_read_permission(doc)
 		if cint(doc.docstatus) != 1:
-			frappe.throw(_("The posted invoice is no longer submitted. Ask a supervisor to review the sale."))
-		result.update(
-			voucher_no=doc.name, receipt=vouchers._sale_response(doc, json.loads(row.payload)["printer_type"])
-		)
+			result["status"] = "needs_review"
+			result["error"] = {
+				"code": "cancelled",
+				"message": vouchers._cancelled_voucher_message(doc.doctype, doc.name),
+			}
+		else:
+			result.update(
+				voucher_no=doc.name, receipt=vouchers._sale_response(doc, json.loads(row.payload)["printer_type"])
+			)
 	elif row.status in {"failed", "needs_review"}:
 		code = row.error_code if row.error_code in FAILURES else "needs_review"
 		result["error"] = {"code": code, "message": _(FAILURES[code])}
@@ -195,9 +200,9 @@ def status(client_id):
 		return _status(row)
 	existing = vouchers._lookup_idempotency(key)
 	if existing and existing.reference_doctype == "Sales Invoice" and existing.reference_name:
-		if (doc := vouchers._load_idempotent_document(existing)) and cint(doc.docstatus) == 1:
+		if doc := vouchers._load_idempotent_document(existing):
 			frappe.local.response_headers["Cache-Control"] = "private, no-store"
-			return {
+			result = {
 				"client_voucher_id": client_id,
 				"request_id": None,
 				"status": "posted",
@@ -205,9 +210,19 @@ def status(client_id):
 				"pending_age_seconds": None,
 				"attempts": 0,
 				"status_url": _status_url(client_id),
-				"voucher_no": doc.name,
-				"receipt": vouchers._sale_response(doc, "voucher"),
 			}
+			if cint(doc.docstatus) == 1:
+				result.update(
+					voucher_no=doc.name,
+					receipt=vouchers._sale_response(doc, existing.get("printer_type") or "voucher"),
+				)
+			else:
+				result["status"] = "needs_review"
+				result["error"] = {
+					"code": "cancelled",
+					"message": vouchers._cancelled_voucher_message(doc.doctype, doc.name),
+				}
+			return result
 	return _status(None)
 
 
@@ -296,7 +311,7 @@ def accept(key, fingerprint, sale, displayed_terms, corrects, legacy_fingerprint
 	if frappe.db.transaction_writes:
 		frappe.throw(_("Background sale acceptance requires a fresh transaction."))
 	frappe.db.rollback()
-	if not vouchers._reserve_idempotency_key(key, fingerprint):
+	if not vouchers._reserve_idempotency_key(key, fingerprint, sale["printer_type"]):
 		frappe.db.rollback()
 		if row := request_for_key(key):
 			return replay(row, fingerprint, sale, displayed_terms, corrects, legacy_fingerprint)

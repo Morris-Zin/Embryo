@@ -26,6 +26,7 @@ pub struct CatalogSourceRow {
     pub brand: String,
     pub barcode: String,
     pub barcode_text: String,
+    pub barcodes: Vec<String>,
     pub uom_conversions: Vec<(String, Decimal)>,
 }
 
@@ -46,6 +47,25 @@ struct DbUomConversionRow {
     parent: Option<String>,
     uom: Option<String>,
     conversion_factor: Decimal,
+}
+
+#[derive(Debug, FromRow)]
+struct DbItemBarcodeRow {
+    parent: Option<String>,
+    barcode: Option<String>,
+}
+
+fn exact_barcode_values(row: &CatalogSourceRow) -> Vec<&str> {
+    let mut barcodes: Vec<&str> = row
+        .barcodes
+        .iter()
+        .map(String::as_str)
+        .filter(|barcode| !barcode.is_empty())
+        .collect();
+    if !row.barcode.is_empty() && !barcodes.contains(&row.barcode.as_str()) {
+        barcodes.insert(0, row.barcode.as_str());
+    }
+    barcodes
 }
 
 /// Lightweight O(1) indexed MariaDB watermark (zero full-table `COUNT(*)` scans!).
@@ -210,6 +230,10 @@ impl CatalogArena {
         let mut prepared: Vec<([Box<str>; 4], [Box<str>; 6])> = Vec::with_capacity(rows.len());
 
         for row in rows {
+            let exact_values: Vec<Box<str>> = exact_barcode_values(&row)
+                .into_iter()
+                .map(|barcode| fold_field(barcode))
+                .collect();
             let name = if !row.name.is_empty() {
                 row.name
             } else {
@@ -226,13 +250,7 @@ impl CatalogArena {
 
             let item_idx = entries.len() as u32;
 
-            // Exact barcode map: split barcode_text on whitespace, prepend primary barcode if absent.
-            let mut barcodes: Vec<&str> = row.barcode_text.split_whitespace().collect();
-            if !row.barcode.is_empty() && !barcodes.contains(&row.barcode.as_str()) {
-                barcodes.insert(0, row.barcode.as_str());
-            }
-            for bc in barcodes {
-                let folded_bc = fold_field(bc);
+            for folded_bc in exact_values {
                 if !folded_bc.is_empty() && seen_barcodes.insert(folded_bc.clone()) {
                     let (off, len) = push_pool(&mut exact_barcode_blob, &folded_bc);
                     exact_barcodes.push(ExactBarcodeEntry { off, len, item_idx });
@@ -1070,6 +1088,17 @@ async fn load_catalog_rows_from_db(pool: &MySqlPool) -> Result<Vec<CatalogSource
     .fetch_all(pool)
     .await?;
 
+    let barcode_rows = sqlx::query_as::<_, DbItemBarcodeRow>(
+        r#"
+        SELECT parent, barcode
+        FROM `tabItem Barcode`
+        WHERE parentfield = 'barcodes'
+        ORDER BY parent ASC, barcode ASC
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
     let uom_rows = sqlx::query_as::<_, DbUomConversionRow>(
         r#"
         SELECT parent, uom, conversion_factor
@@ -1080,6 +1109,15 @@ async fn load_catalog_rows_from_db(pool: &MySqlPool) -> Result<Vec<CatalogSource
     )
     .fetch_all(pool)
     .await?;
+
+    let mut barcode_map: HashMap<String, Vec<String>> = HashMap::new();
+    for row in barcode_rows {
+        if let (Some(parent), Some(barcode)) = (row.parent, row.barcode)
+            && !barcode.is_empty()
+        {
+            barcode_map.entry(parent).or_default().push(barcode);
+        }
+    }
 
     let mut uom_map: HashMap<String, Vec<(String, Decimal)>> = HashMap::new();
     for u in uom_rows {
@@ -1094,6 +1132,7 @@ async fn load_catalog_rows_from_db(pool: &MySqlPool) -> Result<Vec<CatalogSource
     let mut out = Vec::with_capacity(item_rows.len());
     for row in item_rows {
         let uom_conversions = uom_map.remove(&row.name).unwrap_or_default();
+        let barcodes = barcode_map.remove(&row.name).unwrap_or_default();
         let item_code = row.item_code.unwrap_or_else(|| row.name.clone());
         out.push(CatalogSourceRow {
             name: row.name,
@@ -1104,6 +1143,7 @@ async fn load_catalog_rows_from_db(pool: &MySqlPool) -> Result<Vec<CatalogSource
             brand: row.brand.unwrap_or_default(),
             barcode: row.barcode.unwrap_or_default(),
             barcode_text: row.barcode_text.unwrap_or_default(),
+            barcodes,
             uom_conversions,
         });
     }
@@ -1131,19 +1171,27 @@ mod tests {
             brand: brand.to_string(),
             barcode: barcode.to_string(),
             barcode_text: barcode_text.to_string(),
+            barcodes: test_barcodes(barcode, barcode_text),
             uom_conversions: Vec::new(),
         }
+    }
+
+    fn test_barcodes(barcode: &str, barcode_text: &str) -> Vec<String> {
+        let mut barcodes: Vec<String> = barcode_text
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        if !barcode.is_empty() && !barcodes.iter().any(|value| value == barcode) {
+            barcodes.insert(0, barcode.to_string());
+        }
+        barcodes
     }
 
     fn naive_ranked_item_codes(rows: &[CatalogSourceRow], term: &str, limit: usize) -> Vec<String> {
         let mut exact_barcode_map: HashMap<String, String> = HashMap::new();
         let mut entries = Vec::new();
         for r in rows {
-            let mut bcs: Vec<&str> = r.barcode_text.split_whitespace().collect();
-            if !r.barcode.is_empty() && !bcs.contains(&r.barcode.as_str()) {
-                bcs.insert(0, r.barcode.as_str());
-            }
-            for bc in bcs {
+            for bc in exact_barcode_values(r) {
                 let f = fold_text(bc);
                 if !f.is_empty() {
                     exact_barcode_map.entry(f).or_insert_with(|| r.name.clone());
@@ -1222,6 +1270,18 @@ mod tests {
             arena.ranked_item_codes("red", 10),
             vec!["C-EXACT", "A-PREFIX", "B-SUBSTRING"]
         );
+    }
+
+    #[test]
+    fn barcode_containing_a_space_does_not_steal_another_items_exact_match() {
+        let mut pad = row("A-PAD", "Pad", "Tools", "Brand", "111 222", "111 222");
+        pad.barcodes = vec!["111 222".to_string()];
+        let pen = row("Z-PEN", "Pen", "Tools", "Brand", "222", "222");
+
+        let arena = CatalogArena::build(vec![pad, pen], None);
+
+        assert_eq!(arena.ranked_item_codes("222", 10)[0], "Z-PEN");
+        assert_eq!(arena.ranked_item_codes("111 222", 10), vec!["A-PAD"]);
     }
 
     #[test]
@@ -1329,6 +1389,7 @@ mod tests {
                     brand: brands[i % brands.len()].to_string(),
                     barcode: format!("8850000{i:05}"),
                     barcode_text: format!("8850000{i:05}"),
+                    barcodes: vec![format!("8850000{i:05}")],
                     uom_conversions: vec![("Box".to_string(), Decimal::from(12))],
                 })
                 .collect()
@@ -1431,6 +1492,7 @@ mod tests {
                     stock_uom: "Nos".to_string(),
                     item_group: groups[(i + 2) % groups.len()].to_string(),
                     brand: brands[(i + 3) % brands.len()].to_string(),
+                    barcodes: test_barcodes(&barcode, &barcode_text),
                     barcode,
                     barcode_text,
                     uom_conversions: Vec::new(),
@@ -1503,6 +1565,7 @@ mod tests {
                 brand: "Angkor".into(),
                 barcode: "bc-red".into(),
                 barcode_text: "bc-red extra_bc".into(),
+                barcodes: vec!["bc-red".into(), "extra_bc".into()],
                 uom_conversions: vec![],
             },
             CatalogSourceRow {
@@ -1514,6 +1577,7 @@ mod tests {
                 brand: "Straße".into(),
                 barcode: "ALT-CODE-1".into(),
                 barcode_text: "ALT-CODE-1".into(),
+                barcodes: vec!["ALT-CODE-1".into()],
                 uom_conversions: vec![],
             },
             CatalogSourceRow {
@@ -1525,6 +1589,7 @@ mod tests {
                 brand: "Brand".into(),
                 barcode: "red".into(),
                 barcode_text: "red".into(),
+                barcodes: vec!["red".into()],
                 uom_conversions: vec![],
             },
         ];

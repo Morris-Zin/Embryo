@@ -76,7 +76,7 @@ impl PendingSale {
                 .request_id
                 .as_deref()
                 .is_some_and(|id| Some(id) != request_id)
-            || (status != "posted" && request_id.is_none())
+            || (!matches!(status, "posted" | "failed" | "needs_review") && request_id.is_none())
         {
             return Progress::Review(
                 "ERPNext returned a status that could not be matched to this sale.".into(),
@@ -293,6 +293,23 @@ mod tests {
         assert_eq!(
             sale.advance(Operation::Check, Ok(posted)),
             Progress::Posted(receipt)
+        );
+    }
+
+    #[test]
+    fn cancelled_legacy_status_without_a_request_id_requires_review() {
+        let mut sale = pending();
+        let cancelled = json!({
+            "client_voucher_id": "client",
+            "request_id": null,
+            "status_url": "/status",
+            "status": "needs_review",
+            "error": {"code": "cancelled", "message": "The Sales Invoice INV-1 was cancelled."}
+        });
+
+        assert_eq!(
+            sale.advance(Operation::Check, Ok(cancelled)),
+            Progress::Review("The Sales Invoice INV-1 was cancelled.".into())
         );
     }
 

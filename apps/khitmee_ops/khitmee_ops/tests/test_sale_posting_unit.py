@@ -68,6 +68,81 @@ class TestSalePosting(unittest.TestCase):
 			)
 		prepare.assert_not_called()
 
+	def test_sync_status_recovery_preserves_the_original_a4_printer_type(self):
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-A4", docstatus=1)
+		binding = test_vouchers_unit.AttrDict(
+			reference_doctype="Sales Invoice", reference_name=doc.name, printer_type="a4"
+		)
+		local = SimpleNamespace(response_headers={}, site="site1")
+		with (
+			patch.object(sale_posting, "_verify_actor"),
+			patch.object(sale_posting, "request_for_key", return_value=None),
+			patch.object(sale_posting.frappe, "local", local, create=True),
+			patch.object(vouchers, "_lookup_idempotency", return_value=binding),
+			patch.object(vouchers, "_load_idempotent_document", return_value=doc),
+			patch.object(vouchers, "_sale_response", return_value={"voucher_no": doc.name}) as receipt,
+		):
+			result = sale_posting.status("CLIENT-A4")
+
+		self.assertEqual(result["status"], "posted")
+		self.assertEqual(result["voucher_no"], doc.name)
+		receipt.assert_called_once_with(doc, "a4")
+
+	def test_sync_status_reports_a_cancelled_invoice_without_a_receipt(self):
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-CANCELLED", docstatus=2)
+		binding = test_vouchers_unit.AttrDict(
+			reference_doctype="Sales Invoice", reference_name=doc.name, printer_type="a4"
+		)
+		local = SimpleNamespace(response_headers={}, site="site1")
+		with (
+			patch.object(sale_posting, "_verify_actor"),
+			patch.object(sale_posting, "request_for_key", return_value=None),
+			patch.object(sale_posting.frappe, "local", local, create=True),
+			patch.object(vouchers, "_lookup_idempotency", return_value=binding),
+			patch.object(vouchers, "_load_idempotent_document", return_value=doc),
+			patch.object(vouchers, "_sale_response") as receipt,
+		):
+			result = sale_posting.status("CLIENT-CANCELLED")
+
+		self.assertEqual(result["status"], "needs_review")
+		self.assertEqual(result["error"]["code"], "cancelled")
+		self.assertIn("cancelled", result["error"]["message"])
+		self.assertNotIn("voucher_no", result)
+		self.assertNotIn("receipt", result)
+		receipt.assert_not_called()
+
+	def test_posted_queue_status_reports_cancellation_instead_of_a_receipt(self):
+		now = datetime(2026, 11, 29, 12, 0)
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-CANCELLED", docstatus=2)
+		row = SimpleNamespace(
+			cashier=vouchers.frappe.session.user,
+			site="site1",
+			client_voucher_id="CLIENT-CANCELLED",
+			name="REQ-CANCELLED",
+			status="posted",
+			accepted_at=now,
+			attempts=1,
+			invoice=doc.name,
+			error_code=None,
+			payload=json.dumps({"printer_type": "a4"}),
+		)
+		local = SimpleNamespace(response_headers={}, site="site1")
+		with (
+			patch.object(sale_posting.frappe, "local", local, create=True),
+			patch.object(sale_posting.frappe, "get_doc", return_value=doc),
+			patch.object(sale_posting, "get_datetime", side_effect=lambda value: value),
+			patch.object(sale_posting, "now_datetime", return_value=now),
+			patch.object(vouchers, "_check_voucher_read_permission"),
+			patch.object(vouchers, "_sale_response") as receipt,
+		):
+			result = sale_posting._status(row)
+
+		self.assertEqual(result["status"], "needs_review")
+		self.assertEqual(result["error"]["code"], "cancelled")
+		self.assertNotIn("voucher_no", result)
+		self.assertNotIn("receipt", result)
+		receipt.assert_not_called()
+
 	def test_historical_sale_binding_replays_only_matching_invoice_lines(self):
 		first = {"item_code": "A", "qty": 0.005, "uom": "Kg", "rate": 10.1234}
 		second = {"item_code": "B", "qty": 2, "uom": None, "rate": None}

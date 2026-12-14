@@ -9,7 +9,8 @@
   "idempotency_key",
   "request_fingerprint",
   "reference_doctype",
-  "reference_name"
+  "reference_name",
+  "printer_type"
  ],
  "fields": [
   {
@@ -44,6 +45,13 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Reference Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "printer_type",
+   "fieldtype": "Select",
+   "label": "Printer Type",
+   "options": "voucher\na4",
    "read_only": 1
   }
  ],
