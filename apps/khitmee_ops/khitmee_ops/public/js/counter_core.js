@@ -610,6 +610,11 @@
 			updatePostingControls();
 		}
 
+		function forgetDefinitiveRejection(error) {
+			const serverRejected = error.serverRejected && [400, 403, 417, 422].includes(error.status);
+			if (state.pending && (serverRejected || error.status === 409)) rememberPosting(null);
+		}
+
 		function updatePostingControls() {
 			if (state.pending || state.submitting) {
 				for (const control of els.form.querySelectorAll("input, select, button")) {
@@ -647,7 +652,12 @@
 				return await lookupPosting();
 			} catch (error) {
 				if (error.status !== 404 || error.code !== "not_found" || state.pending.accepted) throw error;
-				return apiPost(config.submitEndpoint, state.pending.payload);
+				try {
+					return await apiPost(config.submitEndpoint, state.pending.payload);
+				} catch (postError) {
+					forgetDefinitiveRejection(postError);
+					throw postError;
+				}
 			}
 		}
 
@@ -743,9 +753,7 @@
 						result = await apiPost(config.submitEndpoint, payload);
 					} catch (error) {
 						// Only a definitive rejection of the original POST permits editing a new attempt.
-						if (state.pending && error.serverRejected && [400, 403, 417, 422].includes(error.status)) {
-							rememberPosting(null);
-						}
+						forgetDefinitiveRejection(error);
 						throw error;
 					}
 				}

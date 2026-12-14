@@ -614,11 +614,11 @@ class FakeDocument {
 	}
 }
 
-function response(status, message, retryAfter) {
+function response(status, message, retryAfter, extra = {}) {
 	return {
 		status,
 		ok: status >= 200 && status < 300,
-		json: async () => ({ message }),
+		json: async () => ({ message, ...extra }),
 		headers: { get: name => name.toLowerCase() === "retry-after" ? retryAfter || null : null },
 		statusText: "HTTP " + status,
 	};
@@ -708,6 +708,25 @@ async function recoveryScenario() {
 	assert.equal(screen.clearDisabled, true);
 }
 
+
+async function rejectedRecoveryScenario() {
+	const posts = [];
+	const screen = createCounter({
+		stored: { payload: original, accepted: false },
+		lookup: () => response(404, { error: { code: "not_found", message: "No sale was found for this request." } }),
+		submit: payload => {
+			posts.push(payload);
+			return response(403, { error: { message: "Warehouse access was revoked." } }, null, { exc_type: "PermissionError" });
+		},
+	});
+	await flush();
+	assert.deepEqual(posts.map(payload => payload.client_voucher_id), [original.client_voucher_id]);
+	assert.equal(screen.stored, null);
+	assert.equal(screen.clearDisabled, false);
+	assert.equal(screen.status, "Warehouse access was revoked.");
+	assert.deepEqual(screen.fetches.map(call => call.method), ["GET", "POST"]);
+}
+
 async function syncPrintScenario() {
 	const posts = [];
 	let attempts = 0;
@@ -766,6 +785,7 @@ async function queuedPrintScenario() {
 
 async function main() {
 	if (scenario === "recovery") await recoveryScenario();
+	else if (scenario === "rejected-recovery") await rejectedRecoveryScenario();
 	else if (scenario === "sync-print") await syncPrintScenario();
 	else if (scenario === "queued-print") await queuedPrintScenario();
 	else throw new Error("unknown scenario: " + scenario);
@@ -802,6 +822,9 @@ class TestCounterCoreRegression(unittest.TestCase):
 
 	def test_recovery_status_throttle_keeps_original_sale_identity(self):
 		self.run_counter_scenario("recovery")
+
+	def test_definitively_rejected_recovery_post_unfreezes_the_sale(self):
+		self.run_counter_scenario("rejected-recovery")
 
 	def test_sync_print_rejection_keeps_basket_and_replays_sale_id(self):
 		self.run_counter_scenario("sync-print")
