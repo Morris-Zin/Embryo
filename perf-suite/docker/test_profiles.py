@@ -755,6 +755,31 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertEqual(1, bad_rc, bad_out)
         self.assertIn("long-lived service status='exited'", bad_out)
 
+    def test_radical_savedocs_route_enters_edge_stock_write_admission_lane(self):
+        template = (DOCKER_DIR / "nginx-radical.conf.template").read_text(encoding="utf-8")
+        block_match = re.search(
+            r"location = /api/method/frappe\.desk\.form\.save\.savedocs \{(?P<body>.*?)\n\t\}",
+            template,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(block_match)
+        body = block_match.group("body")
+        self.assertIn("limit_conn rad_oracle_savedocs 3;", body)
+        self.assertIn("proxy_pass http://edge-server;", body)
+
+    def test_radical_frontend_bounds_client_socket_memory_for_export_downloads(self):
+        template = (DOCKER_DIR / "nginx-radical.conf.template").read_text(encoding="utf-8")
+        listen = next(line.strip() for line in template.splitlines() if line.strip().startswith("listen "))
+        self.assertIn("sndbuf=64k", listen)
+
+        export_match = re.search(
+            r"# Streaming Rust Profit CSV Export.*?proxy_pass http://edge-server;",
+            template,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(export_match)
+        self.assertIn("proxy_buffering off;", export_match.group(0))
+
     def test_mariadb_image_is_opt_in_overridable(self):
         db = parse_compose_services(DOCKER_DIR / "compose.base.yaml")["db"]
         self.assertEqual("${MARIADB_IMAGE:-mariadb:11.8}", db.get("image"))
