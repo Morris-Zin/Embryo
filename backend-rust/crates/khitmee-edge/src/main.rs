@@ -6,8 +6,11 @@
 mod auth;
 mod config;
 mod metrics;
+mod oracle_admission;
 mod proxy;
 mod router;
+#[cfg(test)]
+mod router_bench;
 
 use std::net::SocketAddr;
 use std::str::FromStr;
@@ -26,6 +29,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::config::EdgeConfig;
 use crate::metrics::EdgeMetrics;
+use crate::oracle_admission::OracleAdmission;
 use crate::router::{AppState, build_router};
 
 async fn build_mysql_connect_options(config: &EdgeConfig) -> anyhow::Result<(MySqlConnectOptions, &'static str)> {
@@ -68,7 +72,7 @@ async fn main() -> anyhow::Result<()> {
 
     let pool = MySqlPoolOptions::new()
         .max_connections(config.db_pool_max)
-        .min_connections(4)
+        .min_connections(config.db_pool_max.min(4))
         .acquire_timeout(Duration::from_secs(10))
         .idle_timeout(Duration::from_secs(300))
         .after_connect(move |conn, _meta| {
@@ -90,10 +94,10 @@ async fn main() -> anyhow::Result<()> {
         .timeout(Duration::from_secs(125))
         .build()?;
 
-    let ledger: Arc<dyn LedgerEngine> = Arc::new(DirectLedgerEngine::new(
-        pool.clone(),
-        config.stock_lock_protocol,
-    ));
+    let ledger: Arc<dyn LedgerEngine> = Arc::new(
+        DirectLedgerEngine::new(pool.clone(), config.stock_lock_protocol)
+            .with_fastpath_bin_first(config.fastpath_bin_first),
+    );
     let mut read_cfg = CounterReadConfig::default();
     if let Ok(ep) = std::env::var("KHITMEE_PRINT_ENDPOINT") {
         read_cfg.print_endpoint = ep;
@@ -109,6 +113,26 @@ async fn main() -> anyhow::Result<()> {
     let read: Arc<dyn ReadEngine> = Arc::new(DirectReadEngine::with_config(pool.clone(), read_cfg));
     let profit: Arc<dyn ProfitEngine> = Arc::new(DirectProfitEngine::new(pool.clone()));
     let metrics = Arc::new(EdgeMetrics::default());
+
+    if config.scheduler_only {
+        let mut ticker = tokio::time::interval(Duration::from_secs(config.scheduler_interval_secs));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tracing::info!(
+            interval_secs = config.scheduler_interval_secs,
+            "khitmee-edge scheduler-only loop listening"
+        );
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    metrics.scheduler_ticks_total.fetch_add(1, Ordering::Relaxed);
+                    if let Err(err) = profit.tick_dirty_rebuilder().await {
+                        tracing::warn!(error = %err, "scheduler dirty-rebuilder tick failed");
+                    }
+                }
+                _ = shutdown_signal() => return Ok(()),
+            }
+        }
+    }
 
     // Lightweight Tokio background scheduler replacing the 96 MiB Python `scheduler` container.
     if config.scheduler_enabled {
@@ -138,6 +162,7 @@ async fn main() -> anyhow::Result<()> {
         profit,
         http_client,
         metrics,
+        oracle_admission: Arc::new(OracleAdmission::from_config(&config)),
         db_transport,
     };
 
@@ -257,13 +282,22 @@ mod tests {
             oracle_url: "http://127.0.0.1:8000".to_string(),
             redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
             stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
             scheduler_enabled: false,
+            scheduler_only: false,
             scheduler_interval_secs: 60,
             ignore_csrf: false,
             parity_internal_enabled: false,
             parity_token: None,
             max_body_bytes: 50 * 1024 * 1024,
             search_only: false,
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 30,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 8,
+            oracle_stock_write_queue_timeout_secs: 30,
+            oracle_admission_retry_after_secs: 5,
         };
         let (_opts, transport) = build_mysql_connect_options(&cfg).await.unwrap();
         assert_eq!(transport, "tcp");

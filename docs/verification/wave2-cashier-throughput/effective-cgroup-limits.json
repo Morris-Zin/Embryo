@@ -1,0 +1,75 @@
+{
+  "captured_at_utc": "2026-12-11T06:01:15Z",
+  "slice": {
+    "cpu_max": "200000 100000",
+    "memory_max": "2147483648",
+    "cpu_stat": "usage_usec 576833116\nuser_usec 461087970\nsystem_usec 115745146\nnice_usec 0\nnr_periods 53007\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+    "memory_current": "605442048",
+    "final_cpu_max": "200000 100000",
+    "final_memory_max": "2147483648",
+    "final_memory_peak": "780529664",
+    "final_cpu_stat": "usage_usec 1541684519\nuser_usec 1251599036\nsystem_usec 290085482\nnice_usec 0\nnr_periods 71158\nnr_throttled 2\nthrottled_usec 131412\nnr_bursts 0\nburst_usec 0"
+  },
+  "containers": [
+    {
+      "name": "/khitmee-w2-throughput-backend-1",
+      "cgroup_parent": "khitmeew2throughput.slice",
+      "memory_bytes": 268435456,
+      "memory_mib": 256.0,
+      "nano_cpus": 0,
+      "cpu_shares": 1024,
+      "pid_cgroup": "0::/khitmeew2throughput.slice/docker-9377445580e951852ed64b838ce99606ea399bbeeb4bf5964522ddb16a1624d9.scope"
+    },
+    {
+      "name": "/khitmee-w2-throughput-db-1",
+      "cgroup_parent": "khitmeew2throughput.slice",
+      "memory_bytes": 402653184,
+      "memory_mib": 384.0,
+      "nano_cpus": 0,
+      "cpu_shares": 4050,
+      "pid_cgroup": "0::/khitmeew2throughput.slice/docker-4abe926d6a20a276a0f729ffab8e610d533de7c467345062446f360c8d7ab24d.scope"
+    },
+    {
+      "name": "/khitmee-w2-throughput-frontend-1",
+      "cgroup_parent": "khitmeew2throughput.slice",
+      "memory_bytes": 16777216,
+      "memory_mib": 16.0,
+      "nano_cpus": 0,
+      "cpu_shares": 1024,
+      "pid_cgroup": "0::/khitmeew2throughput.slice/docker-fc7477c2ef6fcad7b361f7b50694c23d5a2ba50567ac36d6960afff5b90e4341.scope"
+    },
+    {
+      "name": "/khitmee-w2-throughput-khitmee-edge-1",
+      "cgroup_parent": "khitmeew2throughput.slice",
+      "memory_bytes": 134217728,
+      "memory_mib": 128.0,
+      "nano_cpus": 0,
+      "cpu_shares": 4050,
+      "pid_cgroup": "0::/khitmeew2throughput.slice/docker-b357ab4fa07a0a3fd90ccf25d73744edd589cb6250df0155632e886c5a95b32b.scope"
+    },
+    {
+      "name": "/khitmee-w2-throughput-redis-cache-1",
+      "cgroup_parent": "khitmeew2throughput.slice",
+      "memory_bytes": 41943040,
+      "memory_mib": 40.0,
+      "nano_cpus": 0,
+      "cpu_shares": 1703,
+      "pid_cgroup": "0::/khitmeew2throughput.slice/docker-ab5292a718cb1e6a221b85c58af75de06e920014411fc28678450927a411db1a.scope"
+    },
+    {
+      "name": "/khitmee-w2-throughput-redis-queue-1",
+      "cgroup_parent": "khitmeew2throughput.slice",
+      "memory_bytes": 25165824,
+      "memory_mib": 24.0,
+      "nano_cpus": 0,
+      "cpu_shares": 1024,
+      "pid_cgroup": "0::/khitmeew2throughput.slice/docker-bbe8f5346727d8b0bb2d124bd77cb6d02ce69eefdb6c790b2645cc8c6cd02e97.scope"
+    }
+  ],
+  "systemd": [
+    "CPUQuotaPerSecUSec=2s",
+    "MemoryMax=2147483648",
+    "TasksMax=infinity"
+  ],
+  "final_capture_at_utc": "2026-12-11T06:33:53Z"
+}

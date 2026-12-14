@@ -1,0 +1,80 @@
+=== rust_oracle_diff (rollback) edge=http://khitmee-edge:8088 elapsed=8.138s ===
+  [PASS] voucher     pos_cash_10L                 handler=rust       940.4ms diffs=0
+  [PASS] voucher     pos_cash_50L                 handler=rust       849.3ms diffs=0
+  [PASS] voucher     pos_cash_200L                handler=rust      3072.7ms diffs=0
+  [PASS] voucher     price_override_rounding_4L   handler=rust       153.6ms diffs=0
+  [PASS] voucher     credit_sale_3L               handler=rust       117.1ms diffs=0
+  [PASS] voucher     direct_transfer_3L           handler=rust       163.5ms diffs=0
+  [FAIL] search      search:KM-00001              handler=fallback   419.1ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:%                     handler=fallback     5.4ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:_                     handler=fallback     4.1ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:definitely-no-such-item-xyz handler=fallback     4.0ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:Angkor Best Beverage 00001 handler=fallback     5.0ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:Beverages             handler=fallback     4.8ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:Angkor Best           handler=fallback     4.8ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:8850000000010         handler=fallback     5.0ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:aNGKOR bEST bEVERAGE 00001 handler=fallback     4.2ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:မရှိသောကုန်ပစ္စည်း    handler=fallback     3.5ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:မြန်မာ                handler=fallback     3.5ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:၀၁၂                   handler=fallback     7.9ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      search:___no_such_item___    handler=fallback     4.1ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      limit:0                      handler=fallback     4.4ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      limit:-3                     handler=fallback     4.0ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      limit:'2.9'                  handler=fallback     4.3ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      limit:'invalid'              handler=fallback     4.5ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  [FAIL] search      limit:99                     handler=fallback     4.5ms diffs=2 reason=unauthenticated_or_session_miss
+         DIFF {"path": "http.status_code", "kind": "exact", "rust": 403, "oracle": 200}
+         DIFF {"path": "handler", "kind": "session_unverified", "handled_by": "fallback", "reason": "unauthenticated_or_session_miss"}
+  PERSISTED_WRITES: ok=True persisted_writes=0
+Execution claims: {"failed": 18, "native_match": 6}
+VERDICT: FAIL
+Traceback (most recent call last):
+  File "/opt/khitmee-tools/rust_oracle_diff.py", line 2270, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/opt/khitmee-tools/rust_oracle_diff.py", line 2265, in main
+    return run_inside_container(args)
+  File "/opt/khitmee-tools/rust_oracle_diff.py", line 2095, in run_inside_container
+    out_path.write_text(json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/pathlib/__init__.py", line 809, in write_text
+    with self.open(mode='w', encoding=encoding, errors=errors, newline=newline) as f:
+         ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/pathlib/__init__.py", line 771, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+PermissionError: [Errno 13] Permission denied: '/opt/khitmee-out/rust-oracle-diff-rollback.json'

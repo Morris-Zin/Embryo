@@ -1,0 +1,313 @@
+{
+  "against_matches_controlled_order_count": 8,
+  "cases": [
+    {
+      "adjustment_against": "Stock - Shop 2 - KMD",
+      "adjustment_present": true,
+      "adjustment_rows": [
+        {
+          "account": "Stock Adjustment - KMD",
+          "against": "Stock - Shop 2 - KMD",
+          "credit": "0.0",
+          "debit": "0.01"
+        }
+      ],
+      "assigned_names": [
+        "zzzzzzzzzz",
+        "m000000001",
+        "m000000002",
+        "aaaaaaaaaa",
+        "m000000004",
+        "m000000005"
+      ],
+      "first_detail_idx": 1,
+      "first_leg_is_source": false,
+      "first_leg_is_target": true,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "aaaaaaaaaa",
+        "zzzzzzzzzz"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Shop 2 - KMD",
+        "Dist Hub 1 - KMD"
+      ],
+      "iteration": 0,
+      "source_sorts_first": false,
+      "submit_ms": 1444.3330200010678
+    },
+    {
+      "adjustment_against": "Stock - Dist Hub 1 - KMD",
+      "adjustment_present": true,
+      "adjustment_rows": [
+        {
+          "account": "Stock Adjustment - KMD",
+          "against": "Stock - Dist Hub 1 - KMD",
+          "credit": "0.0",
+          "debit": "0.01"
+        }
+      ],
+      "assigned_names": [
+        "aaaaaaaaaa",
+        "m000000001",
+        "m000000002",
+        "zzzzzzzzzz",
+        "m000000004",
+        "m000000005"
+      ],
+      "first_detail_idx": 1,
+      "first_leg_is_source": true,
+      "first_leg_is_target": false,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "aaaaaaaaaa",
+        "zzzzzzzzzz"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Dist Hub 1 - KMD",
+        "Shop 2 - KMD"
+      ],
+      "iteration": 0,
+      "source_sorts_first": true,
+      "submit_ms": 129.42370800010394
+    },
+    {
+      "adjustment_against": "Stock - Shop 2 - KMD",
+      "adjustment_present": true,
+      "adjustment_rows": [
+        {
+          "account": "Stock Adjustment - KMD",
+          "against": "Stock - Shop 2 - KMD",
+          "credit": "0.0",
+          "debit": "0.01"
+        }
+      ],
+      "assigned_names": [
+        "zzzzzzzzzz",
+        "m000000001",
+        "m000000002",
+        "aaaaaaaaaa",
+        "m000000004",
+        "m000000005"
+      ],
+      "first_detail_idx": 1,
+      "first_leg_is_source": false,
+      "first_leg_is_target": true,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "aaaaaaaaaa",
+        "zzzzzzzzzz"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Shop 2 - KMD",
+        "Dist Hub 1 - KMD"
+      ],
+      "iteration": 1,
+      "source_sorts_first": false,
+      "submit_ms": 126.71750299341511
+    },
+    {
+      "adjustment_against": "Stock - Dist Hub 1 - KMD",
+      "adjustment_present": true,
+      "adjustment_rows": [
+        {
+          "account": "Stock Adjustment - KMD",
+          "against": "Stock - Dist Hub 1 - KMD",
+          "credit": "0.0",
+          "debit": "0.01"
+        }
+      ],
+      "assigned_names": [
+        "aaaaaaaaaa",
+        "m000000001",
+        "m000000002",
+        "zzzzzzzzzz",
+        "m000000004",
+        "m000000005"
+      ],
+      "first_detail_idx": 1,
+      "first_leg_is_source": true,
+      "first_leg_is_target": false,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "aaaaaaaaaa",
+        "zzzzzzzzzz"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Dist Hub 1 - KMD",
+        "Shop 2 - KMD"
+      ],
+      "iteration": 1,
+      "source_sorts_first": true,
+      "submit_ms": 131.15106800250942
+    },
+    {
+      "adjustment_against": "Stock - Shop 2 - KMD",
+      "adjustment_present": true,
+      "adjustment_rows": [
+        {
+          "account": "Stock Adjustment - KMD",
+          "against": "Stock - Shop 2 - KMD",
+          "credit": "0.0",
+          "debit": "0.01"
+        }
+      ],
+      "assigned_names": [
+        "zzzzzzzzzz",
+        "m000000001",
+        "m000000002",
+        "aaaaaaaaaa",
+        "m000000004",
+        "m000000005"
+      ],
+      "first_detail_idx": 1,
+      "first_leg_is_source": false,
+      "first_leg_is_target": true,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "aaaaaaaaaa",
+        "zzzzzzzzzz"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Shop 2 - KMD",
+        "Dist Hub 1 - KMD"
+      ],
+      "iteration": 2,
+      "source_sorts_first": false,
+      "submit_ms": 139.43233899772167
+    },
+    {
+      "adjustment_against": "Stock - Dist Hub 1 - KMD",
+      "adjustment_present": true,
+      "adjustment_rows": [
+        {
+          "account": "Stock Adjustment - KMD",
+          "against": "Stock - Dist Hub 1 - KMD",
+          "credit": "0.0",
+          "debit": "0.01"
+        }
+      ],
+      "assigned_names": [
+        "aaaaaaaaaa",
+        "m000000001",
+        "m000000002",
+        "zzzzzzzzzz",
+        "m000000004",
+        "m000000005"
+      ],
+      "first_detail_idx": 1,
+      "first_leg_is_source": true,
+      "first_leg_is_target": false,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "aaaaaaaaaa",
+        "zzzzzzzzzz"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Dist Hub 1 - KMD",
+        "Shop 2 - KMD"
+      ],
+      "iteration": 2,
+      "source_sorts_first": true,
+      "submit_ms": 138.93925099546323
+    },
+    {
+      "adjustment_against": "Stock - Shop 2 - KMD",
+      "adjustment_present": true,
+      "adjustment_rows": [
+        {
+          "account": "Stock Adjustment - KMD",
+          "against": "Stock - Shop 2 - KMD",
+          "credit": "0.0",
+          "debit": "0.01"
+        }
+      ],
+      "assigned_names": [
+        "zzzzzzzzzz",
+        "m000000001",
+        "m000000002",
+        "aaaaaaaaaa",
+        "m000000004",
+        "m000000005"
+      ],
+      "first_detail_idx": 1,
+      "first_leg_is_source": false,
+      "first_leg_is_target": true,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "aaaaaaaaaa",
+        "zzzzzzzzzz"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Shop 2 - KMD",
+        "Dist Hub 1 - KMD"
+      ],
+      "iteration": 3,
+      "source_sorts_first": false,
+      "submit_ms": 139.63355599844363
+    },
+    {
+      "adjustment_against": "Stock - Dist Hub 1 - KMD",
+      "adjustment_present": true,
+      "adjustment_rows": [
+        {
+          "account": "Stock Adjustment - KMD",
+          "against": "Stock - Dist Hub 1 - KMD",
+          "credit": "0.0",
+          "debit": "0.01"
+        }
+      ],
+      "assigned_names": [
+        "aaaaaaaaaa",
+        "m000000001",
+        "m000000002",
+        "zzzzzzzzzz",
+        "m000000004",
+        "m000000005"
+      ],
+      "first_detail_idx": 1,
+      "first_leg_is_source": true,
+      "first_leg_is_target": false,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "aaaaaaaaaa",
+        "zzzzzzzzzz"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Dist Hub 1 - KMD",
+        "Shop 2 - KMD"
+      ],
+      "iteration": 3,
+      "source_sorts_first": true,
+      "submit_ms": 126.32890800159657
+    }
+  ],
+  "controlled_pair_count": 8,
+  "line_count": 3,
+  "min_hash_first_count": 8,
+  "persisted_table_count_delta": {
+    "tabGL Entry": 0,
+    "tabKhitmee Idempotency Log": 0,
+    "tabSales Invoice": 0,
+    "tabStock Entry": 0,
+    "tabStock Ledger Entry": 0,
+    "tabUser": 0,
+    "tabUser Permission": 0
+  },
+  "persisted_writes": 0,
+  "schema": "edge-wave2-transfer-adjustment-controlled-v1",
+  "seed": 43,
+  "site": "bench-loadtest.localhost",
+  "source": "Dist Hub 1 - KMD",
+  "target": "Shop 2 - KMD",
+  "warehouse_rows": [
+    {
+      "account": "Stock - Dist Hub 1 - KMD",
+      "name": "Dist Hub 1 - KMD"
+    },
+    {
+      "account": "Stock - Shop 2 - KMD",
+      "name": "Shop 2 - KMD"
+    }
+  ]
+}

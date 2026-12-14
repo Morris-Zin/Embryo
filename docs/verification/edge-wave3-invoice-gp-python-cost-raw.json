@@ -1,0 +1,881 @@
+{
+  "schema_version": "edge-wave3-invoice-gp-python-cost-v1",
+  "created_epoch": 1797092925,
+  "project": "khitmee-perf",
+  "site": "bench-loadtest.localhost",
+  "case_order": [
+    "fastgp_invoice_1d_shop1_ret0",
+    "fastgp_invoice_1d_shop1_ret1",
+    "fastgp_invoice_30d_shop1_ret1",
+    "fastgp_invoice_1d_shop1_page1_ret1_control"
+  ],
+  "samples_per_case": 7,
+  "memory_samples_per_case": 3,
+  "warmups_per_worker": 1,
+  "measurements": {
+    "fastgp_invoice_1d_shop1_ret0": {
+      "case": "fastgp_invoice_1d_shop1_ret0",
+      "target": true,
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD",
+        "group_by": "Invoice",
+        "include_returned_invoices": 0
+      },
+      "status": "ok",
+      "errors": [],
+      "row_counts": [
+        71
+      ],
+      "serialized_bytes": [
+        47126
+      ],
+      "latency_total_ms": {
+        "n": 7,
+        "min": 28.757,
+        "p50": 30.522,
+        "p95": 32.221,
+        "max": 32.377,
+        "mean": 30.551
+      },
+      "latency_run_ms": {
+        "n": 7,
+        "min": 28.374,
+        "p50": 30.136,
+        "p95": 31.82,
+        "max": 31.971,
+        "mean": 30.152
+      },
+      "latency_serialize_ms": {
+        "n": 7,
+        "min": 0.383,
+        "p50": 0.388,
+        "p95": 0.44,
+        "max": 0.454,
+        "mean": 0.399
+      },
+      "python_peak_bytes": {
+        "n": 3,
+        "min": 233279.0,
+        "p50": 233441.0,
+        "p95": 234026.0,
+        "max": 234091.0,
+        "mean": 233603.667
+      },
+      "python_current_bytes": {
+        "n": 3,
+        "min": 196082.0,
+        "p50": 196208.0,
+        "p95": 196846.1,
+        "max": 196917.0,
+        "mean": 196402.333
+      },
+      "traced_total_ms": {
+        "n": 3,
+        "min": 46.188,
+        "p50": 48.495,
+        "p95": 50.908,
+        "max": 51.176,
+        "mean": 48.62
+      },
+      "cold_first_iteration": {
+        "total_ms": 2372.391,
+        "vmrss_delta_bytes": 58380288,
+        "vmhwm_delta_bytes": 58171392,
+        "vmrss_after_gc_bytes": 116400128
+      },
+      "sample_iterations": [
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 31.468,
+          "serialize_ms": 0.39,
+          "total_ms": 31.858,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 116400128,
+          "vmrss_after_bytes": 116424704,
+          "vmhwm_before_bytes": 116400128,
+          "vmhwm_after_bytes": 116424704,
+          "vmrss_after_gc_bytes": 116424704
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 29.011,
+          "serialize_ms": 0.454,
+          "total_ms": 29.465,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 116424704,
+          "vmrss_after_bytes": 116428800,
+          "vmhwm_before_bytes": 116424704,
+          "vmhwm_after_bytes": 116428800,
+          "vmrss_after_gc_bytes": 116428800
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 29.912,
+          "serialize_ms": 0.388,
+          "total_ms": 30.3,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 116428800,
+          "vmrss_after_bytes": 116432896,
+          "vmhwm_before_bytes": 116428800,
+          "vmhwm_after_bytes": 116432896,
+          "vmrss_after_gc_bytes": 116432896
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 31.971,
+          "serialize_ms": 0.406,
+          "total_ms": 32.377,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 116432896,
+          "vmrss_after_bytes": 116432896,
+          "vmhwm_before_bytes": 116432896,
+          "vmhwm_after_bytes": 116432896,
+          "vmrss_after_gc_bytes": 116432896
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 30.189,
+          "serialize_ms": 0.387,
+          "total_ms": 30.576,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 116432896,
+          "vmrss_after_bytes": 116432896,
+          "vmhwm_before_bytes": 116432896,
+          "vmhwm_after_bytes": 116432896,
+          "vmrss_after_gc_bytes": 116432896
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 30.136,
+          "serialize_ms": 0.385,
+          "total_ms": 30.522,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 116432896,
+          "vmrss_after_bytes": 116432896,
+          "vmhwm_before_bytes": 116432896,
+          "vmhwm_after_bytes": 116432896,
+          "vmrss_after_gc_bytes": 116432896
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 28.374,
+          "serialize_ms": 0.383,
+          "total_ms": 28.757,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 116432896,
+          "vmrss_after_bytes": 116432896,
+          "vmhwm_before_bytes": 116432896,
+          "vmhwm_after_bytes": 116432896,
+          "vmrss_after_gc_bytes": 116432896
+        }
+      ],
+      "memory_iterations": [
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 51.176,
+          "python_current_bytes": 196082,
+          "python_peak_bytes": 233279,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 116432896,
+          "vmrss_after_bytes": 116432896,
+          "vmhwm_after_bytes": 116432896,
+          "vmrss_after_gc_bytes": 116432896
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 46.188,
+          "python_current_bytes": 196208,
+          "python_peak_bytes": 233441,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 116432896,
+          "vmrss_after_bytes": 116432896,
+          "vmhwm_after_bytes": 116432896,
+          "vmrss_after_gc_bytes": 116432896
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 48.495,
+          "python_current_bytes": 196917,
+          "python_peak_bytes": 234091,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 116432896,
+          "vmrss_after_bytes": 116432896,
+          "vmhwm_after_bytes": 116432896,
+          "vmrss_after_gc_bytes": 116432896
+        }
+      ]
+    },
+    "fastgp_invoice_1d_shop1_ret1": {
+      "case": "fastgp_invoice_1d_shop1_ret1",
+      "target": true,
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD",
+        "group_by": "Invoice",
+        "include_returned_invoices": 1
+      },
+      "status": "ok",
+      "errors": [],
+      "row_counts": [
+        71
+      ],
+      "serialized_bytes": [
+        47126
+      ],
+      "latency_total_ms": {
+        "n": 7,
+        "min": 33.378,
+        "p50": 36.381,
+        "p95": 37.504,
+        "max": 37.745,
+        "mean": 35.838
+      },
+      "latency_run_ms": {
+        "n": 7,
+        "min": 32.81,
+        "p50": 35.937,
+        "p95": 37.044,
+        "max": 37.277,
+        "mean": 35.361
+      },
+      "latency_serialize_ms": {
+        "n": 7,
+        "min": 0.421,
+        "p50": 0.444,
+        "p95": 0.571,
+        "max": 0.573,
+        "mean": 0.477
+      },
+      "python_peak_bytes": {
+        "n": 3,
+        "min": 234175.0,
+        "p50": 234234.0,
+        "p95": 234872.1,
+        "max": 234943.0,
+        "mean": 234450.667
+      },
+      "python_current_bytes": {
+        "n": 3,
+        "min": 196443.0,
+        "p50": 196444.0,
+        "p95": 197134.3,
+        "max": 197211.0,
+        "mean": 196699.333
+      },
+      "traced_total_ms": {
+        "n": 3,
+        "min": 53.791,
+        "p50": 58.968,
+        "p95": 61.573,
+        "max": 61.862,
+        "mean": 58.207
+      },
+      "cold_first_iteration": {
+        "total_ms": 931.812,
+        "vmrss_delta_bytes": 52297728,
+        "vmhwm_delta_bytes": 52080640,
+        "vmrss_after_gc_bytes": 109821952
+      },
+      "sample_iterations": [
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 32.81,
+          "serialize_ms": 0.568,
+          "total_ms": 33.378,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 109821952,
+          "vmrss_after_bytes": 109846528,
+          "vmhwm_before_bytes": 109821952,
+          "vmhwm_after_bytes": 109846528,
+          "vmrss_after_gc_bytes": 109846528
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 36.284,
+          "serialize_ms": 0.43,
+          "total_ms": 36.714,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 109846528,
+          "vmrss_after_bytes": 109846528,
+          "vmhwm_before_bytes": 109846528,
+          "vmhwm_after_bytes": 109846528,
+          "vmrss_after_gc_bytes": 109846528
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 33.685,
+          "serialize_ms": 0.573,
+          "total_ms": 34.258,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 109846528,
+          "vmrss_after_bytes": 109846528,
+          "vmhwm_before_bytes": 109846528,
+          "vmhwm_after_bytes": 109846528,
+          "vmrss_after_gc_bytes": 109846528
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 35.03,
+          "serialize_ms": 0.421,
+          "total_ms": 35.451,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 109846528,
+          "vmrss_after_bytes": 109846528,
+          "vmhwm_before_bytes": 109846528,
+          "vmhwm_after_bytes": 109846528,
+          "vmrss_after_gc_bytes": 109846528
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 36.502,
+          "serialize_ms": 0.439,
+          "total_ms": 36.941,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 109846528,
+          "vmrss_after_bytes": 109846528,
+          "vmhwm_before_bytes": 109846528,
+          "vmhwm_after_bytes": 109846528,
+          "vmrss_after_gc_bytes": 109846528
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 35.937,
+          "serialize_ms": 0.444,
+          "total_ms": 36.381,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 109846528,
+          "vmrss_after_bytes": 109846528,
+          "vmhwm_before_bytes": 109846528,
+          "vmhwm_after_bytes": 109846528,
+          "vmrss_after_gc_bytes": 109846528
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 37.277,
+          "serialize_ms": 0.467,
+          "total_ms": 37.745,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 109846528,
+          "vmrss_after_bytes": 109846528,
+          "vmhwm_before_bytes": 109846528,
+          "vmhwm_after_bytes": 109846528,
+          "vmrss_after_gc_bytes": 109846528
+        }
+      ],
+      "memory_iterations": [
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 61.862,
+          "python_current_bytes": 196443,
+          "python_peak_bytes": 234175,
+          "row_count": 71,
+          "serialized_bytes": 47125,
+          "vmrss_before_bytes": 109846528,
+          "vmrss_after_bytes": 109846528,
+          "vmhwm_after_bytes": 109846528,
+          "vmrss_after_gc_bytes": 109846528
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 58.968,
+          "python_current_bytes": 196444,
+          "python_peak_bytes": 234234,
+          "row_count": 71,
+          "serialized_bytes": 47126,
+          "vmrss_before_bytes": 109846528,
+          "vmrss_after_bytes": 109846528,
+          "vmhwm_after_bytes": 109846528,
+          "vmrss_after_gc_bytes": 109846528
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 53.791,
+          "python_current_bytes": 197211,
+          "python_peak_bytes": 234943,
+          "row_count": 71,
+          "serialized_bytes": 47125,
+          "vmrss_before_bytes": 109846528,
+          "vmrss_after_bytes": 109846528,
+          "vmhwm_after_bytes": 109846528,
+          "vmrss_after_gc_bytes": 109846528
+        }
+      ]
+    },
+    "fastgp_invoice_30d_shop1_ret1": {
+      "case": "fastgp_invoice_30d_shop1_ret1",
+      "target": false,
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD",
+        "group_by": "Invoice",
+        "include_returned_invoices": 1
+      },
+      "status": "ok",
+      "errors": [],
+      "row_counts": [
+        24554
+      ],
+      "serialized_bytes": [
+        16127034,
+        16127035
+      ],
+      "latency_total_ms": {
+        "n": 7,
+        "min": 9091.949,
+        "p50": 9209.986,
+        "p95": 9258.904,
+        "max": 9260.48,
+        "mean": 9192.216
+      },
+      "latency_run_ms": {
+        "n": 7,
+        "min": 8959.318,
+        "p50": 9081.695,
+        "p95": 9126.798,
+        "max": 9126.953,
+        "mean": 9059.298
+      },
+      "latency_serialize_ms": {
+        "n": 7,
+        "min": 128.291,
+        "p50": 132.341,
+        "p95": 140.229,
+        "max": 143.101,
+        "mean": 132.918
+      },
+      "python_peak_bytes": {
+        "n": 3,
+        "min": 67825425.0,
+        "p50": 67826560.0,
+        "p95": 67828121.5,
+        "max": 67828295.0,
+        "mean": 67826760.0
+      },
+      "python_current_bytes": {
+        "n": 3,
+        "min": 51376625.0,
+        "p50": 51377725.0,
+        "p95": 51379378.3,
+        "max": 51379562.0,
+        "mean": 51377970.667
+      },
+      "traced_total_ms": {
+        "n": 3,
+        "min": 12489.82,
+        "p50": 12744.581,
+        "p95": 12759.887,
+        "max": 12761.588,
+        "mean": 12665.33
+      },
+      "cold_first_iteration": {
+        "total_ms": 9973.113,
+        "vmrss_delta_bytes": 133275648,
+        "vmhwm_delta_bytes": 132976640,
+        "vmrss_after_gc_bytes": 174632960
+      },
+      "sample_iterations": [
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 9012.342,
+          "serialize_ms": 131.745,
+          "total_ms": 9144.088,
+          "row_count": 24554,
+          "serialized_bytes": 16127035,
+          "vmrss_before_bytes": 167563264,
+          "vmrss_after_bytes": 190251008,
+          "vmhwm_before_bytes": 206401536,
+          "vmhwm_after_bytes": 206401536,
+          "vmrss_after_gc_bytes": 174247936
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 8959.318,
+          "serialize_ms": 132.63,
+          "total_ms": 9091.949,
+          "row_count": 24554,
+          "serialized_bytes": 16127035,
+          "vmrss_before_bytes": 171958272,
+          "vmrss_after_bytes": 201699328,
+          "vmhwm_before_bytes": 206401536,
+          "vmhwm_after_bytes": 206401536,
+          "vmrss_after_gc_bytes": 185937920
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 9081.695,
+          "serialize_ms": 128.291,
+          "total_ms": 9209.986,
+          "row_count": 24554,
+          "serialized_bytes": 16127035,
+          "vmrss_before_bytes": 184680448,
+          "vmrss_after_bytes": 190263296,
+          "vmhwm_before_bytes": 206401536,
+          "vmhwm_after_bytes": 206401536,
+          "vmrss_after_gc_bytes": 174260224
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 9126.435,
+          "serialize_ms": 128.79,
+          "total_ms": 9255.226,
+          "row_count": 24554,
+          "serialized_bytes": 16127035,
+          "vmrss_before_bytes": 174067712,
+          "vmrss_after_bytes": 190300160,
+          "vmhwm_before_bytes": 206401536,
+          "vmhwm_after_bytes": 206401536,
+          "vmrss_after_gc_bytes": 174297088
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 9004.975,
+          "serialize_ms": 143.101,
+          "total_ms": 9148.075,
+          "row_count": 24554,
+          "serialized_bytes": 16127035,
+          "vmrss_before_bytes": 174071808,
+          "vmrss_after_bytes": 201486336,
+          "vmhwm_before_bytes": 206401536,
+          "vmhwm_after_bytes": 206401536,
+          "vmrss_after_gc_bytes": 185720832
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 9103.369,
+          "serialize_ms": 132.341,
+          "total_ms": 9235.711,
+          "row_count": 24554,
+          "serialized_bytes": 16127035,
+          "vmrss_before_bytes": 185511936,
+          "vmrss_after_bytes": 202014720,
+          "vmhwm_before_bytes": 206401536,
+          "vmhwm_after_bytes": 206401536,
+          "vmrss_after_gc_bytes": 186253312
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 9126.953,
+          "serialize_ms": 133.527,
+          "total_ms": 9260.48,
+          "row_count": 24554,
+          "serialized_bytes": 16127034,
+          "vmrss_before_bytes": 186028032,
+          "vmrss_after_bytes": 202383360,
+          "vmhwm_before_bytes": 206401536,
+          "vmhwm_after_bytes": 206401536,
+          "vmrss_after_gc_bytes": 186253312
+        }
+      ],
+      "memory_iterations": [
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 12489.82,
+          "python_current_bytes": 51377725,
+          "python_peak_bytes": 67826560,
+          "row_count": 24554,
+          "serialized_bytes": 16127036,
+          "vmrss_before_bytes": 186028032,
+          "vmrss_after_bytes": 260255744,
+          "vmhwm_after_bytes": 276373504,
+          "vmrss_after_gc_bytes": 244125696
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 12761.588,
+          "python_current_bytes": 51379562,
+          "python_peak_bytes": 67828295,
+          "row_count": 24554,
+          "serialized_bytes": 16127036,
+          "vmrss_before_bytes": 243884032,
+          "vmrss_after_bytes": 277204992,
+          "vmhwm_after_bytes": 277204992,
+          "vmrss_after_gc_bytes": 261074944
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 12744.581,
+          "python_current_bytes": 51376625,
+          "python_peak_bytes": 67825425,
+          "row_count": 24554,
+          "serialized_bytes": 16127036,
+          "vmrss_before_bytes": 260833280,
+          "vmrss_after_bytes": 277188608,
+          "vmhwm_after_bytes": 277188608,
+          "vmrss_after_gc_bytes": 261058560
+        }
+      ]
+    },
+    "fastgp_invoice_1d_shop1_page1_ret1_control": {
+      "case": "fastgp_invoice_1d_shop1_page1_ret1_control",
+      "target": false,
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD",
+        "group_by": "Invoice",
+        "include_returned_invoices": 1,
+        "invoice_page": 1
+      },
+      "status": "ok",
+      "errors": [],
+      "row_counts": [
+        50
+      ],
+      "serialized_bytes": [
+        34252,
+        34253
+      ],
+      "latency_total_ms": {
+        "n": 7,
+        "min": 21.744,
+        "p50": 22.361,
+        "p95": 22.954,
+        "max": 22.962,
+        "mean": 22.359
+      },
+      "latency_run_ms": {
+        "n": 7,
+        "min": 21.453,
+        "p50": 22.053,
+        "p95": 22.658,
+        "max": 22.672,
+        "mean": 22.061
+      },
+      "latency_serialize_ms": {
+        "n": 7,
+        "min": 0.29,
+        "p50": 0.294,
+        "p95": 0.31,
+        "max": 0.311,
+        "mean": 0.298
+      },
+      "python_peak_bytes": {
+        "n": 3,
+        "min": 289211.0,
+        "p50": 289826.0,
+        "p95": 289860.2,
+        "max": 289864.0,
+        "mean": 289633.667
+      },
+      "python_current_bytes": {
+        "n": 3,
+        "min": 163109.0,
+        "p50": 163259.0,
+        "p95": 163561.4,
+        "max": 163595.0,
+        "mean": 163321.0
+      },
+      "traced_total_ms": {
+        "n": 3,
+        "min": 39.907,
+        "p50": 40.997,
+        "p95": 41.059,
+        "max": 41.066,
+        "mean": 40.657
+      },
+      "cold_first_iteration": {
+        "total_ms": 1498.357,
+        "vmrss_delta_bytes": 52113408,
+        "vmhwm_delta_bytes": 51404800,
+        "vmrss_after_gc_bytes": 109383680
+      },
+      "sample_iterations": [
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 22.053,
+          "serialize_ms": 0.308,
+          "total_ms": 22.361,
+          "row_count": 50,
+          "serialized_bytes": 34253,
+          "vmrss_before_bytes": 109383680,
+          "vmrss_after_bytes": 109404160,
+          "vmhwm_before_bytes": 109383680,
+          "vmhwm_after_bytes": 109404160,
+          "vmrss_after_gc_bytes": 109404160
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 21.501,
+          "serialize_ms": 0.294,
+          "total_ms": 21.795,
+          "row_count": 50,
+          "serialized_bytes": 34253,
+          "vmrss_before_bytes": 109404160,
+          "vmrss_after_bytes": 109404160,
+          "vmhwm_before_bytes": 109404160,
+          "vmhwm_after_bytes": 109404160,
+          "vmrss_after_gc_bytes": 109404160
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 21.515,
+          "serialize_ms": 0.296,
+          "total_ms": 21.811,
+          "row_count": 50,
+          "serialized_bytes": 34252,
+          "vmrss_before_bytes": 109404160,
+          "vmrss_after_bytes": 109408256,
+          "vmhwm_before_bytes": 109404160,
+          "vmhwm_after_bytes": 109408256,
+          "vmrss_after_gc_bytes": 109408256
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 22.672,
+          "serialize_ms": 0.29,
+          "total_ms": 22.962,
+          "row_count": 50,
+          "serialized_bytes": 34253,
+          "vmrss_before_bytes": 109408256,
+          "vmrss_after_bytes": 109408256,
+          "vmhwm_before_bytes": 109408256,
+          "vmhwm_after_bytes": 109408256,
+          "vmrss_after_gc_bytes": 109408256
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 22.608,
+          "serialize_ms": 0.294,
+          "total_ms": 22.902,
+          "row_count": 50,
+          "serialized_bytes": 34253,
+          "vmrss_before_bytes": 109408256,
+          "vmrss_after_bytes": 109408256,
+          "vmhwm_before_bytes": 109408256,
+          "vmhwm_after_bytes": 109408256,
+          "vmrss_after_gc_bytes": 109408256
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 22.626,
+          "serialize_ms": 0.311,
+          "total_ms": 22.936,
+          "row_count": 50,
+          "serialized_bytes": 34253,
+          "vmrss_before_bytes": 109408256,
+          "vmrss_after_bytes": 109408256,
+          "vmhwm_before_bytes": 109408256,
+          "vmhwm_after_bytes": 109408256,
+          "vmrss_after_gc_bytes": 109408256
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "run_ms": 21.453,
+          "serialize_ms": 0.29,
+          "total_ms": 21.744,
+          "row_count": 50,
+          "serialized_bytes": 34253,
+          "vmrss_before_bytes": 109408256,
+          "vmrss_after_bytes": 109412352,
+          "vmhwm_before_bytes": 109408256,
+          "vmhwm_after_bytes": 109412352,
+          "vmrss_after_gc_bytes": 109412352
+        }
+      ],
+      "memory_iterations": [
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 40.997,
+          "python_current_bytes": 163259,
+          "python_peak_bytes": 289826,
+          "row_count": 50,
+          "serialized_bytes": 34253,
+          "vmrss_before_bytes": 109412352,
+          "vmrss_after_bytes": 109416448,
+          "vmhwm_after_bytes": 109416448,
+          "vmrss_after_gc_bytes": 109416448
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 39.907,
+          "python_current_bytes": 163595,
+          "python_peak_bytes": 289864,
+          "row_count": 50,
+          "serialized_bytes": 34253,
+          "vmrss_before_bytes": 109416448,
+          "vmrss_after_bytes": 109416448,
+          "vmhwm_after_bytes": 109416448,
+          "vmrss_after_gc_bytes": 109416448
+        },
+        {
+          "status": "ok",
+          "error": null,
+          "traced_total_ms": 41.066,
+          "python_current_bytes": 163109,
+          "python_peak_bytes": 289211,
+          "row_count": 50,
+          "serialized_bytes": 34252,
+          "vmrss_before_bytes": 109416448,
+          "vmrss_after_bytes": 109420544,
+          "vmhwm_after_bytes": 109420544,
+          "vmrss_after_gc_bytes": 109420544
+        }
+      ]
+    }
+  },
+  "passed": true
+}

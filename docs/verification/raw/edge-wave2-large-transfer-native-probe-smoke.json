@@ -1,0 +1,281 @@
+{
+  "cases": [
+    {
+      "adjustment_against": null,
+      "adjustment_present": false,
+      "adjustment_rows": [],
+      "client_voucher_id": "probe-transfer-adjustment-42-3L-r0",
+      "explain": [
+        {
+          "Extra": "Using index condition; Using where",
+          "id": 1,
+          "key": "voucher_no_voucher_type_index",
+          "key_len": "1126",
+          "possible_keys": "voucher_type,voucher_no_voucher_type_index",
+          "ref": "const,const",
+          "rows": "6",
+          "select_type": "SIMPLE",
+          "table": "tabStock Ledger Entry",
+          "type": "ref"
+        }
+      ],
+      "first_detail_idx": 1,
+      "first_detail_item": "KM-00086",
+      "first_leg_is_source": true,
+      "first_leg_is_target": false,
+      "first_leg_max_hash_name_first": false,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "a5ab18a4c0",
+        "b52277c5bd"
+      ],
+      "first_leg_qty_signs_unordered": [
+        "out",
+        "in"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Dist Hub 1 - KMD",
+        "Shop 2 - KMD"
+      ],
+      "gl_accounts": [
+        "Stock - Shop 2 - KMD",
+        "Stock - Dist Hub 1 - KMD"
+      ],
+      "gl_row_count": 2,
+      "idempotency_key_sha256": "Administrator:transfer:probe-transfer-adjustment-42-3L-r0",
+      "line_count": 3,
+      "repeat": 0,
+      "seed": 42,
+      "submit_ms": 508.37662498815916,
+      "voucher_no_series": "MAT-STE-2026"
+    },
+    {
+      "adjustment_against": null,
+      "adjustment_present": false,
+      "adjustment_rows": [],
+      "client_voucher_id": "probe-transfer-adjustment-42-20L-r0",
+      "explain": [
+        {
+          "Extra": "Using index condition; Using where",
+          "id": 1,
+          "key": "voucher_no_voucher_type_index",
+          "key_len": "1126",
+          "possible_keys": "voucher_type,voucher_no_voucher_type_index",
+          "ref": "const,const",
+          "rows": "40",
+          "select_type": "SIMPLE",
+          "table": "tabStock Ledger Entry",
+          "type": "ref"
+        }
+      ],
+      "first_detail_idx": 1,
+      "first_detail_item": "KM-00086",
+      "first_leg_is_source": false,
+      "first_leg_is_target": true,
+      "first_leg_max_hash_name_first": false,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "253f666030",
+        "4aef20bce1"
+      ],
+      "first_leg_qty_signs_unordered": [
+        "in",
+        "out"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Shop 2 - KMD",
+        "Dist Hub 1 - KMD"
+      ],
+      "gl_accounts": [
+        "Stock - Dist Hub 1 - KMD",
+        "Stock - Shop 2 - KMD"
+      ],
+      "gl_row_count": 2,
+      "idempotency_key_sha256": "Administrator:transfer:probe-transfer-adjustment-42-20L-r0",
+      "line_count": 20,
+      "repeat": 0,
+      "seed": 42,
+      "submit_ms": 582.0985010068398,
+      "voucher_no_series": "MAT-STE-2026"
+    },
+    {
+      "adjustment_against": null,
+      "adjustment_present": false,
+      "adjustment_rows": [],
+      "client_voucher_id": "probe-transfer-adjustment-42-50L-r0",
+      "explain": [
+        {
+          "Extra": "Using index condition; Using where",
+          "id": 1,
+          "key": "voucher_no_voucher_type_index",
+          "key_len": "1126",
+          "possible_keys": "voucher_type,voucher_no_voucher_type_index",
+          "ref": "const,const",
+          "rows": "100",
+          "select_type": "SIMPLE",
+          "table": "tabStock Ledger Entry",
+          "type": "ref"
+        }
+      ],
+      "first_detail_idx": 1,
+      "first_detail_item": "KM-00086",
+      "first_leg_is_source": false,
+      "first_leg_is_target": true,
+      "first_leg_max_hash_name_first": false,
+      "first_leg_min_hash_name_first": true,
+      "first_leg_names_unordered": [
+        "09dedbb4b4",
+        "4eb6eb0723"
+      ],
+      "first_leg_qty_signs_unordered": [
+        "in",
+        "out"
+      ],
+      "first_leg_warehouses_unordered": [
+        "Shop 2 - KMD",
+        "Dist Hub 1 - KMD"
+      ],
+      "gl_accounts": [
+        "Stock - Dist Hub 1 - KMD",
+        "Stock - Shop 2 - KMD"
+      ],
+      "gl_row_count": 2,
+      "idempotency_key_sha256": "Administrator:transfer:probe-transfer-adjustment-42-50L-r0",
+      "line_count": 50,
+      "repeat": 0,
+      "seed": 42,
+      "submit_ms": 1031.9447560032131,
+      "voucher_no_series": "MAT-STE-2026"
+    }
+  ],
+  "company": "Khit Me Distribution",
+  "company_defaults": [
+    {
+      "default_expense_account": "Cost of Goods Sold - KMD",
+      "default_inventory_account": "Stock In Hand - KMD",
+      "name": "Khit Me Distribution",
+      "stock_adjustment_account": "Stock Adjustment - KMD"
+    }
+  ],
+  "groups_by_line_count": {
+    "20": {
+      "adjustment_absent": 1,
+      "adjustment_frequency": 0.0,
+      "adjustment_present": 0,
+      "against_counts": {},
+      "errors": 0,
+      "first_leg_max_hash_name_first_count": 0,
+      "first_leg_min_hash_name_first_count": 1,
+      "first_leg_source_count": 0,
+      "first_leg_target_count": 1,
+      "n": 1,
+      "submit_ms_max": 582.0985010068398,
+      "submit_ms_median": 582.0985010068398,
+      "submit_ms_min": 582.0985010068398
+    },
+    "3": {
+      "adjustment_absent": 1,
+      "adjustment_frequency": 0.0,
+      "adjustment_present": 0,
+      "against_counts": {},
+      "errors": 0,
+      "first_leg_max_hash_name_first_count": 0,
+      "first_leg_min_hash_name_first_count": 1,
+      "first_leg_source_count": 1,
+      "first_leg_target_count": 0,
+      "n": 1,
+      "submit_ms_max": 508.37662498815916,
+      "submit_ms_median": 508.37662498815916,
+      "submit_ms_min": 508.37662498815916
+    },
+    "50": {
+      "adjustment_absent": 1,
+      "adjustment_frequency": 0.0,
+      "adjustment_present": 0,
+      "against_counts": {},
+      "errors": 0,
+      "first_leg_max_hash_name_first_count": 0,
+      "first_leg_min_hash_name_first_count": 1,
+      "first_leg_source_count": 0,
+      "first_leg_target_count": 1,
+      "n": 1,
+      "submit_ms_max": 1031.9447560032131,
+      "submit_ms_median": 1031.9447560032131,
+      "submit_ms_min": 1031.9447560032131
+    }
+  },
+  "persisted_table_count_delta": {
+    "tabGL Entry": 0,
+    "tabKhitmee Idempotency Log": 0,
+    "tabSales Invoice": 0,
+    "tabStock Entry": 0,
+    "tabStock Ledger Entry": 0,
+    "tabUser": 0,
+    "tabUser Permission": 0
+  },
+  "persisted_writes": 0,
+  "schema": "edge-wave2-transfer-adjustment-probe-v1",
+  "site": "bench-loadtest.localhost",
+  "source": "Dist Hub 1 - KMD",
+  "started_utc": "2026-12-11T03:02:56Z",
+  "stock_ledger_indexes": {
+    "PRIMARY": [
+      "name"
+    ],
+    "batch_no": [
+      "batch_no"
+    ],
+    "creation": [
+      "creation"
+    ],
+    "item_code_warehouse_posting_datetime_creation_index": [
+      "item_code",
+      "warehouse",
+      "posting_datetime",
+      "creation"
+    ],
+    "khitmee_sle_company_cancelled_date_wh": [
+      "company",
+      "is_cancelled",
+      "warehouse",
+      "posting_date"
+    ],
+    "khitmee_sle_company_posting_creation": [
+      "company",
+      "posting_datetime",
+      "creation"
+    ],
+    "project": [
+      "project"
+    ],
+    "serial_and_batch_bundle": [
+      "serial_and_batch_bundle"
+    ],
+    "to_rename": [
+      "to_rename"
+    ],
+    "voucher_detail_no": [
+      "voucher_detail_no"
+    ],
+    "voucher_no_voucher_type_index": [
+      "voucher_no",
+      "voucher_type"
+    ],
+    "voucher_type": [
+      "voucher_type"
+    ]
+  },
+  "target": "Shop 2 - KMD",
+  "warehouse_rows": [
+    {
+      "account": "Stock - Dist Hub 1 - KMD",
+      "company": "Khit Me Distribution",
+      "name": "Dist Hub 1 - KMD"
+    },
+    {
+      "account": "Stock - Shop 2 - KMD",
+      "company": "Khit Me Distribution",
+      "name": "Shop 2 - KMD"
+    }
+  ]
+}

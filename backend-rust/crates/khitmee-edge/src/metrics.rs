@@ -16,8 +16,8 @@ pub struct EdgeMetrics {
     pub in_flight: AtomicU64,
     pub total_latency_us: AtomicU64,
     pub scheduler_ticks_total: AtomicU64,
-    fallback_reasons: Mutex<BTreeMap<String, u64>>,
-    handled_endpoints: Mutex<BTreeMap<String, u64>>,
+    fallback_reasons: Mutex<BTreeMap<&'static str, u64>>,
+    handled_endpoints: Mutex<BTreeMap<&'static str, u64>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -35,23 +35,23 @@ pub struct MetricsSnapshot {
 }
 
 impl EdgeMetrics {
-    pub fn record_handled(&self, endpoint: &str, elapsed_us: u64) {
+    pub fn record_handled(&self, endpoint: &'static str, elapsed_us: u64) {
         self.requests_total.fetch_add(1, Ordering::Relaxed);
         self.handled_fastpath_total.fetch_add(1, Ordering::Relaxed);
         self.total_latency_us
             .fetch_add(elapsed_us, Ordering::Relaxed);
         if let Ok(mut map) = self.handled_endpoints.lock() {
-            *map.entry(endpoint.to_string()).or_insert(0) += 1;
+            *map.entry(endpoint).or_insert(0) += 1;
         }
     }
 
-    pub fn record_fallback(&self, reason_code: &str, elapsed_us: u64) {
+    pub fn record_fallback(&self, reason_code: &'static str, elapsed_us: u64) {
         self.requests_total.fetch_add(1, Ordering::Relaxed);
         self.fallback_proxy_total.fetch_add(1, Ordering::Relaxed);
         self.total_latency_us
             .fetch_add(elapsed_us, Ordering::Relaxed);
         if let Ok(mut map) = self.fallback_reasons.lock() {
-            *map.entry(reason_code.to_string()).or_insert(0) += 1;
+            *map.entry(reason_code).or_insert(0) += 1;
         }
     }
 
@@ -89,12 +89,12 @@ impl EdgeMetrics {
             handled_endpoints: self
                 .handled_endpoints
                 .lock()
-                .map(|m| m.clone())
+                .map(|m| m.iter().map(|(k, v)| ((*k).to_string(), *v)).collect())
                 .unwrap_or_default(),
             fallback_reasons: self
                 .fallback_reasons
                 .lock()
-                .map(|m| m.clone())
+                .map(|m| m.iter().map(|(k, v)| ((*k).to_string(), *v)).collect())
                 .unwrap_or_default(),
         }
     }

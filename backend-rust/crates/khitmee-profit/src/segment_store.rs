@@ -286,19 +286,26 @@ pub fn try_read_verified_segment(
         return None;
     }
     let mut child_amounts: Vec<[f64; 2]> = Vec::with_capacity(count as usize);
-    let mut pair_buf = [0u8; 16];
-    for _ in 0..count {
-        if decoder.read_exact(&mut pair_buf).is_err() {
+    const PAIR_DECODE_BATCH: usize = 4096;
+    let mut remaining = count as usize;
+    let mut pair_bytes = vec![0u8; remaining.min(PAIR_DECODE_BATCH) * 16];
+    while remaining > 0 {
+        let batch = remaining.min(PAIR_DECODE_BATCH);
+        let batch_bytes = &mut pair_bytes[..batch * 16];
+        if decoder.read_exact(batch_bytes).is_err() {
             out_buf.clear();
             return None;
         }
-        let base = f64::from_le_bytes(pair_buf[..8].try_into().unwrap());
-        let buying = f64::from_le_bytes(pair_buf[8..].try_into().unwrap());
-        if !base.is_finite() || !buying.is_finite() {
-            out_buf.clear();
-            return None;
+        for pair in batch_bytes.as_chunks::<16>().0 {
+            let base = f64::from_le_bytes(pair[..8].try_into().unwrap());
+            let buying = f64::from_le_bytes(pair[8..].try_into().unwrap());
+            if !base.is_finite() || !buying.is_finite() {
+                out_buf.clear();
+                return None;
+            }
+            child_amounts.push([base, buying]);
         }
-        child_amounts.push([base, buying]);
+        remaining -= batch;
     }
     let mut extra = [0u8; 1];
     match decoder.read(&mut extra) {
@@ -398,9 +405,16 @@ pub fn write_segment_atomic(
         writer.write_all(&header_json)?;
         let mut encoder = FrameEncoder::new(writer);
         encoder.write_all(raw_csv_bytes)?;
-        for pair in &totals.child_amounts {
-            encoder.write_all(&pair[0].to_le_bytes())?;
-            encoder.write_all(&pair[1].to_le_bytes())?;
+        const PAIR_ENCODE_BATCH: usize = 4096;
+        let mut pair_bytes =
+            Vec::with_capacity(totals.child_amounts.len().min(PAIR_ENCODE_BATCH) * 16);
+        for chunk in totals.child_amounts.chunks(PAIR_ENCODE_BATCH) {
+            pair_bytes.clear();
+            for pair in chunk {
+                pair_bytes.extend_from_slice(&pair[0].to_le_bytes());
+                pair_bytes.extend_from_slice(&pair[1].to_le_bytes());
+            }
+            encoder.write_all(&pair_bytes)?;
         }
         let mut inner = encoder
             .finish()
@@ -438,5 +452,69 @@ pub fn invalidate_day_segments(
     for include_returns in [false, true] {
         let path = segment_path(&dir, company, posting_date, include_returns);
         let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batched_child_amount_stream_round_trips_across_batch_boundary() {
+        let day = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
+        let stamp = SegmentStamp::build(
+            "Khit Me Distribution",
+            day,
+            false,
+            7,
+            &RepostSignature::default(),
+            &SiteProfitFlags::default(),
+            true,
+            Some("MMK"),
+            14_538,
+            Some("2026-11-25 12:30:00.000000"),
+        );
+        let row_count = 4_097usize;
+        let mut payload = Vec::new();
+        for idx in 0..row_count {
+            payload.extend_from_slice(
+                format!("ACC-SINV-2026-{idx:05},KM-ITEM,2.0,12500.125,8000.25\r\n").as_bytes(),
+            );
+        }
+        let child_amounts: Vec<[f64; 2]> = (0..row_count)
+            .map(|idx| {
+                [
+                    f64::from_bits(0x3ff0_0000_0000_0000 + idx as u64),
+                    f64::from_bits(0x3fe0_0000_0000_0000 + (idx * 3) as u64),
+                ]
+            })
+            .collect();
+        let totals = SegmentTotals::from_accumulators(
+            row_count as u64,
+            true,
+            0.0,
+            0.0,
+            Decimal::ZERO,
+            Decimal::ZERO,
+            Decimal::ZERO,
+            payload.len() as u64,
+            child_amounts.clone(),
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "khitmee_segment_batch_test_{}_{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        write_segment_atomic(&dir, &stamp, &totals, day, &payload).unwrap();
+
+        let mut out_buf = Vec::new();
+        let read_totals = try_read_verified_segment(&dir, &stamp, day, &mut out_buf).unwrap();
+        assert_eq!(out_buf, payload);
+        assert_eq!(read_totals.child_amounts.len(), row_count);
+        for (actual, expected) in read_totals.child_amounts.iter().zip(&child_amounts) {
+            assert_eq!(actual[0].to_bits(), expected[0].to_bits());
+            assert_eq!(actual[1].to_bits(), expected[1].to_bits());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

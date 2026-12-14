@@ -428,12 +428,21 @@ def print_json(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str))
 
 
+def plan_options(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "min_hub_hot_qty": args.min_hub_hot_qty,
+        "hub_hot_rank": args.hub_hot_rank,
+        "min_shop_hot_qty": args.min_shop_hot_qty,
+        "shop_hot_rank": args.shop_hot_rank,
+    }
+
+
 def run_check_only(args: argparse.Namespace) -> int:
     site = connect_and_assert_site(args.site, args.allow_non_bench_site)
     frappe.db.sql("SET TRANSACTION READ ONLY")
     manifest, manifest_path = load_manifest(args.manifest)
     live_bins = fetch_live_bins()
-    plan = compute_replenishment_plan(manifest, live_bins)
+    plan = compute_replenishment_plan(manifest, live_bins, **plan_options(args))
     payload = {
         "event": "stock_replenishment_check",
         "site": site,
@@ -449,7 +458,8 @@ def run_apply(args: argparse.Namespace) -> int:
     site = connect_and_assert_site(args.site, args.allow_non_bench_site)
     manifest, manifest_path = load_manifest(args.manifest)
     live_before = fetch_live_bins()
-    plan = compute_replenishment_plan(manifest, live_before)
+    options = plan_options(args)
+    plan = compute_replenishment_plan(manifest, live_before, **options)
     if plan["total_deficits"] == 0:
         print_json(
             {
@@ -463,7 +473,7 @@ def run_apply(args: argparse.Namespace) -> int:
         )
         return 0
 
-    before_snapshots = hot_bin_snapshots(manifest, live_before)
+    before_snapshots = hot_bin_snapshots(manifest, live_before, **options)
     valuation_rates = resolve_valuation_rates(plan)
     try:
         vouchers = post_replenishment_stock_entries(manifest, plan, valuation_rates, batch_size=DEFAULT_BATCH_SIZE)
@@ -475,7 +485,7 @@ def run_apply(args: argparse.Namespace) -> int:
     live_after = fetch_live_bins()
     shortfalls = verify_plan_applied(plan, live_after)
     closing_verification = verify_completed_stock_closings()
-    after_snapshots = hot_bin_snapshots(manifest, live_after)
+    after_snapshots = hot_bin_snapshots(manifest, live_after, **options)
     summary = {
         "event": "stock_replenishment_apply",
         "site": site,
@@ -505,6 +515,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--site", default=BENCH_SITE)
     parser.add_argument("--allow-non-bench-site", action="store_true")
     parser.add_argument("--manifest")
+    parser.add_argument("--min-hub-hot-qty", type=float, default=1500.0)
+    parser.add_argument("--hub-hot-rank", type=int, default=50)
+    parser.add_argument("--min-shop-hot-qty", type=float, default=400.0)
+    parser.add_argument("--shop-hot-rank", type=int, default=50)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--check-only", action="store_true")
     modes.add_argument("--apply", action="store_true")

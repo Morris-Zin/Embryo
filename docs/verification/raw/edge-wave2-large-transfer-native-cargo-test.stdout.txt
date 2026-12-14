@@ -1,0 +1,224 @@
+
+running 42 tests
+test engine::tests::repeatable_read_normalizer_accepts_mariadb_variants ... ok
+test engine::tests::sale_rtt2_sql_uses_valid_distinct_and_avoids_item_price_filesort ... ok
+test fingerprint::tests::idempotency_key_and_normalization ... ok
+test engine::tests::rtt1_sql_enforces_idempotency_then_item_then_bin_then_clock_order ... ok
+test fingerprint::tests::sale_fingerprint_folds_negative_zero_rate ... ok
+test fingerprint::tests::sale_fingerprint_preserves_item_order_unlike_legacy ... ok
+test fingerprint::tests::transfer_fingerprint_sorts_items_canonically ... ok
+test fingerprint::tests::unicode_escaping_matches_python_ensure_ascii ... ok
+test gate::tests::clean_set_a_sale_passes_gate ... ok
+test gate::tests::transfer_gate_rejects_dispatch_and_receive ... ok
+test gate::tests::set_a_gate_fails_closed_on_every_exclusion ... ok
+test gl_ple::tests::credit_sale_produces_4_gl_and_1_ple_balanced ... ok
+test gl_ple::tests::material_transfer_with_1_cent_sle_residual_emits_stock_adjustment_row ... ok
+test gl_ple::tests::material_transfer_uses_stock_adjustment_against ... ok
+test gl_ple::tests::negative_half_cent_sle_diff_rounds_signed_matching_erpnext_legacy ... ok
+test gl_ple::tests::pos_cash_sale_with_round_off_produces_7_gl_and_2_ple_balanced ... ok
+test gl_ple::tests::same_account_transfer_emits_zero_gl_rows ... ok
+test rounding::tests::bankers_legacy_precision_positive_rounds_half_toward_plus_inf ... ok
+test rounding::tests::bankers_legacy_precision_zero_is_half_to_even ... ok
+test rounding::tests::bankers_standard_is_strict_half_to_even ... ok
+test rounding::tests::commercial_rounding_is_half_away_from_zero ... ok
+test rounding::tests::round_off_near_zero_threshold ... ok
+test rounding::tests::python_float_formatting_matches_json_dumps ... ok
+test rounding::tests::smallest_currency_fraction_rounding ... ok
+test sql_batch::tests::bin_update_uses_case_for_small_and_join_for_large_batches ... ok
+test sql_batch::tests::fixed_timezone_offsets_cover_frappe_default_kolkata_yangon_and_utc ... ok
+test sql_batch::tests::frappe_hash_and_uuid_formats ... ok
+test sql_batch::tests::clustered_hashes_match_frappe_regex_and_share_right_edge_prefix ... ok
+test sql_batch::tests::lock_bins_omits_filesort_name_suffix_and_uses_force_index ... ok
+test sql_batch::tests::sales_invoice_items_repeat_exact_scaled_decimal_literals ... ok
+test sql_batch::tests::series_formatting_pads_to_5_and_expands_naturally ... ok
+test sql_batch::tests::sle_batch_preserves_distinct_posting_temporal_literals ... ok
+test sql_literal::tests::escapes_sql_injection_quotes_backslashes_nul_and_ctrl_z ... ok
+test sql_literal::tests::preserves_myanmar_unicode_and_formats_numerics_and_dates ... ok
+test valuation::tests::duplicate_items_in_same_voucher_mutate_state_sequentially ... ok
+test valuation::tests::fifo_exact_depletion_emits_zero_sentinel_and_zero_stock_value ... ok
+test valuation::tests::fifo_incoming_merges_same_rate_and_appends_different_rate ... ok
+test valuation::tests::fifo_live_erpnext_rounding_parity_example ... ok
+test valuation::tests::fifo_multi_layer_consumption_and_queue_json ... ok
+test sql_literal::tests::byte_run_escaping_matches_legacy_char_escaping_differentially ... ok
+test valuation::tests::fifo_negative_stock_fails_closed ... ok
+test valuation::tests::moving_average_incoming_and_outgoing ... ok
+
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 4 tests
+test cross_language_python_payloads_sha256_fingerprints_match_byte_for_byte ... ok
+test property_test_gl_always_balanced_across_200_synthetic_baskets ... ok
+test golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustment_gl ... ok
+test golden_oracle_sale_vectors_match_erpnext_to_the_penny ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 18 tests
+test auth::tests::constant_time_csrf_comparison ... ok
+test auth::tests::parses_frappe_session_expiry ... ok
+test auth::tests::extract_sid_from_cookies_and_percent_decode ... ok
+test auth::tests::hash_sid_matches_frappe_v16 ... ok
+test router::tests::frappe_page_size_mirrors_cint_semantics ... ok
+test router::tests::frappe_error_status_codes_match_contract ... ok
+test router::tests::parses_both_json_and_form_encoded_submit_sale ... ok
+test router::tests::noncanonical_voucher_identifier_guard_triggers_only_on_outer_whitespace ... ok
+test router::tests::internal_voucher_parity_without_rollback_is_rejected ... ok
+test router::tests::scientific_notation_and_voucher_id_length_enforced ... ok
+test router_bench::direct_proxy_tcp_latency_receipt ... ignored, performance receipt; run explicitly
+test router_bench::parameter_parser_allocation_receipt ... ignored, performance receipt; run explicitly
+test router::tests::search_only_mode_exposes_only_get_search_items_without_db ... ok
+test router_bench::parameter_parser_semantics_receipt ... ignored, differential receipt; run explicitly
+test router::tests::urlencoded_params_preserve_lossy_and_duplicate_semantics ... ok
+test router::tests::direct_proxy_and_fail_closed_fallback_forward_exact_request_to_oracle ... ok
+test tests::mysql_connect_options_defaults_to_tcp_without_socket ... ok
+test router::tests::site_isolation_and_multipart_fail_closed ... ok
+
+test result: ok. 15 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 13 tests
+test export::tests::oracle_queue_handoff_preserves_active_export ... ignored, requires isolated MariaDB
+test export::tests::export_csv_bytes_do_not_depend_on_report_tree_keys ... ok
+test invoice_detail::tests::borrowed_sle_index_selects_latest_and_resolves_without_key_copies ... ok
+test invoice_detail::tests::predecessor_values_resolve_through_borrowed_keys ... ok
+test invoice_detail::tests::sle_lookup_borrowed_key_benchmark ... ignored, performance evidence only
+test invoice_detail::tests::same_batch_ordering_tie_detection_is_content_based ... ok
+test scheduler::tests::hook_receipt_requires_exact_typed_envelope ... ok
+test scheduler::tests::due_lane_failure_preserves_later_success_and_first_error ... ok
+test sql_batch::tests::sql_in_list_matches_legacy_quote_concatenation ... ok
+test sql_batch::tests::sql_quote_matches_legacy_escaping_across_utf8_and_control_boundaries ... ok
+test summary::tests::shop_group_sql_projects_only_buckets_visible_to_the_response ... ok
+test summary::tests::sql_grouped_fast_path_matches_reference_grouping_order_and_rounding ... ok
+test segment_store::tests::batched_child_amount_stream_round_trips_across_batch_boundary ... ok
+
+test result: ok. 11 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test emit_cold_and_warm_csv_for_independent_comparison ... ignored, requires isolated khitmee-perf fixture, site config and fresh private output mount
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 32 tests
+test aggregate_stored_and_replay_rows_merges_clean_days_with_replayed_set_b ... ok
+test canonical_export_filters_hash_filenames_and_ids ... ok
+test canonical_stored_first_seen_key_matches_rebuilder_format ... ok
+test canonical_filters_hash_matches_cpython_ascii_json_vector ... ok
+test clean_day_gate_passes_only_when_all_adr0001_invariants_hold ... ok
+test collect_link_filters_extracts_all_active_link_doctypes ... ok
+test batched_flags_case_insensitivity_and_fast_site_now_timezone_resolution ... ok
+test company_only_user_permission_and_fingerprint_determinism ... ok
+test csv_formula_neutralization_and_rfc4180_escaping_byte_parity ... ok
+test frappe_bankers_rounding_legacy_matches_python_edges ... ok
+test direct_zero_alloc_csv_writer_matches_cells_writer_byte_for_byte ... ok
+test frappe_commercial_and_bankers_rounding_modes ... ok
+test invoice_page_validation_and_filter_fallback ... ok
+test large_mmk_totals_rounding_never_overflows_f64_mantissa ... ok
+test linked_return_fold_matches_erpnext_partial_and_full_returns ... ok
+test cold_db_csv_stream_and_warm_lz4_segment_stream_are_byte_for_byte_identical ... ok
+test magnitude_cap_breach_triggers_cap_exceeded ... ok
+test max_safe_abs_sum_and_rounding_ambiguity_match_python ... ok
+test needs_oracle_export_recovery_zero_write_boundaries ... ok
+test nightly_reconcile_comparison_detects_qty_and_amount_drift ... ok
+test negative_buying_amount_uses_erpnext_add_abs_formula ... ok
+test warehouse_excludes_blank_but_monthly_includes_blank_and_unlinked_returns ... ok
+test sql_batch_escaping_neutralizes_injection_and_preserves_myanmar_unicode ... ok
+test unrestricted_permission_fingerprint_matches_cpython_ascii_json_vector ... ok
+test summary_filter_guard_rejects_extra_filter_keys_and_ignores_invoice_page ... ok
+test mariadb_time_text_parsing_multi_batch_day_chunking_and_v4_segment_invalidation ... ok
+test ordered_child_amount_fold_matches_python_sequential_summation ... ok
+test segment_store_hit_instant_invalidation_and_corruption_safety ... ok
+test streaming_csv_writer_bounded_memory_and_exact_total_row ... ok
+test oracle_vectors_gp_1d_and_30d_warehouse_and_monthly_exact_parity ... ok
+test oracle_vector_gp_1d_invoice_detail_50_exact_columns_and_row_shape ... ok
+test oracle_vector_gp_1d_invoice_detail_product_bundle_indent2_exact_parity ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 2 tests
+test auth::tests::administrator_never_restricted ... ok
+test auth::tests::item_group_or_applicable_for_triggers_restriction ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 46 tests
+test arena::tests::bloom_exact_barcode_prefix_duplicate_does_not_consume_prefix_limit ... ok
+test arena::tests::all_separator_chars_use_fallback_loop_with_parity ... ok
+test arena::tests::bloom_prefix_tier_checks_later_fields_after_inner_substring_hit ... ok
+test arena::tests::like_wildcards_percent_and_underscore_are_literal ... ok
+test arena::tests::dual_separator_unified_blob_matches_naive_loop_differential_corpus ... ok
+test arena::tests::myanmar_unicode_and_digits_search_matches ... ok
+test arena::tests::ranking_is_exact_barcode_then_prefix_then_substring ... ok
+test arena::tests::ranking_ties_preserve_name_asc_and_prefix_limit_cap ... ok
+test arena::tests::separator_in_term_has_no_blob_matches_when_unused ... ok
+test arena::tests::store_invalidation_clears_cached_snapshot ... ok
+test catalog_sync::tests::catalog_sync_response_wire_json_matches_contract ... ok
+test catalog_sync::tests::sync_token_escapes_non_ascii_like_python_ensure_ascii ... ok
+test catalog_sync::tests::reset_triggers_on_midnight_stale_scope_or_permission_change ... ok
+test catalog_sync::tests::sync_token_matches_python_sorted_compact_json_format ... ok
+test counter::tests::purchase_filter_parser_accepts_k6_specs_and_rejects_unsafe_ops ... ok
+test counter::tests::purchase_recovery_payloads_are_unwrapped_for_router_data_envelope ... ok
+test counter::tests::counter_context_sql_isolates_transfer_mode_and_batches_sales_mode ... ok
+test counter::tests::receipt_money_rounding_matches_python_half_to_even_and_fraction_precision ... ok
+test counter::tests::status_url_encodes_special_characters ... ok
+test customer_arena::tests::customer_arena_perf_probe ... ignored, deterministic local performance probe; run explicitly in release mode
+test customer_arena::tests::customer_arena_materializes_unicode_prefix_chains_fallback_names_and_empty_fold_terms ... ok
+test customer_arena::tests::customer_arena_pagination_and_case_insensitive_search ... ok
+test folding::tests::latin_diacritics_and_casefold_match_python ... ok
+test folding::tests::unicode_fold_idempotence_corpus ... ok
+test folding::tests::ascii_fast_path_lowercases_and_preserves_wildcards ... ok
+test permissions::tests::item_group_or_is_restricted_fails_closed ... ok
+test permissions::tests::direct_item_user_permission_filters_deterministically ... ok
+test customer_arena::tests::customer_arena_stays_under_100_kib_for_500_customers ... ok
+test folding::tests::kana_and_fullwidth_fold_correctly ... ok
+test preview::tests::preview_fails_closed_on_taxes_or_non_sales_invoice ... ok
+test sql_escape::tests::escapes_sql_injection_and_control_characters ... ok
+test folding::tests::myanmar_unicode_and_digits_fold_deterministically_and_idempotently ... ok
+test folding::tests::escape_like_matches_python ... ok
+test preview::tests::erpnext_bankers_legacy_rounding_matches_contract ... ok
+test sql_escape::tests::preserves_myanmar_and_unicode_verbatim ... ok
+test preview::tests::preview_recalculates_clean_set_a_rate_edit_and_empty_items ... ok
+test pricing::tests::combined_search_sql_escapes_literals_and_omits_watermark_when_redis_warm ... ok
+test sql_escape::tests::pushes_comma_separated_string_list ... ok
+test tests::search_ranking_cache_is_limit_keyed_snapshot_scoped_and_permission_safe ... ok
+test pricing::tests::pick_price_prefers_customer_then_uom_precedence_then_blank_uom ... ok
+test tests::public_item_row_serializes_only_6_allowlisted_fields ... ok
+test tests::ranked_selection_enforces_direct_item_user_permission_allowlist ... ok
+test customer_arena::tests::customer_arena_preserves_watermark_and_large_catalog_memory_budget ... ok
+test customer_arena::tests::customer_arena_matches_reference_across_ties_unicode_empty_terms_and_pagination ... ok
+test arena::tests::bloom_ranking_matches_naive_loop_across_generated_differential_corpus ... ok
+test arena::tests::memory_footprint_for_15k_and_20k_skus_stays_under_budget ... ok
+
+test result: ok. 45 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+
+running 1 test
+test golden_oracle_search_vectors_match_ranking_and_6_field_wire_contract ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -24,6 +24,10 @@ pub fn fold_text(input: &str) -> String {
 
     let mut out = String::with_capacity(input.len());
     for raw_ch in input.nfkd() {
+        if raw_ch.is_ascii() {
+            out.push(raw_ch.to_ascii_lowercase());
+            continue;
+        }
         if canonical_combining_class(raw_ch) != 0 {
             continue;
         }

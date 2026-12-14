@@ -1,0 +1,117 @@
+{
+  "site": "bench-loadtest.localhost",
+  "edge_url": "http://khitmee-edge:8088",
+  "mode": "rollback",
+  "report_session_mode": "reuse",
+  "voucher_oracle": "Python voucher API, edge bridge disabled, pre-rollback SQL readback",
+  "voucher_response_scope": "internal rollback payload adapted to Frappe envelope",
+  "sections": [
+    "voucher"
+  ],
+  "cases": [
+    {
+      "section": "voucher",
+      "case": "pos_cash_10L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1077.8,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "pos_cash_50L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 868.9,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "pos_cash_200L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2976.8,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "price_override_rounding_4L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 140.5,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "credit_sale_3L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 115.1,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "direct_transfer_3L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 190.6,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "against_equivalence": [],
+      "execution_claim": "native_match"
+    }
+  ],
+  "passed": true,
+  "execution_claim_counts": {
+    "native_match": 6
+  },
+  "persisted_write_check": {
+    "before": {
+      "tabSales Invoice": 360719,
+      "tabStock Entry": 16645,
+      "tabKhitmee Idempotency Log": 770,
+      "tabGL Entry": 2979072,
+      "tabStock Ledger Entry": 1244186,
+      "tabUser": 7,
+      "tabUser Permission": 0
+    },
+    "after": {
+      "tabSales Invoice": 360719,
+      "tabStock Entry": 16645,
+      "tabKhitmee Idempotency Log": 770,
+      "tabGL Entry": 2979072,
+      "tabStock Ledger Entry": 1244186,
+      "tabUser": 7,
+      "tabUser Permission": 0
+    },
+    "deltas": {
+      "tabSales Invoice": 0,
+      "tabStock Entry": 0,
+      "tabKhitmee Idempotency Log": 0,
+      "tabGL Entry": 0,
+      "tabStock Ledger Entry": 0,
+      "tabUser": 0,
+      "tabUser Permission": 0
+    },
+    "missing_tables": [],
+    "persisted_writes": 0,
+    "ok": true
+  },
+  "total_elapsed_s": 7.677
+}

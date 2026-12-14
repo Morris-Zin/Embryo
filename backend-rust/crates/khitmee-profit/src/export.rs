@@ -29,9 +29,10 @@ use crate::authz::{
     compute_unrestricted_permission_fingerprint,
 };
 use crate::invoice_detail::{
-    InvoiceFilters, InvoiceLineOrder, InvoiceRenderedRow, LinkedReturnMode, build_invoice_total_row,
-    fetch_all_day_invoice_names, fetch_unabsorbed_phase0_linked_returns, parse_invoice_filters,
-    render_invoice_batch_with_options,
+    InvoiceFilters, InvoiceOutput, InvoiceRenderedRow, LinkedReturnMode,
+    build_invoice_total_row, fetch_all_day_invoice_names, fetch_unabsorbed_phase0_linked_returns,
+    parse_invoice_filters,
+    render_invoice_batch,
 };
 use crate::rounding::{
     SiteProfitFlags, format_python_float, load_site_profit_flags, resolve_site_now_fast, site_now,
@@ -1628,7 +1629,7 @@ async fn stream_export_batches_in_snapshot(
                     return Err(EngineError::Internal("export heartbeat lost".into()));
                 }
 
-                let rendered = match render_invoice_batch_with_options(
+                let rendered = match render_invoice_batch(
                     conn,
                     filters,
                     None,
@@ -1636,7 +1637,7 @@ async fn stream_export_batches_in_snapshot(
                     flags,
                     currency,
                     LinkedReturnMode::SkipCertifiedClean,
-                    InvoiceLineOrder::Export,
+                    InvoiceOutput::ExportCsv,
                 )
                 .await?
                 {
@@ -1727,7 +1728,7 @@ async fn stream_export_batches_in_snapshot(
                     return Err(EngineError::Internal("export heartbeat lost".into()));
                 }
 
-                let rendered = match render_invoice_batch_with_options(
+                let rendered = match render_invoice_batch(
                     conn,
                     filters,
                     warehouse_scope.as_deref(),
@@ -1735,7 +1736,7 @@ async fn stream_export_batches_in_snapshot(
                     flags,
                     currency,
                     lr_mode,
-                    InvoiceLineOrder::Export,
+                    InvoiceOutput::ExportCsv,
                 )
                 .await?
                 {
@@ -1783,7 +1784,7 @@ async fn stream_export_batches_in_snapshot(
             fetch_unabsorbed_phase0_linked_returns(conn, filters, warehouse_scope.as_deref())
                 .await?;
         for chunk in phase0_names.chunks(EXPORT_INVOICE_BATCH_SIZE) {
-            let rendered = match render_invoice_batch_with_options(
+            let rendered = match render_invoice_batch(
                 conn,
                 filters,
                 warehouse_scope.as_deref(),
@@ -1791,7 +1792,7 @@ async fn stream_export_batches_in_snapshot(
                 flags,
                 currency,
                 LinkedReturnMode::SkipCertifiedClean,
-                InvoiceLineOrder::Export,
+                InvoiceOutput::ExportCsv,
             )
             .await?
             {
@@ -1936,6 +1937,53 @@ pub fn remove_file_quietly(path: &Path) {
 mod tests {
     use super::*;
     use sqlx::Connection;
+
+    #[test]
+    fn export_csv_bytes_do_not_depend_on_report_tree_keys() {
+        let row = InvoiceRenderedRow {
+            is_total: false,
+            indent: Some(1.0),
+            parent_invoice: Some("ACC-SINV-2026-00001".to_string()),
+            sales_invoice: "KM-ITEM-1".to_string(),
+            customer: Some("CUST-1".to_string()),
+            customer_group: Some("Retail".to_string()),
+            customer_name: Some("Customer One".to_string()),
+            posting_date: Some("2026-11-25".to_string()),
+            item_code: Some("KM-ITEM-1".to_string()),
+            item_name: Some("Tea".to_string()),
+            item_group: Some("Beverages".to_string()),
+            brand: Some("Brand X".to_string()),
+            description: Some("Loose leaf".to_string()),
+            warehouse: Some("Shop 1 - KMD".to_string()),
+            qty: Some(2.0),
+            avg_selling_rate: Some(6250.0),
+            valuation_rate: Some(4000.25),
+            selling_amount: 12500.0,
+            buying_amount: 8000.5,
+            gross_profit: 4499.5,
+            gross_profit_percent: 35.996,
+            project: Some("PRJ-1".to_string()),
+            currency: Some("MMK".to_string()),
+            empty_total: false,
+        };
+        let export_only_row = InvoiceRenderedRow {
+            parent_invoice: None,
+            item_code: None,
+            ..row.clone()
+        };
+        let mut with_tree_keys = Vec::new();
+        let mut without_tree_keys = Vec::new();
+        let mut scratch = String::new();
+        write_invoice_row_csv_direct(&mut with_tree_keys, &row, false, &mut scratch).unwrap();
+        write_invoice_row_csv_direct(
+            &mut without_tree_keys,
+            &export_only_row,
+            false,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_eq!(with_tree_keys, without_tree_keys);
+    }
 
     #[tokio::test]
     #[ignore = "requires isolated MariaDB"]

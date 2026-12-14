@@ -1,0 +1,3717 @@
+{
+  "attribution": {
+    "all_status_200": true,
+    "baseline_handled_by_values": [
+      "oracle-proxy"
+    ],
+    "candidate_all_edge_native": true,
+    "candidate_edge_handler_values": [
+      "rust"
+    ],
+    "candidate_handled_by_values": [
+      "khitmee-edge"
+    ],
+    "meaning": "for these ten grouped-report cases the candidate no longer enters the Python oracle fallback path; the baseline still does"
+  },
+  "baseline_commit": "eaca07fc",
+  "binaries": {
+    "baseline_edge_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+    "candidate_edge_sha256": "25f12fbe81c81d109fd392a5e8010d79da18af7e825148ba1e11afa31f9d8343",
+    "candidate_source_note": "candidate binary was built after cccfd4eb; later commits before this receipt changed only docs/verification metadata or the Python probe lint cleanup, not Rust code"
+  },
+  "branch": "t3/edge-report-delivery-e2e",
+  "created_utc": "2026-12-11T15:18:54.048196+00:00",
+  "design": "docs/adr/0014-hybrid-set-b-grouped-summary-replay.md",
+  "environment": {
+    "baseline_path": "127.0.0.1:18214 frontend nginx -> baseline edge -> shared MariaDB/backend",
+    "candidate_path": "127.0.0.1:18213 frontend nginx -> candidate edge -> shared MariaDB/backend",
+    "containers_stopped_after_measurement": true,
+    "edge_container_memory_limit": "128MiB",
+    "edge_db_pool_max": 2,
+    "fixture": "shared khitmee-perf bench-loadtest.localhost fixture, read-only report workload",
+    "measurement_isolation": "paired ABBA/BAAB on shared database cache; this intentionally includes realistic cache interaction rather than claiming an isolated steady-state optimum"
+  },
+  "head_commit_before_receipt": "76bff2cd",
+  "implementation_commits": [
+    "2c8739e2 Implement bounded hybrid Set B report replay",
+    "8aa369c4 Complete Set B average-rate fallback chain",
+    "cccfd4eb Reuse boundary rows for Set B valuation fallback"
+  ],
+  "memory_ownership_relevance": {
+    "boundary": "general Python fallback admission control and MariaDB memory remain W2-3 ownership; this receipt does not claim those global fixes",
+    "edge_memory": "Rust edge containers were constrained to 128MiB and remained small single-digit-MiB processes in docker-stats observations during the measurement setup",
+    "python_fallback_avoided": "all ten candidate measurements were served by the Rust edge, so this targeted grouped-report path no longer exercises the Python fallback shape associated with backend memory pressure"
+  },
+  "objective_performance": {
+    "method": {
+      "baseline_binary_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+      "baseline_frontend_url": "http://127.0.0.1:18214",
+      "candidate_binary_sha256": "25f12fbe81c81d109fd392a5e8010d79da18af7e825148ba1e11afa31f9d8343",
+      "candidate_frontend_url": "http://127.0.0.1:18213",
+      "edge_db_pool_max": 2,
+      "encoding": "Accept-Encoding: gzip; wire_bytes are compressed bytes and payload_bytes are decoded JSON bytes",
+      "harness": "tools/report_delivery_probe.py ProbeHttp/measure_query_report driven by the ABBA ordering recorded in rows",
+      "objective_metric": "client-observed TTFB (first response body byte) and last-byte/total time through frontend nginx",
+      "ordering": "ABBA then BAAB within each case; four measured samples per system per case",
+      "path": "persistent HTTP client -> frontend nginx -> edge -> shared MariaDB/backend",
+      "rounds_per_case": 2,
+      "samples_per_case_per_system": 4,
+      "warmups_per_case_per_system": 1
+    },
+    "per_case": {
+      "monthly-1y-ret0": {
+        "baseline_handled_by": [
+          "oracle-proxy"
+        ],
+        "baseline_payload_bytes_values": [
+          4004,
+          4005
+        ],
+        "baseline_statuses": [
+          200
+        ],
+        "baseline_total_ms_median": 3275.120312,
+        "baseline_ttfb_ms_median": 3275.1167255,
+        "baseline_wire_bytes_values": [
+          1040,
+          1041
+        ],
+        "candidate_edge_handler": [
+          "rust"
+        ],
+        "candidate_handled_by": [
+          "khitmee-edge"
+        ],
+        "candidate_payload_bytes_values": [
+          4008
+        ],
+        "candidate_statuses": [
+          200
+        ],
+        "candidate_total_ms_median": 16.8936235,
+        "candidate_ttfb_ms_median": 16.890573,
+        "candidate_wire_bytes_values": [
+          1042,
+          1043
+        ],
+        "rows_returned": [
+          14
+        ],
+        "samples_per_system": 4,
+        "total_speedup_baseline_over_candidate": 193.86724890607394,
+        "ttfb_speedup_baseline_over_candidate": 193.90204971139818
+      },
+      "monthly-1y-ret1": {
+        "baseline_handled_by": [
+          "oracle-proxy"
+        ],
+        "baseline_payload_bytes_values": [
+          4004,
+          4005
+        ],
+        "baseline_statuses": [
+          200
+        ],
+        "baseline_total_ms_median": 3813.7608615,
+        "baseline_ttfb_ms_median": 3813.7565704999997,
+        "baseline_wire_bytes_values": [
+          1048,
+          1049
+        ],
+        "candidate_edge_handler": [
+          "rust"
+        ],
+        "candidate_handled_by": [
+          "khitmee-edge"
+        ],
+        "candidate_payload_bytes_values": [
+          4008
+        ],
+        "candidate_statuses": [
+          200
+        ],
+        "candidate_total_ms_median": 461.5162695,
+        "candidate_ttfb_ms_median": 461.5131495,
+        "candidate_wire_bytes_values": [
+          1049,
+          1050
+        ],
+        "rows_returned": [
+          14
+        ],
+        "samples_per_system": 4,
+        "total_speedup_baseline_over_candidate": 8.26354586726005,
+        "ttfb_speedup_baseline_over_candidate": 8.263592434217305
+      },
+      "monthly-1y-ret1-shop1": {
+        "baseline_handled_by": [
+          "oracle-proxy"
+        ],
+        "baseline_payload_bytes_values": [
+          3967,
+          3968
+        ],
+        "baseline_statuses": [
+          200
+        ],
+        "baseline_total_ms_median": 3459.242084,
+        "baseline_ttfb_ms_median": 3459.2387715,
+        "baseline_wire_bytes_values": [
+          1030,
+          1032
+        ],
+        "candidate_edge_handler": [
+          "rust"
+        ],
+        "candidate_handled_by": [
+          "khitmee-edge"
+        ],
+        "candidate_payload_bytes_values": [
+          3970,
+          3971
+        ],
+        "candidate_statuses": [
+          200
+        ],
+        "candidate_total_ms_median": 221.398623,
+        "candidate_ttfb_ms_median": 221.3953315,
+        "candidate_wire_bytes_values": [
+          1032,
+          1034,
+          1035
+        ],
+        "rows_returned": [
+          14
+        ],
+        "samples_per_system": 4,
+        "total_speedup_baseline_over_candidate": 15.6244968334785,
+        "ttfb_speedup_baseline_over_candidate": 15.624714162050884
+      },
+      "monthly-30d-ret0": {
+        "baseline_handled_by": [
+          "oracle-proxy"
+        ],
+        "baseline_payload_bytes_values": [
+          1702
+        ],
+        "baseline_statuses": [
+          200
+        ],
+        "baseline_total_ms_median": 38.8190305,
+        "baseline_ttfb_ms_median": 38.815945,
+        "baseline_wire_bytes_values": [
+          569
+        ],
+        "candidate_edge_handler": [
+          "rust"
+        ],
+        "candidate_handled_by": [
+          "khitmee-edge"
+        ],
+        "candidate_payload_bytes_values": [
+          1704,
+          1705
+        ],
+        "candidate_statuses": [
+          200
+        ],
+        "candidate_total_ms_median": 4.67324,
+        "candidate_ttfb_ms_median": 4.6708134999999995,
+        "candidate_wire_bytes_values": [
+          570,
+          571
+        ],
+        "rows_returned": [
+          3
+        ],
+        "samples_per_system": 4,
+        "total_speedup_baseline_over_candidate": 8.306663150191302,
+        "ttfb_speedup_baseline_over_candidate": 8.310317892161612
+      },
+      "monthly-30d-ret1": {
+        "baseline_handled_by": [
+          "oracle-proxy"
+        ],
+        "baseline_payload_bytes_values": [
+          1694,
+          1695
+        ],
+        "baseline_statuses": [
+          200
+        ],
+        "baseline_total_ms_median": 65.89113449999999,
+        "baseline_ttfb_ms_median": 65.88799449999999,
+        "baseline_wire_bytes_values": [
+          567,
+          568
+        ],
+        "candidate_edge_handler": [
+          "rust"
+        ],
+        "candidate_handled_by": [
+          "khitmee-edge"
+        ],
+        "candidate_payload_bytes_values": [
+          1696,
+          1698
+        ],
+        "candidate_statuses": [
+          200
+        ],
+        "candidate_total_ms_median": 13.177417,
+        "candidate_ttfb_ms_median": 13.1744015,
+        "candidate_wire_bytes_values": [
+          569,
+          570
+        ],
+        "rows_returned": [
+          3
+        ],
+        "samples_per_system": 4,
+        "total_speedup_baseline_over_candidate": 5.000307306052468,
+        "ttfb_speedup_baseline_over_candidate": 5.001213489660231
+      },
+      "warehouse-1y-ret0": {
+        "baseline_handled_by": [
+          "oracle-proxy"
+        ],
+        "baseline_payload_bytes_values": [
+          2614,
+          2617
+        ],
+        "baseline_statuses": [
+          200
+        ],
+        "baseline_total_ms_median": 3034.414798,
+        "baseline_ttfb_ms_median": 3034.410736,
+        "baseline_wire_bytes_values": [
+          747,
+          749
+        ],
+        "candidate_edge_handler": [
+          "rust"
+        ],
+        "candidate_handled_by": [
+          "khitmee-edge"
+        ],
+        "candidate_payload_bytes_values": [
+          2620
+        ],
+        "candidate_statuses": [
+          200
+        ],
+        "candidate_total_ms_median": 31.4993115,
+        "candidate_ttfb_ms_median": 31.496658500000002,
+        "candidate_wire_bytes_values": [
+          750,
+          751
+        ],
+        "rows_returned": [
+          7
+        ],
+        "samples_per_system": 4,
+        "total_speedup_baseline_over_candidate": 96.33273406626681,
+        "ttfb_speedup_baseline_over_candidate": 96.34071931789208
+      },
+      "warehouse-1y-ret1": {
+        "baseline_handled_by": [
+          "oracle-proxy"
+        ],
+        "baseline_payload_bytes_values": [
+          2622
+        ],
+        "baseline_statuses": [
+          200
+        ],
+        "baseline_total_ms_median": 4017.438784,
+        "baseline_ttfb_ms_median": 4017.435695,
+        "baseline_wire_bytes_values": [
+          753
+        ],
+        "candidate_edge_handler": [
+          "rust"
+        ],
+        "candidate_handled_by": [
+          "khitmee-edge"
+        ],
+        "candidate_payload_bytes_values": [
+          2624,
+          2625
+        ],
+        "candidate_statuses": [
+          200
+        ],
+        "candidate_total_ms_median": 493.1420205,
+        "candidate_ttfb_ms_median": 493.1386165,
+        "candidate_wire_bytes_values": [
+          754,
+          755
+        ],
+        "rows_returned": [
+          7
+        ],
+        "samples_per_system": 4,
+        "total_speedup_baseline_over_candidate": 8.146616222090934,
+        "ttfb_speedup_baseline_over_candidate": 8.146666191979309
+      },
+      "warehouse-1y-ret1-shop1": {
+        "baseline_handled_by": [
+          "oracle-proxy"
+        ],
+        "baseline_payload_bytes_values": [
+          1520,
+          1521
+        ],
+        "baseline_statuses": [
+          200
+        ],
+        "baseline_total_ms_median": 3485.2797135,
+        "baseline_ttfb_ms_median": 3485.2767435,
+        "baseline_wire_bytes_values": [
+          498
+        ],
+        "candidate_edge_handler": [
+          "rust"
+        ],
+        "candidate_handled_by": [
+          "khitmee-edge"
+        ],
+        "candidate_payload_bytes_values": [
+          1523,
+          1524
+        ],
+        "candidate_statuses": [
+          200
+        ],
+        "candidate_total_ms_median": 321.1974645,
+        "candidate_ttfb_ms_median": 321.19457650000004,
+        "candidate_wire_bytes_values": [
+          499,
+          500,
+          501
+        ],
+        "rows_returned": [
+          2
+        ],
+        "samples_per_system": 4,
+        "total_speedup_baseline_over_candidate": 10.850894227715798,
+        "ttfb_speedup_baseline_over_candidate": 10.85098254608916
+      },
+      "warehouse-30d-ret0": {
+        "baseline_handled_by": [
+          "oracle-proxy"
+        ],
+        "baseline_payload_bytes_values": [
+          2595
+        ],
+        "baseline_statuses": [
+          200
+        ],
+        "baseline_total_ms_median": 40.998330499999994,
+        "baseline_ttfb_ms_median": 40.995356,
+        "baseline_wire_bytes_values": [
+          746
+        ],
+        "candidate_edge_handler": [
+          "rust"
+        ],
+        "candidate_handled_by": [
+          "khitmee-edge"
+        ],
+        "candidate_payload_bytes_values": [
+          2596,
+          2598
+        ],
+        "candidate_statuses": [
+          200
+        ],
+        "candidate_total_ms_median": 5.0694965,
+        "candidate_ttfb_ms_median": 5.066841500000001,
+        "candidate_wire_bytes_values": [
+          747,
+          748
+        ],
+        "rows_returned": [
+          7
+        ],
+        "samples_per_system": 4,
+        "total_speedup_baseline_over_candidate": 8.087258862887074,
+        "ttfb_speedup_baseline_over_candidate": 8.090909494603293
+      },
+      "warehouse-30d-ret1": {
+        "baseline_handled_by": [
+          "oracle-proxy"
+        ],
+        "baseline_payload_bytes_values": [
+          2585
+        ],
+        "baseline_statuses": [
+          200
+        ],
+        "baseline_total_ms_median": 59.944509999999994,
+        "baseline_ttfb_ms_median": 59.9414185,
+        "baseline_wire_bytes_values": [
+          748,
+          749
+        ],
+        "candidate_edge_handler": [
+          "rust"
+        ],
+        "candidate_handled_by": [
+          "khitmee-edge"
+        ],
+        "candidate_payload_bytes_values": [
+          2588
+        ],
+        "candidate_statuses": [
+          200
+        ],
+        "candidate_total_ms_median": 13.009603,
+        "candidate_ttfb_ms_median": 13.006761000000001,
+        "candidate_wire_bytes_values": [
+          750
+        ],
+        "rows_returned": [
+          7
+        ],
+        "samples_per_system": 4,
+        "total_speedup_baseline_over_candidate": 4.607712472086964,
+        "ttfb_speedup_baseline_over_candidate": 4.608481581233021
+      }
+    },
+    "raw_abba_payload": {
+      "created_utc": "2026-12-11T15:16:21Z",
+      "measurement": {
+        "baseline_binary_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+        "baseline_frontend_url": "http://127.0.0.1:18214",
+        "candidate_binary_sha256": "25f12fbe81c81d109fd392a5e8010d79da18af7e825148ba1e11afa31f9d8343",
+        "candidate_frontend_url": "http://127.0.0.1:18213",
+        "edge_db_pool_max": 2,
+        "encoding": "Accept-Encoding: gzip; wire_bytes are compressed bytes and payload_bytes are decoded JSON bytes",
+        "harness": "tools/report_delivery_probe.py ProbeHttp/measure_query_report driven by the ABBA ordering recorded in rows",
+        "objective_metric": "client-observed TTFB (first response body byte) and last-byte/total time through frontend nginx",
+        "ordering": "ABBA then BAAB within each case; four measured samples per system per case",
+        "path": "persistent HTTP client -> frontend nginx -> edge -> shared MariaDB/backend",
+        "rounds_per_case": 2,
+        "samples_per_case_per_system": 4,
+        "warmups_per_case_per_system": 1
+      },
+      "rows": [
+        {
+          "case": "warehouse-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 90.411741,
+          "order": "BCCB",
+          "payload_bytes": 2595,
+          "payload_sha256": "7a34eb4e2d5013ed945184d982a883b7c9d4d67408a9b9a1254534f022333325",
+          "position": 1,
+          "request_id": "abba-r1-p1-baseline-warehouse-30d-ret0",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 90.456583,
+          "ttfb_ms": 90.453641,
+          "wire_bytes": 746,
+          "wire_sha256": "fade163ad4552ba1562652af5050c73b340a26a3095b03fbc0c9b5cf9a582eff"
+        },
+        {
+          "case": "warehouse-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 5.348892,
+          "order": "BCCB",
+          "payload_bytes": 2598,
+          "payload_sha256": "26a699f70b4dd84b50b48bbfaecfe684042dc4fefb1e2b8f3da36096594777e2",
+          "position": 2,
+          "request_id": "abba-r1-p2-candidate-warehouse-30d-ret0",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 5.377381,
+          "ttfb_ms": 5.374938,
+          "wire_bytes": 748,
+          "wire_sha256": "b31a52c6a17546405af1da4daa584ca9bf4b3d200e71a9b727673b3dfe231e84"
+        },
+        {
+          "case": "warehouse-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 4.493686,
+          "order": "BCCB",
+          "payload_bytes": 2596,
+          "payload_sha256": "1b478df011ee5446b10c5dfb81921744884cdafc5761734e133e3af28746ec4c",
+          "position": 3,
+          "request_id": "abba-r1-p3-candidate-warehouse-30d-ret0",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 4.534438,
+          "ttfb_ms": 4.531905,
+          "wire_bytes": 747,
+          "wire_sha256": "8703f3886ed01be6313b4c1a58ed500018ae3d02a8614ae5515f205af60cf336"
+        },
+        {
+          "case": "warehouse-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 41.219627,
+          "order": "BCCB",
+          "payload_bytes": 2595,
+          "payload_sha256": "a8cfbc4de7c0d6e9e1e3e1c41883e169ac12d01a8ac7bb79efad7cb1d4305567",
+          "position": 4,
+          "request_id": "abba-r1-p4-baseline-warehouse-30d-ret0",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 41.258238,
+          "ttfb_ms": 41.255266,
+          "wire_bytes": 746,
+          "wire_sha256": "b85d330c00942168f6c272c8ff184402cfc12da6a293d4a66d61da8aa0816fc9"
+        },
+        {
+          "case": "warehouse-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 5.02908,
+          "order": "CBBC",
+          "payload_bytes": 2598,
+          "payload_sha256": "5461ddd86db6262ef7bd5f670b018d12d71a80798d9bd5b0175d067758786aa4",
+          "position": 1,
+          "request_id": "abba-r2-p1-candidate-warehouse-30d-ret0",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 5.06049,
+          "ttfb_ms": 5.057966,
+          "wire_bytes": 748,
+          "wire_sha256": "f03f20bef1786bc4f08354a786009bef5d042b966da92a428165523e9325fcab"
+        },
+        {
+          "case": "warehouse-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 40.38917,
+          "order": "CBBC",
+          "payload_bytes": 2595,
+          "payload_sha256": "f114f66696b5564e48974a98806bff5aafebc20ba374f44f8bcae0314f8f0be5",
+          "position": 2,
+          "request_id": "abba-r2-p2-baseline-warehouse-30d-ret0",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 40.439869,
+          "ttfb_ms": 40.437025,
+          "wire_bytes": 746,
+          "wire_sha256": "818653ae7163da50bea2acab5d37f266137d738ddc256b640a9db1f9ebd0b1e3"
+        },
+        {
+          "case": "warehouse-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 40.700796,
+          "order": "CBBC",
+          "payload_bytes": 2595,
+          "payload_sha256": "2175c35811e2c1bf6b421e1c0c9b34187677348478413cadfa2fcff14023643d",
+          "position": 3,
+          "request_id": "abba-r2-p3-baseline-warehouse-30d-ret0",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 40.738423,
+          "ttfb_ms": 40.735446,
+          "wire_bytes": 746,
+          "wire_sha256": "8e44f346e580325ac4c18601e3f9f0a44019c31c2671209633aa7efe78f1ada3"
+        },
+        {
+          "case": "warehouse-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 5.045078,
+          "order": "CBBC",
+          "payload_bytes": 2598,
+          "payload_sha256": "a6a18f28867823c8e7c43adb0da89b577368dcea3df35b651319a734bef451d1",
+          "position": 4,
+          "request_id": "abba-r2-p4-candidate-warehouse-30d-ret0",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 5.078503,
+          "ttfb_ms": 5.075717,
+          "wire_bytes": 747,
+          "wire_sha256": "8ec977b53f34b4572adbf60b030cea23bfe47a6630a5b0b2b93d8d445b46f5bf"
+        },
+        {
+          "case": "warehouse-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 172.642756,
+          "order": "BCCB",
+          "payload_bytes": 2585,
+          "payload_sha256": "cc05c93ab401dd4a417b8e3b285a9bdaeaabe95a86f83c18f897df7dc29537df",
+          "position": 1,
+          "request_id": "abba-r1-p1-baseline-warehouse-30d-ret1",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 172.676114,
+          "ttfb_ms": 172.673319,
+          "wire_bytes": 748,
+          "wire_sha256": "f8f02461812d5aa256cee85142cdf614b2a19a74429ee814d838649f972c5607"
+        },
+        {
+          "case": "warehouse-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 13.559101,
+          "order": "BCCB",
+          "payload_bytes": 2588,
+          "payload_sha256": "b7d0dd29b9ad11de862e1aa0a8f879fd1c0fe16c3ac093165885baa96ac346c3",
+          "position": 2,
+          "request_id": "abba-r1-p2-candidate-warehouse-30d-ret1",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 13.600953,
+          "ttfb_ms": 13.597942,
+          "wire_bytes": 750,
+          "wire_sha256": "0be82a454d9730e6827171e07dcaf199bce756c08f9a641cbd69a182b9a5dedb"
+        },
+        {
+          "case": "warehouse-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 12.258845,
+          "order": "BCCB",
+          "payload_bytes": 2588,
+          "payload_sha256": "f655d41f9349b3ee7b09500fa6996889ec17a1a82b8345aedc0669c5e42137f5",
+          "position": 3,
+          "request_id": "abba-r1-p3-candidate-warehouse-30d-ret1",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 12.288404,
+          "ttfb_ms": 12.286089,
+          "wire_bytes": 750,
+          "wire_sha256": "310cb08e404d8e2d7884e04d5a9dffb19c55dbeef84ef348f20177a4eb555917"
+        },
+        {
+          "case": "warehouse-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 60.899521,
+          "order": "BCCB",
+          "payload_bytes": 2585,
+          "payload_sha256": "9cf8788bbfc8566a89b524e253c20f4368e78bf84fa49b0102514400be3142a6",
+          "position": 4,
+          "request_id": "abba-r1-p4-baseline-warehouse-30d-ret1",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 60.934954,
+          "ttfb_ms": 60.932234,
+          "wire_bytes": 748,
+          "wire_sha256": "b1d74b4d4ccd9ef77bfb5854a51aa8bcbcc6e046344e098198f86ed81d140299"
+        },
+        {
+          "case": "warehouse-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 13.182024,
+          "order": "CBBC",
+          "payload_bytes": 2588,
+          "payload_sha256": "012c5b89a5a56e9353679a0b7a20cd8319987c81008d5751cc9a1a5dfa0d0e99",
+          "position": 1,
+          "request_id": "abba-r2-p1-candidate-warehouse-30d-ret1",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 13.217376,
+          "ttfb_ms": 13.214598,
+          "wire_bytes": 750,
+          "wire_sha256": "c4ce34df47bd13d2bd25bb68ff6fef18d9ec7f84c85a3bf476faeaed655d9c48"
+        },
+        {
+          "case": "warehouse-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 58.912883,
+          "order": "CBBC",
+          "payload_bytes": 2585,
+          "payload_sha256": "eef0d959d178a873068670f7f7d07d5f9e440cc07bd7dbc03cc75db21a9c450b",
+          "position": 2,
+          "request_id": "abba-r2-p2-baseline-warehouse-30d-ret1",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 58.954066,
+          "ttfb_ms": 58.950603,
+          "wire_bytes": 748,
+          "wire_sha256": "253428c49994ca0f61a1713962c0c6f293c20125848ef44994f7ee1933e72f3e"
+        },
+        {
+          "case": "warehouse-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 58.184827,
+          "order": "CBBC",
+          "payload_bytes": 2585,
+          "payload_sha256": "6d0d46c751be18a6ac7e45f6c55d9d0340aca859f3d2a41293c939733636d895",
+          "position": 3,
+          "request_id": "abba-r2-p3-baseline-warehouse-30d-ret1",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 58.233818,
+          "ttfb_ms": 58.230442,
+          "wire_bytes": 749,
+          "wire_sha256": "04173e13f307c847f65c2bdb656325e530278e0b7c24dfc8201d6824feaa606a"
+        },
+        {
+          "case": "warehouse-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 12.764618,
+          "order": "CBBC",
+          "payload_bytes": 2588,
+          "payload_sha256": "881ef18fa1becb14cccf7830d2bbe0d5b63ff98b971e91e043d60b163a0a169a",
+          "position": 4,
+          "request_id": "abba-r2-p4-candidate-warehouse-30d-ret1",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 12.80183,
+          "ttfb_ms": 12.798924,
+          "wire_bytes": 750,
+          "wire_sha256": "b7f06650210977e28e031d588ed4c21b9c9039a2441c8567166fdc407d964719"
+        },
+        {
+          "case": "monthly-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 38.699399,
+          "order": "BCCB",
+          "payload_bytes": 1702,
+          "payload_sha256": "09368e2b6ffbaa2c0b966b8f40eeb977f706182647f0e8a25f3ae2674d598ba6",
+          "position": 1,
+          "request_id": "abba-r1-p1-baseline-monthly-30d-ret0",
+          "round": 1,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 38.738684,
+          "ttfb_ms": 38.735604,
+          "wire_bytes": 569,
+          "wire_sha256": "3c96a415603b9902693830170c7ab4bc5667012b9270be8030c460dea5477444"
+        },
+        {
+          "case": "monthly-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 4.581807,
+          "order": "BCCB",
+          "payload_bytes": 1705,
+          "payload_sha256": "5f8eae973c223afecbba037b053254cefc3d6b65472d235b6e87342d20a19cec",
+          "position": 2,
+          "request_id": "abba-r1-p2-candidate-monthly-30d-ret0",
+          "round": 1,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 4.613396,
+          "ttfb_ms": 4.611019,
+          "wire_bytes": 571,
+          "wire_sha256": "e7e3871920bb8f2889eb76f6692dd6cf211390feb18fdb6c99041231b2ef4499"
+        },
+        {
+          "case": "monthly-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 4.063708,
+          "order": "BCCB",
+          "payload_bytes": 1705,
+          "payload_sha256": "2d00fcf4bc9ead3379d0316aaaae6c2461d8b20ca280ce488ed0d886d5bb9f9a",
+          "position": 3,
+          "request_id": "abba-r1-p3-candidate-monthly-30d-ret0",
+          "round": 1,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 4.096836,
+          "ttfb_ms": 4.094579,
+          "wire_bytes": 571,
+          "wire_sha256": "4b5a3860bfbbe276ff4873cd833edc230079fea015261b9365425bade13c6a30"
+        },
+        {
+          "case": "monthly-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 38.855821,
+          "order": "BCCB",
+          "payload_bytes": 1702,
+          "payload_sha256": "b6289713d8a6fc92d456c51556081e657489bfe5dde262d935b2c84b3a68a38f",
+          "position": 4,
+          "request_id": "abba-r1-p4-baseline-monthly-30d-ret0",
+          "round": 1,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 38.899377,
+          "ttfb_ms": 38.896286,
+          "wire_bytes": 569,
+          "wire_sha256": "bb63433f3659bd2042f7a25d5e2b152a1bf2f5e73a7ba8c19fb2c4f3e434b39a"
+        },
+        {
+          "case": "monthly-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 4.70074,
+          "order": "CBBC",
+          "payload_bytes": 1704,
+          "payload_sha256": "5df09c15b784f8ea957cb23fba272d8db06256c3d65825b10a6464fb25ed9331",
+          "position": 1,
+          "request_id": "abba-r2-p1-candidate-monthly-30d-ret0",
+          "round": 2,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 4.733084,
+          "ttfb_ms": 4.730608,
+          "wire_bytes": 570,
+          "wire_sha256": "b12a5505db974bd6f1e67836e906d74d4adf0119b38abe9f187bad6f8d43afda"
+        },
+        {
+          "case": "monthly-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 39.371869,
+          "order": "CBBC",
+          "payload_bytes": 1702,
+          "payload_sha256": "af4c9f51634c095ecaf0bbec457b2a8f3ff8e60ec6759ac2b1fafabba5464a25",
+          "position": 2,
+          "request_id": "abba-r2-p2-baseline-monthly-30d-ret0",
+          "round": 2,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 39.412047,
+          "ttfb_ms": 39.408645,
+          "wire_bytes": 569,
+          "wire_sha256": "ab052b780e5cd1a3f5567c46c4f71ed83c646c59ae5ba6fbac0f28b1964e75c6"
+        },
+        {
+          "case": "monthly-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 38.156657,
+          "order": "CBBC",
+          "payload_bytes": 1702,
+          "payload_sha256": "31d3547f3be6e44b3c09de95613370fc9fb4281ef6ec046a8589a7eac95f3666",
+          "position": 3,
+          "request_id": "abba-r2-p3-baseline-monthly-30d-ret0",
+          "round": 2,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 38.205257,
+          "ttfb_ms": 38.202475,
+          "wire_bytes": 569,
+          "wire_sha256": "9ddbe978473e5f2825a16a3a822147b3dfc98a3b014c6f9da7730761f701ab01"
+        },
+        {
+          "case": "monthly-30d-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 4.985328,
+          "order": "CBBC",
+          "payload_bytes": 1705,
+          "payload_sha256": "b7b10f808f86d9c3f0e77402a0a5737625e9a28ae5d18bb4fe3feea9aaf9983d",
+          "position": 4,
+          "request_id": "abba-r2-p4-candidate-monthly-30d-ret0",
+          "round": 2,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 5.016745,
+          "ttfb_ms": 5.014094,
+          "wire_bytes": 571,
+          "wire_sha256": "ef24f242f3c8f469f76685537bcc85fc5407fba8dc824d350b07aa74dcd20abb"
+        },
+        {
+          "case": "monthly-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 57.690944,
+          "order": "BCCB",
+          "payload_bytes": 1695,
+          "payload_sha256": "57df73307154978d4a68a601c9de4a30c862679faf0cf89171b2756eccad1442",
+          "position": 1,
+          "request_id": "abba-r1-p1-baseline-monthly-30d-ret1",
+          "round": 1,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 57.732217,
+          "ttfb_ms": 57.729576,
+          "wire_bytes": 568,
+          "wire_sha256": "9c72363dabe8ba76acd5e8d80427213a0826d6ac774fa23097fedfd41c617642"
+        },
+        {
+          "case": "monthly-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 12.566131,
+          "order": "BCCB",
+          "payload_bytes": 1698,
+          "payload_sha256": "ca505697db9a0688af63ca1f02ef27f52932584f6a1efbe0a90d6b59a8ca8fbd",
+          "position": 2,
+          "request_id": "abba-r1-p2-candidate-monthly-30d-ret1",
+          "round": 1,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 12.627656,
+          "ttfb_ms": 12.624932,
+          "wire_bytes": 570,
+          "wire_sha256": "784dbc493f428de07aa83535279779df0bd191b8616960a1d5ac5f7d8839943f"
+        },
+        {
+          "case": "monthly-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 11.934383,
+          "order": "BCCB",
+          "payload_bytes": 1696,
+          "payload_sha256": "cff6b4be4f35449a3821ba4fe0cf1c4507544bd09661d7ec79e659ef13bfb00f",
+          "position": 3,
+          "request_id": "abba-r1-p3-candidate-monthly-30d-ret1",
+          "round": 1,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 11.975224,
+          "ttfb_ms": 11.972351,
+          "wire_bytes": 569,
+          "wire_sha256": "39070418c2e48222d216b046ae4e8a19f51efe400a28814664e0748aa7c6e063"
+        },
+        {
+          "case": "monthly-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 65.080433,
+          "order": "BCCB",
+          "payload_bytes": 1694,
+          "payload_sha256": "ddb66aa6462194b6f2ab2c9d901bc791b951221a6cba293a2593155cec79f175",
+          "position": 4,
+          "request_id": "abba-r1-p4-baseline-monthly-30d-ret1",
+          "round": 1,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 65.13353,
+          "ttfb_ms": 65.130315,
+          "wire_bytes": 567,
+          "wire_sha256": "d6139cb3e609cbcb30ceb07a33bd30739dc7e0589185e34cc666a5febde86782"
+        },
+        {
+          "case": "monthly-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 14.392538,
+          "order": "CBBC",
+          "payload_bytes": 1698,
+          "payload_sha256": "4ed1d9d2af70a70e14b7e007ac5bc64526e2120218daa0309243c4ac9c09423c",
+          "position": 1,
+          "request_id": "abba-r2-p1-candidate-monthly-30d-ret1",
+          "round": 2,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 14.433223,
+          "ttfb_ms": 14.430219,
+          "wire_bytes": 570,
+          "wire_sha256": "6d81653ce7d69e7616bad5c0dae8c9555bc422e6e49f5a5530b2ce6268d5924e"
+        },
+        {
+          "case": "monthly-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 66.594789,
+          "order": "CBBC",
+          "payload_bytes": 1695,
+          "payload_sha256": "1556e979c432f8d9be944a827b1c01defbba501d6251f15c2f8ac63f97df6307",
+          "position": 2,
+          "request_id": "abba-r2-p2-baseline-monthly-30d-ret1",
+          "round": 2,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 66.648739,
+          "ttfb_ms": 66.645674,
+          "wire_bytes": 568,
+          "wire_sha256": "fdeaf01981f66c741098ab01ceb322f9b6e5d0ec7ce19c60b0f96adcae952662"
+        },
+        {
+          "case": "monthly-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 68.217735,
+          "order": "CBBC",
+          "payload_bytes": 1695,
+          "payload_sha256": "616c7039b106a95b9c16801094c4b900da9867ace01a6f42b76adafc6781be35",
+          "position": 3,
+          "request_id": "abba-r2-p3-baseline-monthly-30d-ret1",
+          "round": 2,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 68.258635,
+          "ttfb_ms": 68.25558,
+          "wire_bytes": 568,
+          "wire_sha256": "6c19c428fb5ad72a5163d701de33b03a42d1ee5ae93f959df7bc1b382ac87330"
+        },
+        {
+          "case": "monthly-30d-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2026-10-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 13.681807,
+          "order": "CBBC",
+          "payload_bytes": 1698,
+          "payload_sha256": "fdb13de0e24a123e09dd1d75b38ad284cb0221b2ec5c2c227ed105d9f962cc8c",
+          "position": 4,
+          "request_id": "abba-r2-p4-candidate-monthly-30d-ret1",
+          "round": 2,
+          "rows_returned": 3,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 13.727178,
+          "ttfb_ms": 13.723871,
+          "wire_bytes": 570,
+          "wire_sha256": "23a79ea95bc8c853e87268274800ffdfe288f317ed4feeff81cdb82d20f843f8"
+        },
+        {
+          "case": "warehouse-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3028.872737,
+          "order": "BCCB",
+          "payload_bytes": 2617,
+          "payload_sha256": "387ba282c8f6ff1c603784171a035fe3630a815d9b6f1e54f628f2c30a1742cd",
+          "position": 1,
+          "request_id": "abba-r1-p1-baseline-warehouse-1y-ret0",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3028.908803,
+          "ttfb_ms": 3028.905893,
+          "wire_bytes": 749,
+          "wire_sha256": "b356a85b2d83db339b953641a5fcd54b4d5fb1f3d2d80189b027cfd6a1c62953"
+        },
+        {
+          "case": "warehouse-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 41.812379,
+          "order": "BCCB",
+          "payload_bytes": 2620,
+          "payload_sha256": "32a078e090013352e7caf36ccdf39595cadf54f1a35bab4db9d0a0a3345a3fde",
+          "position": 2,
+          "request_id": "abba-r1-p2-candidate-warehouse-1y-ret0",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 41.847501,
+          "ttfb_ms": 41.844861,
+          "wire_bytes": 750,
+          "wire_sha256": "3d4dad71f06f7e564cff7ffc36398783df8bb183e60970def11a50c1ab8acfa6"
+        },
+        {
+          "case": "warehouse-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 10.918515,
+          "order": "BCCB",
+          "payload_bytes": 2620,
+          "payload_sha256": "6e62bcaec501c517eb0ae8beddc172a59d0ab1909edaf12fc6a62362b2dbf75d",
+          "position": 3,
+          "request_id": "abba-r1-p3-candidate-warehouse-1y-ret0",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 10.951588,
+          "ttfb_ms": 10.948975,
+          "wire_bytes": 751,
+          "wire_sha256": "e21cd56435900cd68381de33c1a41221515465d22195bbd65fff401a2a218b78"
+        },
+        {
+          "case": "warehouse-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3128.106753,
+          "order": "BCCB",
+          "payload_bytes": 2614,
+          "payload_sha256": "2afc6d75b636f40f112d70bbe09975d7fe73e9ff64816583d3200ea14d488b61",
+          "position": 4,
+          "request_id": "abba-r1-p4-baseline-warehouse-1y-ret0",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3128.148735,
+          "ttfb_ms": 3128.145475,
+          "wire_bytes": 747,
+          "wire_sha256": "34d630d552514c6a87781dfe01d37afc092d4b3ffa3884fb00dc6c587953dad6"
+        },
+        {
+          "case": "warehouse-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 42.268917,
+          "order": "CBBC",
+          "payload_bytes": 2620,
+          "payload_sha256": "b41445c42a0489b58049cd8a61b679a158f2d8ebc63ab0b44bd28ed2ef032ee8",
+          "position": 1,
+          "request_id": "abba-r2-p1-candidate-warehouse-1y-ret0",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 42.303649,
+          "ttfb_ms": 42.300653,
+          "wire_bytes": 751,
+          "wire_sha256": "604d5ea1603ab8ac7d9289cec95aecfc10e6aee8c807db07a2e5e18ccbfb9d38"
+        },
+        {
+          "case": "warehouse-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3039.861099,
+          "order": "CBBC",
+          "payload_bytes": 2617,
+          "payload_sha256": "3552838e3c50c3de5605bd564d397dc7a76393a722b6619b4022ef556cceebff",
+          "position": 2,
+          "request_id": "abba-r2-p2-baseline-warehouse-1y-ret0",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3039.920793,
+          "ttfb_ms": 3039.915579,
+          "wire_bytes": 749,
+          "wire_sha256": "768304995e54b10aa7b524a047c52da161ce3b732c9018bfbb5466c4c8ab0ae6"
+        },
+        {
+          "case": "warehouse-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 2989.637095,
+          "order": "CBBC",
+          "payload_bytes": 2617,
+          "payload_sha256": "629d2d1ad982e84d67576376f52259b1e9925da50b8dee99554587b8024e0671",
+          "position": 3,
+          "request_id": "abba-r2-p3-baseline-warehouse-1y-ret0",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 2989.673269,
+          "ttfb_ms": 2989.670401,
+          "wire_bytes": 749,
+          "wire_sha256": "e8ac3df3c3d616e93cc049f4a0966ee9d9e40f6a789cb94274b0ed1698e354f1"
+        },
+        {
+          "case": "warehouse-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 21.116972,
+          "order": "CBBC",
+          "payload_bytes": 2620,
+          "payload_sha256": "3c9c5e66c384beb3f2810dd3accddce28d9c8619922b050dac29d74ccb7c0f63",
+          "position": 4,
+          "request_id": "abba-r2-p4-candidate-warehouse-1y-ret0",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 21.151122,
+          "ttfb_ms": 21.148456,
+          "wire_bytes": 751,
+          "wire_sha256": "83dcdcc303861ef94b77e3d2b9c0b658e7f36a12af4c5c82056cc107a5076032"
+        },
+        {
+          "case": "warehouse-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 4086.021589,
+          "order": "BCCB",
+          "payload_bytes": 2622,
+          "payload_sha256": "b003a8b6cbcefcd096902f5e3954b60132bf8d57629994d3c6684906dbb61888",
+          "position": 1,
+          "request_id": "abba-r1-p1-baseline-warehouse-1y-ret1",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 4086.070875,
+          "ttfb_ms": 4086.06776,
+          "wire_bytes": 753,
+          "wire_sha256": "e096490a23a81941d34dd1e89dde915590fef4a89d5287afc817c3c8f259989f"
+        },
+        {
+          "case": "warehouse-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 502.343475,
+          "order": "BCCB",
+          "payload_bytes": 2625,
+          "payload_sha256": "52eadf5b44a3ffc52425a1a96d37a52a63618487929ee3be153346f34aed2212",
+          "position": 2,
+          "request_id": "abba-r1-p2-candidate-warehouse-1y-ret1",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 502.381029,
+          "ttfb_ms": 502.377867,
+          "wire_bytes": 755,
+          "wire_sha256": "8e84c8e545028b0ccc3b03687ac833bedc8f625ba98d03207484302439220e8d"
+        },
+        {
+          "case": "warehouse-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 327.796434,
+          "order": "BCCB",
+          "payload_bytes": 2625,
+          "payload_sha256": "538724ae494ba05079d1d6f050c1e5cfd760b22fcaed3ba2c6e71e63558c3b61",
+          "position": 3,
+          "request_id": "abba-r1-p3-candidate-warehouse-1y-ret1",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 327.830739,
+          "ttfb_ms": 327.827939,
+          "wire_bytes": 755,
+          "wire_sha256": "2b106738e56b963385e959394e8370643b0dce7acb04b2227e0cadbe91d0b76c"
+        },
+        {
+          "case": "warehouse-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3836.567508,
+          "order": "BCCB",
+          "payload_bytes": 2622,
+          "payload_sha256": "5fe038699f659b7815a2c09b6413adffca08948287a9a337a78f48f0cb525476",
+          "position": 4,
+          "request_id": "abba-r1-p4-baseline-warehouse-1y-ret1",
+          "round": 1,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3836.604845,
+          "ttfb_ms": 3836.60159,
+          "wire_bytes": 753,
+          "wire_sha256": "a52daeb4d3e44c2aa483292eab897527d55fc93385714049da509ee6fdf838d2"
+        },
+        {
+          "case": "warehouse-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 489.08876,
+          "order": "CBBC",
+          "payload_bytes": 2625,
+          "payload_sha256": "3c7d4d9fd611992aa885320db0b9c8d87635180879fd5b31282293245105c48e",
+          "position": 1,
+          "request_id": "abba-r2-p1-candidate-warehouse-1y-ret1",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 489.129578,
+          "ttfb_ms": 489.12628,
+          "wire_bytes": 754,
+          "wire_sha256": "89c85fdf1a147262b5e785223c79afc582d604635c3bf4875facc8d780c88a86"
+        },
+        {
+          "case": "warehouse-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3984.786789,
+          "order": "CBBC",
+          "payload_bytes": 2622,
+          "payload_sha256": "db2be71919f1b887e8df7f11ab704d038e6443345d7849f9d5ee022ef0f699c7",
+          "position": 2,
+          "request_id": "abba-r2-p2-baseline-warehouse-1y-ret1",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3984.83083,
+          "ttfb_ms": 3984.827598,
+          "wire_bytes": 753,
+          "wire_sha256": "74a2d5f93ca36f20380f8421f8afeda7d01bd15aa3c3544e08c9df0ff181f822"
+        },
+        {
+          "case": "warehouse-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 4050.009588,
+          "order": "CBBC",
+          "payload_bytes": 2622,
+          "payload_sha256": "cd39d8cef4e3db7ed0421e9c8d96bd14f4fab318c324d926d11c17ca820bc900",
+          "position": 3,
+          "request_id": "abba-r2-p3-baseline-warehouse-1y-ret1",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 4050.046738,
+          "ttfb_ms": 4050.043792,
+          "wire_bytes": 753,
+          "wire_sha256": "e9617368e73140fa83b18261f86d5659faa29998881e21f75097641ad2a437a9"
+        },
+        {
+          "case": "warehouse-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 497.113939,
+          "order": "CBBC",
+          "payload_bytes": 2624,
+          "payload_sha256": "29f15226ef3be24d5675f816863e422de99898c07991e8f12dbf155b795f86d4",
+          "position": 4,
+          "request_id": "abba-r2-p4-candidate-warehouse-1y-ret1",
+          "round": 2,
+          "rows_returned": 7,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 497.154463,
+          "ttfb_ms": 497.150953,
+          "wire_bytes": 754,
+          "wire_sha256": "5ccbdeaf29ef0ec9c6bea05c6f358a5debc2a10d93717bce22e01dba7bd155de"
+        },
+        {
+          "case": "monthly-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3242.044283,
+          "order": "BCCB",
+          "payload_bytes": 4005,
+          "payload_sha256": "fbb6e5201114832211c92c52f1e674a5596356cb2d05c1d32ea893c868dc23d1",
+          "position": 1,
+          "request_id": "abba-r1-p1-baseline-monthly-1y-ret0",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3242.088952,
+          "ttfb_ms": 3242.085448,
+          "wire_bytes": 1040,
+          "wire_sha256": "1d35bcc086cf86850efbc7fc71b5eadecdb7e904ca8b7d23dd13d5ea067e9f6e"
+        },
+        {
+          "case": "monthly-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 16.856109,
+          "order": "BCCB",
+          "payload_bytes": 4008,
+          "payload_sha256": "fdaa33a93378fb6366a67d7e75f219c5d7f81a7b4b3467fb41a75ca535616235",
+          "position": 2,
+          "request_id": "abba-r1-p2-candidate-monthly-1y-ret0",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 16.888144,
+          "ttfb_ms": 16.885091,
+          "wire_bytes": 1042,
+          "wire_sha256": "6516bdde580aac61065f3c3a99995e99bd2094a1986dc2975cadfff65c98d4bc"
+        },
+        {
+          "case": "monthly-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 8.033356,
+          "order": "BCCB",
+          "payload_bytes": 4008,
+          "payload_sha256": "55951749c0366e8a978852e3506bc13af0bdcd2555c765ad11c40558a8ce7256",
+          "position": 3,
+          "request_id": "abba-r1-p3-candidate-monthly-1y-ret0",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 8.063316,
+          "ttfb_ms": 8.060664,
+          "wire_bytes": 1042,
+          "wire_sha256": "0258a4ae749cfbc5c3637826166010b28df53bdf6a7300cc1ce6e3b65af29082"
+        },
+        {
+          "case": "monthly-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3341.122927,
+          "order": "BCCB",
+          "payload_bytes": 4004,
+          "payload_sha256": "74b3557e5be2549b17c2781785af0884b564df05c22da6513711e2c8368c99c4",
+          "position": 4,
+          "request_id": "abba-r1-p4-baseline-monthly-1y-ret0",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3341.161263,
+          "ttfb_ms": 3341.157753,
+          "wire_bytes": 1040,
+          "wire_sha256": "114c5119ee8c5bddaa7484db5195579f3eb92c4ac456b308b1ec988d1d52a007"
+        },
+        {
+          "case": "monthly-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 16.862943,
+          "order": "CBBC",
+          "payload_bytes": 4008,
+          "payload_sha256": "2978d6da20e74ef0b90fe8c83f5ddc2ed396cacf24ace2ef030737ca8a809d36",
+          "position": 1,
+          "request_id": "abba-r2-p1-candidate-monthly-1y-ret0",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 16.899103,
+          "ttfb_ms": 16.896055,
+          "wire_bytes": 1043,
+          "wire_sha256": "5ec19ee8711fb2e9ef93649a74fe8d98ab3474982c57c4da181b215428371bb5"
+        },
+        {
+          "case": "monthly-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3301.906192,
+          "order": "CBBC",
+          "payload_bytes": 4005,
+          "payload_sha256": "338b253cc39451732d71bfa1e996935657079bf8fbdc4e901eb038e2a78395cd",
+          "position": 2,
+          "request_id": "abba-r2-p2-baseline-monthly-1y-ret0",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3301.973786,
+          "ttfb_ms": 3301.970129,
+          "wire_bytes": 1040,
+          "wire_sha256": "c868be4770aec6594a5cb5470027fcdf633106e2516a6e5d9432d2dbe3d849cb"
+        },
+        {
+          "case": "monthly-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3248.212428,
+          "order": "CBBC",
+          "payload_bytes": 4005,
+          "payload_sha256": "72c2f004dee7ce6f3e2e9780d26204131543778af61f58464b05277e851a6d4c",
+          "position": 3,
+          "request_id": "abba-r2-p3-baseline-monthly-1y-ret0",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3248.266838,
+          "ttfb_ms": 3248.263322,
+          "wire_bytes": 1041,
+          "wire_sha256": "69c4e3eeb6f878f4ba6cd69c7630fbea8a61f206e0b4b7248df3fedd06e6adf4"
+        },
+        {
+          "case": "monthly-1y-ret0",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 0,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 19.626815,
+          "order": "CBBC",
+          "payload_bytes": 4008,
+          "payload_sha256": "86313779943533f8171a4424e00630566c9b78e01f8056567f6af233162528c1",
+          "position": 4,
+          "request_id": "abba-r2-p4-candidate-monthly-1y-ret0",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 19.669769,
+          "ttfb_ms": 19.666616,
+          "wire_bytes": 1043,
+          "wire_sha256": "3957fccdc6cfb4c9bb6cda95d1c48954e3b6a8a03811901748ae7accb7844c4d"
+        },
+        {
+          "case": "monthly-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3785.673547,
+          "order": "BCCB",
+          "payload_bytes": 4005,
+          "payload_sha256": "56450acf0b2a882d876065f1932b406fe7c5aebc6d5df94646ab1fbaef9779f3",
+          "position": 1,
+          "request_id": "abba-r1-p1-baseline-monthly-1y-ret1",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3785.719673,
+          "ttfb_ms": 3785.715995,
+          "wire_bytes": 1048,
+          "wire_sha256": "c12b4ad13d2d9a92bfce258c949c6e890d28f6eb82d49a632d9f15d7ec3e38c9"
+        },
+        {
+          "case": "monthly-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 526.190709,
+          "order": "BCCB",
+          "payload_bytes": 4008,
+          "payload_sha256": "2a5dd2f073a2bd47edd1c7b2e237e8349bd4953b149e14e4784589acca94273c",
+          "position": 2,
+          "request_id": "abba-r1-p2-candidate-monthly-1y-ret1",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 526.227719,
+          "ttfb_ms": 526.224651,
+          "wire_bytes": 1050,
+          "wire_sha256": "89b52348411ed7357835a54f14944a7c4d44ce7e7364e64e13d9d97c3ff6dc1a"
+        },
+        {
+          "case": "monthly-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 175.947091,
+          "order": "BCCB",
+          "payload_bytes": 4008,
+          "payload_sha256": "5fbd26f7e4df5875547b3993fe60817641226d1576feda15c6a3814c8f7a885c",
+          "position": 3,
+          "request_id": "abba-r1-p3-candidate-monthly-1y-ret1",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 175.986558,
+          "ttfb_ms": 175.983614,
+          "wire_bytes": 1050,
+          "wire_sha256": "8bd872e717b54383c9aec069793711a31ee9a1ae4f2ea15855107411306d945e"
+        },
+        {
+          "case": "monthly-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3841.740948,
+          "order": "BCCB",
+          "payload_bytes": 4004,
+          "payload_sha256": "306269ffbc32b2c83bcccad6dd167dadc9a042317cf504e413d7ec003a5e1f3b",
+          "position": 4,
+          "request_id": "abba-r1-p4-baseline-monthly-1y-ret1",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3841.80205,
+          "ttfb_ms": 3841.797146,
+          "wire_bytes": 1048,
+          "wire_sha256": "75a3c590c7be5ea6213685af52e613e4bd630ecb6424bdb5cc581a12bec562a7"
+        },
+        {
+          "case": "monthly-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 439.887535,
+          "order": "CBBC",
+          "payload_bytes": 4008,
+          "payload_sha256": "78b5a2be899673314d6e24a4ece3c73bb093fc8405d360828c8cbc205d0b842c",
+          "position": 1,
+          "request_id": "abba-r2-p1-candidate-monthly-1y-ret1",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 439.933404,
+          "ttfb_ms": 439.93034,
+          "wire_bytes": 1050,
+          "wire_sha256": "4d1567b0d72356641984c45a15d5858f3c1c7089d92a90d0d88f2041e943e155"
+        },
+        {
+          "case": "monthly-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3649.795832,
+          "order": "CBBC",
+          "payload_bytes": 4005,
+          "payload_sha256": "aa0f610d6cf5eb4ab88df0d37d52c1f4e4c83f77f46bbf3c4c24f0f9b188eda3",
+          "position": 2,
+          "request_id": "abba-r2-p2-baseline-monthly-1y-ret1",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3649.838088,
+          "ttfb_ms": 3649.834734,
+          "wire_bytes": 1049,
+          "wire_sha256": "6d3806bed836fa6ceeec9651592aa032deb3eae664d1dd93654be0166f6572a6"
+        },
+        {
+          "case": "monthly-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3970.072844,
+          "order": "CBBC",
+          "payload_bytes": 4005,
+          "payload_sha256": "f41314517fb63fc42a569e21cca3aad00751fa7766ac7762b7d4668629cfdcb6",
+          "position": 3,
+          "request_id": "abba-r2-p3-baseline-monthly-1y-ret1",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3970.126362,
+          "ttfb_ms": 3970.123058,
+          "wire_bytes": 1048,
+          "wire_sha256": "e7497082b8aa570293fbdc293072991d6ee9231a0cab89e8cee1ea8ddf35e002"
+        },
+        {
+          "case": "monthly-1y-ret1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 483.058093,
+          "order": "CBBC",
+          "payload_bytes": 4008,
+          "payload_sha256": "df575816981c1c1c72664dc3c7d7549c7280e2ef1e698ba777c169b18066cb36",
+          "position": 4,
+          "request_id": "abba-r2-p4-candidate-monthly-1y-ret1",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 483.099135,
+          "ttfb_ms": 483.095959,
+          "wire_bytes": 1049,
+          "wire_sha256": "fcef3451540152fc2a3e75eb4475d8f77fbaf0c21d7975edc972e03a379d2836"
+        },
+        {
+          "case": "warehouse-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3570.304775,
+          "order": "BCCB",
+          "payload_bytes": 1521,
+          "payload_sha256": "7a0ee458cdec116456151ac5b2c5a8257a29b938727049c2ce3d9624267de31b",
+          "position": 1,
+          "request_id": "abba-r1-p1-baseline-warehouse-1y-ret1-shop1",
+          "round": 1,
+          "rows_returned": 2,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3570.35967,
+          "ttfb_ms": 3570.356839,
+          "wire_bytes": 498,
+          "wire_sha256": "ab9c022b40c9ad72898faacc6bef2275aaa6ee33ec65072aa8f0dfb0f7a9b864"
+        },
+        {
+          "case": "warehouse-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 343.737131,
+          "order": "BCCB",
+          "payload_bytes": 1524,
+          "payload_sha256": "c7fccc89d231e1d776ca4f150ee665e688da8a891e543ad12e52adabcda7d613",
+          "position": 2,
+          "request_id": "abba-r1-p2-candidate-warehouse-1y-ret1-shop1",
+          "round": 1,
+          "rows_returned": 2,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 343.774264,
+          "ttfb_ms": 343.771059,
+          "wire_bytes": 500,
+          "wire_sha256": "5a38141a9782d013b5f4a74842a6ef48ce69765767acf41180249a197a36b191"
+        },
+        {
+          "case": "warehouse-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 53.607953,
+          "order": "BCCB",
+          "payload_bytes": 1523,
+          "payload_sha256": "f422dd07c5a7ec5b55b1d2b5dc2e10b2eff63a772092fa41189ec53e969e9f14",
+          "position": 3,
+          "request_id": "abba-r1-p3-candidate-warehouse-1y-ret1-shop1",
+          "round": 1,
+          "rows_returned": 2,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 53.672617,
+          "ttfb_ms": 53.669588,
+          "wire_bytes": 499,
+          "wire_sha256": "11a32da7a2d16f157b78bcd299dda2df283cd5e1da401a03afcc9db0f14c9522"
+        },
+        {
+          "case": "warehouse-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3400.147716,
+          "order": "BCCB",
+          "payload_bytes": 1521,
+          "payload_sha256": "ea8c2cb952dd78da2a85ee56eec758a0fe6bc3c80b9409ad50948ea93903764b",
+          "position": 4,
+          "request_id": "abba-r1-p4-baseline-warehouse-1y-ret1-shop1",
+          "round": 1,
+          "rows_returned": 2,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3400.199757,
+          "ttfb_ms": 3400.196648,
+          "wire_bytes": 498,
+          "wire_sha256": "e5724e002cd9c3211fe8c74b02d1dd7039e66077d2d7f4418434e6ad8de52a0d"
+        },
+        {
+          "case": "warehouse-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 310.67638,
+          "order": "CBBC",
+          "payload_bytes": 1524,
+          "payload_sha256": "270b929d0bbe020bf500d09f06b5311a9a456ff61f17531926b39f838f6eb32f",
+          "position": 1,
+          "request_id": "abba-r2-p1-candidate-warehouse-1y-ret1-shop1",
+          "round": 2,
+          "rows_returned": 2,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 310.717007,
+          "ttfb_ms": 310.71424,
+          "wire_bytes": 501,
+          "wire_sha256": "a4b93768dae4ab953a48392ef16a6659990e5700e3092e78b09b2095eb4b8768"
+        },
+        {
+          "case": "warehouse-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3244.961707,
+          "order": "CBBC",
+          "payload_bytes": 1520,
+          "payload_sha256": "ef2ab8f0c1c7bc21d49173a10aff30f6fa8ba4c32722c3e072ee9ec9e2cf472e",
+          "position": 2,
+          "request_id": "abba-r2-p2-baseline-warehouse-1y-ret1-shop1",
+          "round": 2,
+          "rows_returned": 2,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3244.998478,
+          "ttfb_ms": 3244.995575,
+          "wire_bytes": 498,
+          "wire_sha256": "0286a03c6d54356126bfcc1ff8267a5a0fc390285fa157d5b137bae6629f2bb1"
+        },
+        {
+          "case": "warehouse-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3790.57543,
+          "order": "CBBC",
+          "payload_bytes": 1521,
+          "payload_sha256": "cdd74cd3a97d3db4d0428f9c7e4a965477a73c6a57dcc5e9c8ef507778c66754",
+          "position": 3,
+          "request_id": "abba-r2-p3-baseline-warehouse-1y-ret1-shop1",
+          "round": 2,
+          "rows_returned": 2,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3790.621187,
+          "ttfb_ms": 3790.618004,
+          "wire_bytes": 498,
+          "wire_sha256": "90e77d2643b2be47fd6776163f0a3b508de20753cdb9cd4b95b444b51c621d31"
+        },
+        {
+          "case": "warehouse-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Warehouse",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 331.640438,
+          "order": "CBBC",
+          "payload_bytes": 1524,
+          "payload_sha256": "4ae697622c910c7843a9aeb685dd528e8cd370ea6e31b4610b2f438c5ff6b882",
+          "position": 4,
+          "request_id": "abba-r2-p4-candidate-warehouse-1y-ret1-shop1",
+          "round": 2,
+          "rows_returned": 2,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 331.677922,
+          "ttfb_ms": 331.674913,
+          "wire_bytes": 500,
+          "wire_sha256": "bd977b74dbb6de01f89872bc4b3255c69814480e7a533768dd6d68c6f87bccdf"
+        },
+        {
+          "case": "monthly-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3224.998125,
+          "order": "BCCB",
+          "payload_bytes": 3968,
+          "payload_sha256": "d8814d08a7450bee59920cb6093d061685431eaa49990811df0eecd84b2bf4c2",
+          "position": 1,
+          "request_id": "abba-r1-p1-baseline-monthly-1y-ret1-shop1",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3225.037365,
+          "ttfb_ms": 3225.034024,
+          "wire_bytes": 1032,
+          "wire_sha256": "7e0113d5d1c6dd5cc10776ef4a8fa5c1744558ef89e02c08cdd4c397470f8394"
+        },
+        {
+          "case": "monthly-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 262.333678,
+          "order": "BCCB",
+          "payload_bytes": 3971,
+          "payload_sha256": "cc63cc3aa8dac02e6f09315891fed98356d218662de133021d7dc9af5889f611",
+          "position": 2,
+          "request_id": "abba-r1-p2-candidate-monthly-1y-ret1-shop1",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 262.370685,
+          "ttfb_ms": 262.367605,
+          "wire_bytes": 1034,
+          "wire_sha256": "0da9691f15eeae0adf43f9924925094853cd37da15b68b3d2d05d6daadb30c5e"
+        },
+        {
+          "case": "monthly-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 44.383309,
+          "order": "BCCB",
+          "payload_bytes": 3971,
+          "payload_sha256": "b61994737f4ae68be14a2d88536b1214136f5b3e3ff84611190fa0f0e420df70",
+          "position": 3,
+          "request_id": "abba-r1-p3-candidate-monthly-1y-ret1-shop1",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 44.419088,
+          "ttfb_ms": 44.416078,
+          "wire_bytes": 1034,
+          "wire_sha256": "aceab3fe41230908acf7cc34ab54be2ef77b167453c79e3169b58ca2103c084b"
+        },
+        {
+          "case": "monthly-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3501.394279,
+          "order": "BCCB",
+          "payload_bytes": 3967,
+          "payload_sha256": "52c02356d358a218f14648fcf732229a92602750cd77997955dca8e4771f71a8",
+          "position": 4,
+          "request_id": "abba-r1-p4-baseline-monthly-1y-ret1-shop1",
+          "round": 1,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3501.440312,
+          "ttfb_ms": 3501.436659,
+          "wire_bytes": 1030,
+          "wire_sha256": "089433ab897f1b918232d6285135fd8f17b673a87a8715ffe439848a4929f6b1"
+        },
+        {
+          "case": "monthly-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 223.167305,
+          "order": "CBBC",
+          "payload_bytes": 3970,
+          "payload_sha256": "f655b95cf3c4b3839fb84e93792753a300ce529335b45f727e5bc5eaaaa3a5d7",
+          "position": 1,
+          "request_id": "abba-r2-p1-candidate-monthly-1y-ret1-shop1",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 223.203105,
+          "ttfb_ms": 223.199773,
+          "wire_bytes": 1032,
+          "wire_sha256": "0e030893fe08a9468b6c1f44277e8206c851b072eb00b0346187b3d44bc70f79"
+        },
+        {
+          "case": "monthly-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3470.502276,
+          "order": "CBBC",
+          "payload_bytes": 3968,
+          "payload_sha256": "d27405c8288d0f79344819390a83e7663196cb609b0d6ca671d25c2fb5ad9063",
+          "position": 2,
+          "request_id": "abba-r2-p2-baseline-monthly-1y-ret1-shop1",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3470.54204,
+          "ttfb_ms": 3470.538529,
+          "wire_bytes": 1032,
+          "wire_sha256": "675813627186da2e3e8bcf72290ca64751c07b135c2f2afcdcb7a658cf4537cb"
+        },
+        {
+          "case": "monthly-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "fallback",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "oracle-proxy",
+          "header_ms": 3447.905169,
+          "order": "CBBC",
+          "payload_bytes": 3968,
+          "payload_sha256": "20d736f990f9b8dd015c6b158945dabac929177438547b78a7e7da25228ffbf2",
+          "position": 3,
+          "request_id": "abba-r2-p3-baseline-monthly-1y-ret1-shop1",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "baseline",
+          "total_ms": 3447.942128,
+          "ttfb_ms": 3447.939014,
+          "wire_bytes": 1032,
+          "wire_sha256": "0c3778a817997b0c80e6a8bd01bd9cc0554d21a2a5df2a153e1e53e753a70d58"
+        },
+        {
+          "case": "monthly-1y-ret1-shop1",
+          "chunk_count": 1,
+          "edge_handler": "rust",
+          "filters": {
+            "company": "Khit Me Distribution",
+            "from_date": "2025-11-27",
+            "group_by": "Monthly",
+            "include_returned_invoices": 1,
+            "to_date": "2026-11-26",
+            "warehouse": "Shop 1 - KMD"
+          },
+          "handled_by": "khitmee-edge",
+          "header_ms": 219.559335,
+          "order": "CBBC",
+          "payload_bytes": 3971,
+          "payload_sha256": "4a3a5775ba8d3e2c430099dd5f1bc79c64ff786b7b008e8164d9920af03c32ca",
+          "position": 4,
+          "request_id": "abba-r2-p4-candidate-monthly-1y-ret1-shop1",
+          "round": 2,
+          "rows_returned": 14,
+          "status": 200,
+          "system": "candidate",
+          "total_ms": 219.594141,
+          "ttfb_ms": 219.59089,
+          "wire_bytes": 1035,
+          "wire_sha256": "e53fe88555d7e89879b691bd27e799e89fbec1819271a0462d32c6ed1506e7c8"
+        }
+      ],
+      "schema": "edge-wave2-report-delivery-abba-v2",
+      "summary": {
+        "monthly-1y-ret0": {
+          "all_status_200": true,
+          "baseline_edge_handler": [
+            "fallback"
+          ],
+          "baseline_handled_by": [
+            "oracle-proxy"
+          ],
+          "baseline_header_ms_max": 3341.122927,
+          "baseline_header_ms_median": 3275.0593099999996,
+          "baseline_header_ms_min": 3242.044283,
+          "baseline_header_ms_samples": [
+            3242.044283,
+            3341.122927,
+            3301.906192,
+            3248.212428
+          ],
+          "baseline_payload_bytes_values": [
+            4004,
+            4005
+          ],
+          "baseline_rows_returned": [
+            14
+          ],
+          "baseline_statuses": [
+            200
+          ],
+          "baseline_total_ms_max": 3341.161263,
+          "baseline_total_ms_median": 3275.120312,
+          "baseline_total_ms_min": 3242.088952,
+          "baseline_total_ms_samples": [
+            3242.088952,
+            3341.161263,
+            3301.973786,
+            3248.266838
+          ],
+          "baseline_ttfb_ms_max": 3341.157753,
+          "baseline_ttfb_ms_median": 3275.1167255,
+          "baseline_ttfb_ms_min": 3242.085448,
+          "baseline_ttfb_ms_samples": [
+            3242.085448,
+            3341.157753,
+            3301.970129,
+            3248.263322
+          ],
+          "baseline_wire_bytes_values": [
+            1040,
+            1041
+          ],
+          "candidate_all_edge": true,
+          "candidate_edge_handler": [
+            "rust"
+          ],
+          "candidate_handled_by": [
+            "khitmee-edge"
+          ],
+          "candidate_header_ms_max": 19.626815,
+          "candidate_header_ms_median": 16.859526000000002,
+          "candidate_header_ms_min": 8.033356,
+          "candidate_header_ms_samples": [
+            16.856109,
+            8.033356,
+            16.862943,
+            19.626815
+          ],
+          "candidate_payload_bytes_values": [
+            4008
+          ],
+          "candidate_rows_returned": [
+            14
+          ],
+          "candidate_statuses": [
+            200
+          ],
+          "candidate_total_ms_max": 19.669769,
+          "candidate_total_ms_median": 16.8936235,
+          "candidate_total_ms_min": 8.063316,
+          "candidate_total_ms_samples": [
+            16.888144,
+            8.063316,
+            16.899103,
+            19.669769
+          ],
+          "candidate_ttfb_ms_max": 19.666616,
+          "candidate_ttfb_ms_median": 16.890573,
+          "candidate_ttfb_ms_min": 8.060664,
+          "candidate_ttfb_ms_samples": [
+            16.885091,
+            8.060664,
+            16.896055,
+            19.666616
+          ],
+          "candidate_wire_bytes_values": [
+            1042,
+            1043
+          ],
+          "samples_per_system": 4,
+          "speedup_total_ms_baseline_over_candidate": 193.86724890607394,
+          "speedup_ttfb_ms_baseline_over_candidate": 193.90204971139818
+        },
+        "monthly-1y-ret1": {
+          "all_status_200": true,
+          "baseline_edge_handler": [
+            "fallback"
+          ],
+          "baseline_handled_by": [
+            "oracle-proxy"
+          ],
+          "baseline_header_ms_max": 3970.072844,
+          "baseline_header_ms_median": 3813.7072475,
+          "baseline_header_ms_min": 3649.795832,
+          "baseline_header_ms_samples": [
+            3785.673547,
+            3841.740948,
+            3649.795832,
+            3970.072844
+          ],
+          "baseline_payload_bytes_values": [
+            4004,
+            4005
+          ],
+          "baseline_rows_returned": [
+            14
+          ],
+          "baseline_statuses": [
+            200
+          ],
+          "baseline_total_ms_max": 3970.126362,
+          "baseline_total_ms_median": 3813.7608615,
+          "baseline_total_ms_min": 3649.838088,
+          "baseline_total_ms_samples": [
+            3785.719673,
+            3841.80205,
+            3649.838088,
+            3970.126362
+          ],
+          "baseline_ttfb_ms_max": 3970.123058,
+          "baseline_ttfb_ms_median": 3813.7565704999997,
+          "baseline_ttfb_ms_min": 3649.834734,
+          "baseline_ttfb_ms_samples": [
+            3785.715995,
+            3841.797146,
+            3649.834734,
+            3970.123058
+          ],
+          "baseline_wire_bytes_values": [
+            1048,
+            1049
+          ],
+          "candidate_all_edge": true,
+          "candidate_edge_handler": [
+            "rust"
+          ],
+          "candidate_handled_by": [
+            "khitmee-edge"
+          ],
+          "candidate_header_ms_max": 526.190709,
+          "candidate_header_ms_median": 461.47281399999997,
+          "candidate_header_ms_min": 175.947091,
+          "candidate_header_ms_samples": [
+            526.190709,
+            175.947091,
+            439.887535,
+            483.058093
+          ],
+          "candidate_payload_bytes_values": [
+            4008
+          ],
+          "candidate_rows_returned": [
+            14
+          ],
+          "candidate_statuses": [
+            200
+          ],
+          "candidate_total_ms_max": 526.227719,
+          "candidate_total_ms_median": 461.5162695,
+          "candidate_total_ms_min": 175.986558,
+          "candidate_total_ms_samples": [
+            526.227719,
+            175.986558,
+            439.933404,
+            483.099135
+          ],
+          "candidate_ttfb_ms_max": 526.224651,
+          "candidate_ttfb_ms_median": 461.5131495,
+          "candidate_ttfb_ms_min": 175.983614,
+          "candidate_ttfb_ms_samples": [
+            526.224651,
+            175.983614,
+            439.93034,
+            483.095959
+          ],
+          "candidate_wire_bytes_values": [
+            1049,
+            1050
+          ],
+          "samples_per_system": 4,
+          "speedup_total_ms_baseline_over_candidate": 8.26354586726005,
+          "speedup_ttfb_ms_baseline_over_candidate": 8.263592434217305
+        },
+        "monthly-1y-ret1-shop1": {
+          "all_status_200": true,
+          "baseline_edge_handler": [
+            "fallback"
+          ],
+          "baseline_handled_by": [
+            "oracle-proxy"
+          ],
+          "baseline_header_ms_max": 3501.394279,
+          "baseline_header_ms_median": 3459.2037225000004,
+          "baseline_header_ms_min": 3224.998125,
+          "baseline_header_ms_samples": [
+            3224.998125,
+            3501.394279,
+            3470.502276,
+            3447.905169
+          ],
+          "baseline_payload_bytes_values": [
+            3967,
+            3968
+          ],
+          "baseline_rows_returned": [
+            14
+          ],
+          "baseline_statuses": [
+            200
+          ],
+          "baseline_total_ms_max": 3501.440312,
+          "baseline_total_ms_median": 3459.242084,
+          "baseline_total_ms_min": 3225.037365,
+          "baseline_total_ms_samples": [
+            3225.037365,
+            3501.440312,
+            3470.54204,
+            3447.942128
+          ],
+          "baseline_ttfb_ms_max": 3501.436659,
+          "baseline_ttfb_ms_median": 3459.2387715,
+          "baseline_ttfb_ms_min": 3225.034024,
+          "baseline_ttfb_ms_samples": [
+            3225.034024,
+            3501.436659,
+            3470.538529,
+            3447.939014
+          ],
+          "baseline_wire_bytes_values": [
+            1030,
+            1032
+          ],
+          "candidate_all_edge": true,
+          "candidate_edge_handler": [
+            "rust"
+          ],
+          "candidate_handled_by": [
+            "khitmee-edge"
+          ],
+          "candidate_header_ms_max": 262.333678,
+          "candidate_header_ms_median": 221.36332,
+          "candidate_header_ms_min": 44.383309,
+          "candidate_header_ms_samples": [
+            262.333678,
+            44.383309,
+            223.167305,
+            219.559335
+          ],
+          "candidate_payload_bytes_values": [
+            3970,
+            3971
+          ],
+          "candidate_rows_returned": [
+            14
+          ],
+          "candidate_statuses": [
+            200
+          ],
+          "candidate_total_ms_max": 262.370685,
+          "candidate_total_ms_median": 221.398623,
+          "candidate_total_ms_min": 44.419088,
+          "candidate_total_ms_samples": [
+            262.370685,
+            44.419088,
+            223.203105,
+            219.594141
+          ],
+          "candidate_ttfb_ms_max": 262.367605,
+          "candidate_ttfb_ms_median": 221.3953315,
+          "candidate_ttfb_ms_min": 44.416078,
+          "candidate_ttfb_ms_samples": [
+            262.367605,
+            44.416078,
+            223.199773,
+            219.59089
+          ],
+          "candidate_wire_bytes_values": [
+            1032,
+            1034,
+            1035
+          ],
+          "samples_per_system": 4,
+          "speedup_total_ms_baseline_over_candidate": 15.6244968334785,
+          "speedup_ttfb_ms_baseline_over_candidate": 15.624714162050884
+        },
+        "monthly-30d-ret0": {
+          "all_status_200": true,
+          "baseline_edge_handler": [
+            "fallback"
+          ],
+          "baseline_handled_by": [
+            "oracle-proxy"
+          ],
+          "baseline_header_ms_max": 39.371869,
+          "baseline_header_ms_median": 38.777609999999996,
+          "baseline_header_ms_min": 38.156657,
+          "baseline_header_ms_samples": [
+            38.699399,
+            38.855821,
+            39.371869,
+            38.156657
+          ],
+          "baseline_payload_bytes_values": [
+            1702
+          ],
+          "baseline_rows_returned": [
+            3
+          ],
+          "baseline_statuses": [
+            200
+          ],
+          "baseline_total_ms_max": 39.412047,
+          "baseline_total_ms_median": 38.8190305,
+          "baseline_total_ms_min": 38.205257,
+          "baseline_total_ms_samples": [
+            38.738684,
+            38.899377,
+            39.412047,
+            38.205257
+          ],
+          "baseline_ttfb_ms_max": 39.408645,
+          "baseline_ttfb_ms_median": 38.815945,
+          "baseline_ttfb_ms_min": 38.202475,
+          "baseline_ttfb_ms_samples": [
+            38.735604,
+            38.896286,
+            39.408645,
+            38.202475
+          ],
+          "baseline_wire_bytes_values": [
+            569
+          ],
+          "candidate_all_edge": true,
+          "candidate_edge_handler": [
+            "rust"
+          ],
+          "candidate_handled_by": [
+            "khitmee-edge"
+          ],
+          "candidate_header_ms_max": 4.985328,
+          "candidate_header_ms_median": 4.6412735000000005,
+          "candidate_header_ms_min": 4.063708,
+          "candidate_header_ms_samples": [
+            4.581807,
+            4.063708,
+            4.70074,
+            4.985328
+          ],
+          "candidate_payload_bytes_values": [
+            1704,
+            1705
+          ],
+          "candidate_rows_returned": [
+            3
+          ],
+          "candidate_statuses": [
+            200
+          ],
+          "candidate_total_ms_max": 5.016745,
+          "candidate_total_ms_median": 4.67324,
+          "candidate_total_ms_min": 4.096836,
+          "candidate_total_ms_samples": [
+            4.613396,
+            4.096836,
+            4.733084,
+            5.016745
+          ],
+          "candidate_ttfb_ms_max": 5.014094,
+          "candidate_ttfb_ms_median": 4.6708134999999995,
+          "candidate_ttfb_ms_min": 4.094579,
+          "candidate_ttfb_ms_samples": [
+            4.611019,
+            4.094579,
+            4.730608,
+            5.014094
+          ],
+          "candidate_wire_bytes_values": [
+            570,
+            571
+          ],
+          "samples_per_system": 4,
+          "speedup_total_ms_baseline_over_candidate": 8.306663150191302,
+          "speedup_ttfb_ms_baseline_over_candidate": 8.310317892161612
+        },
+        "monthly-30d-ret1": {
+          "all_status_200": true,
+          "baseline_edge_handler": [
+            "fallback"
+          ],
+          "baseline_handled_by": [
+            "oracle-proxy"
+          ],
+          "baseline_header_ms_max": 68.217735,
+          "baseline_header_ms_median": 65.83761100000001,
+          "baseline_header_ms_min": 57.690944,
+          "baseline_header_ms_samples": [
+            57.690944,
+            65.080433,
+            66.594789,
+            68.217735
+          ],
+          "baseline_payload_bytes_values": [
+            1694,
+            1695
+          ],
+          "baseline_rows_returned": [
+            3
+          ],
+          "baseline_statuses": [
+            200
+          ],
+          "baseline_total_ms_max": 68.258635,
+          "baseline_total_ms_median": 65.89113449999999,
+          "baseline_total_ms_min": 57.732217,
+          "baseline_total_ms_samples": [
+            57.732217,
+            65.13353,
+            66.648739,
+            68.258635
+          ],
+          "baseline_ttfb_ms_max": 68.25558,
+          "baseline_ttfb_ms_median": 65.88799449999999,
+          "baseline_ttfb_ms_min": 57.729576,
+          "baseline_ttfb_ms_samples": [
+            57.729576,
+            65.130315,
+            66.645674,
+            68.25558
+          ],
+          "baseline_wire_bytes_values": [
+            567,
+            568
+          ],
+          "candidate_all_edge": true,
+          "candidate_edge_handler": [
+            "rust"
+          ],
+          "candidate_handled_by": [
+            "khitmee-edge"
+          ],
+          "candidate_header_ms_max": 14.392538,
+          "candidate_header_ms_median": 13.123968999999999,
+          "candidate_header_ms_min": 11.934383,
+          "candidate_header_ms_samples": [
+            12.566131,
+            11.934383,
+            14.392538,
+            13.681807
+          ],
+          "candidate_payload_bytes_values": [
+            1696,
+            1698
+          ],
+          "candidate_rows_returned": [
+            3
+          ],
+          "candidate_statuses": [
+            200
+          ],
+          "candidate_total_ms_max": 14.433223,
+          "candidate_total_ms_median": 13.177417,
+          "candidate_total_ms_min": 11.975224,
+          "candidate_total_ms_samples": [
+            12.627656,
+            11.975224,
+            14.433223,
+            13.727178
+          ],
+          "candidate_ttfb_ms_max": 14.430219,
+          "candidate_ttfb_ms_median": 13.1744015,
+          "candidate_ttfb_ms_min": 11.972351,
+          "candidate_ttfb_ms_samples": [
+            12.624932,
+            11.972351,
+            14.430219,
+            13.723871
+          ],
+          "candidate_wire_bytes_values": [
+            569,
+            570
+          ],
+          "samples_per_system": 4,
+          "speedup_total_ms_baseline_over_candidate": 5.000307306052468,
+          "speedup_ttfb_ms_baseline_over_candidate": 5.001213489660231
+        },
+        "warehouse-1y-ret0": {
+          "all_status_200": true,
+          "baseline_edge_handler": [
+            "fallback"
+          ],
+          "baseline_handled_by": [
+            "oracle-proxy"
+          ],
+          "baseline_header_ms_max": 3128.106753,
+          "baseline_header_ms_median": 3034.366918,
+          "baseline_header_ms_min": 2989.637095,
+          "baseline_header_ms_samples": [
+            3028.872737,
+            3128.106753,
+            3039.861099,
+            2989.637095
+          ],
+          "baseline_payload_bytes_values": [
+            2614,
+            2617
+          ],
+          "baseline_rows_returned": [
+            7
+          ],
+          "baseline_statuses": [
+            200
+          ],
+          "baseline_total_ms_max": 3128.148735,
+          "baseline_total_ms_median": 3034.414798,
+          "baseline_total_ms_min": 2989.673269,
+          "baseline_total_ms_samples": [
+            3028.908803,
+            3128.148735,
+            3039.920793,
+            2989.673269
+          ],
+          "baseline_ttfb_ms_max": 3128.145475,
+          "baseline_ttfb_ms_median": 3034.410736,
+          "baseline_ttfb_ms_min": 2989.670401,
+          "baseline_ttfb_ms_samples": [
+            3028.905893,
+            3128.145475,
+            3039.915579,
+            2989.670401
+          ],
+          "baseline_wire_bytes_values": [
+            747,
+            749
+          ],
+          "candidate_all_edge": true,
+          "candidate_edge_handler": [
+            "rust"
+          ],
+          "candidate_handled_by": [
+            "khitmee-edge"
+          ],
+          "candidate_header_ms_max": 42.268917,
+          "candidate_header_ms_median": 31.4646755,
+          "candidate_header_ms_min": 10.918515,
+          "candidate_header_ms_samples": [
+            41.812379,
+            10.918515,
+            42.268917,
+            21.116972
+          ],
+          "candidate_payload_bytes_values": [
+            2620
+          ],
+          "candidate_rows_returned": [
+            7
+          ],
+          "candidate_statuses": [
+            200
+          ],
+          "candidate_total_ms_max": 42.303649,
+          "candidate_total_ms_median": 31.4993115,
+          "candidate_total_ms_min": 10.951588,
+          "candidate_total_ms_samples": [
+            41.847501,
+            10.951588,
+            42.303649,
+            21.151122
+          ],
+          "candidate_ttfb_ms_max": 42.300653,
+          "candidate_ttfb_ms_median": 31.496658500000002,
+          "candidate_ttfb_ms_min": 10.948975,
+          "candidate_ttfb_ms_samples": [
+            41.844861,
+            10.948975,
+            42.300653,
+            21.148456
+          ],
+          "candidate_wire_bytes_values": [
+            750,
+            751
+          ],
+          "samples_per_system": 4,
+          "speedup_total_ms_baseline_over_candidate": 96.33273406626681,
+          "speedup_ttfb_ms_baseline_over_candidate": 96.34071931789208
+        },
+        "warehouse-1y-ret1": {
+          "all_status_200": true,
+          "baseline_edge_handler": [
+            "fallback"
+          ],
+          "baseline_handled_by": [
+            "oracle-proxy"
+          ],
+          "baseline_header_ms_max": 4086.021589,
+          "baseline_header_ms_median": 4017.3981885000003,
+          "baseline_header_ms_min": 3836.567508,
+          "baseline_header_ms_samples": [
+            4086.021589,
+            3836.567508,
+            3984.786789,
+            4050.009588
+          ],
+          "baseline_payload_bytes_values": [
+            2622
+          ],
+          "baseline_rows_returned": [
+            7
+          ],
+          "baseline_statuses": [
+            200
+          ],
+          "baseline_total_ms_max": 4086.070875,
+          "baseline_total_ms_median": 4017.438784,
+          "baseline_total_ms_min": 3836.604845,
+          "baseline_total_ms_samples": [
+            4086.070875,
+            3836.604845,
+            3984.83083,
+            4050.046738
+          ],
+          "baseline_ttfb_ms_max": 4086.06776,
+          "baseline_ttfb_ms_median": 4017.435695,
+          "baseline_ttfb_ms_min": 3836.60159,
+          "baseline_ttfb_ms_samples": [
+            4086.06776,
+            3836.60159,
+            3984.827598,
+            4050.043792
+          ],
+          "baseline_wire_bytes_values": [
+            753
+          ],
+          "candidate_all_edge": true,
+          "candidate_edge_handler": [
+            "rust"
+          ],
+          "candidate_handled_by": [
+            "khitmee-edge"
+          ],
+          "candidate_header_ms_max": 502.343475,
+          "candidate_header_ms_median": 493.10134949999997,
+          "candidate_header_ms_min": 327.796434,
+          "candidate_header_ms_samples": [
+            502.343475,
+            327.796434,
+            489.08876,
+            497.113939
+          ],
+          "candidate_payload_bytes_values": [
+            2624,
+            2625
+          ],
+          "candidate_rows_returned": [
+            7
+          ],
+          "candidate_statuses": [
+            200
+          ],
+          "candidate_total_ms_max": 502.381029,
+          "candidate_total_ms_median": 493.1420205,
+          "candidate_total_ms_min": 327.830739,
+          "candidate_total_ms_samples": [
+            502.381029,
+            327.830739,
+            489.129578,
+            497.154463
+          ],
+          "candidate_ttfb_ms_max": 502.377867,
+          "candidate_ttfb_ms_median": 493.1386165,
+          "candidate_ttfb_ms_min": 327.827939,
+          "candidate_ttfb_ms_samples": [
+            502.377867,
+            327.827939,
+            489.12628,
+            497.150953
+          ],
+          "candidate_wire_bytes_values": [
+            754,
+            755
+          ],
+          "samples_per_system": 4,
+          "speedup_total_ms_baseline_over_candidate": 8.146616222090934,
+          "speedup_ttfb_ms_baseline_over_candidate": 8.146666191979309
+        },
+        "warehouse-1y-ret1-shop1": {
+          "all_status_200": true,
+          "baseline_edge_handler": [
+            "fallback"
+          ],
+          "baseline_handled_by": [
+            "oracle-proxy"
+          ],
+          "baseline_header_ms_max": 3790.57543,
+          "baseline_header_ms_median": 3485.2262455,
+          "baseline_header_ms_min": 3244.961707,
+          "baseline_header_ms_samples": [
+            3570.304775,
+            3400.147716,
+            3244.961707,
+            3790.57543
+          ],
+          "baseline_payload_bytes_values": [
+            1520,
+            1521
+          ],
+          "baseline_rows_returned": [
+            2
+          ],
+          "baseline_statuses": [
+            200
+          ],
+          "baseline_total_ms_max": 3790.621187,
+          "baseline_total_ms_median": 3485.2797135,
+          "baseline_total_ms_min": 3244.998478,
+          "baseline_total_ms_samples": [
+            3570.35967,
+            3400.199757,
+            3244.998478,
+            3790.621187
+          ],
+          "baseline_ttfb_ms_max": 3790.618004,
+          "baseline_ttfb_ms_median": 3485.2767435,
+          "baseline_ttfb_ms_min": 3244.995575,
+          "baseline_ttfb_ms_samples": [
+            3570.356839,
+            3400.196648,
+            3244.995575,
+            3790.618004
+          ],
+          "baseline_wire_bytes_values": [
+            498
+          ],
+          "candidate_all_edge": true,
+          "candidate_edge_handler": [
+            "rust"
+          ],
+          "candidate_handled_by": [
+            "khitmee-edge"
+          ],
+          "candidate_header_ms_max": 343.737131,
+          "candidate_header_ms_median": 321.158409,
+          "candidate_header_ms_min": 53.607953,
+          "candidate_header_ms_samples": [
+            343.737131,
+            53.607953,
+            310.67638,
+            331.640438
+          ],
+          "candidate_payload_bytes_values": [
+            1523,
+            1524
+          ],
+          "candidate_rows_returned": [
+            2
+          ],
+          "candidate_statuses": [
+            200
+          ],
+          "candidate_total_ms_max": 343.774264,
+          "candidate_total_ms_median": 321.1974645,
+          "candidate_total_ms_min": 53.672617,
+          "candidate_total_ms_samples": [
+            343.774264,
+            53.672617,
+            310.717007,
+            331.677922
+          ],
+          "candidate_ttfb_ms_max": 343.771059,
+          "candidate_ttfb_ms_median": 321.19457650000004,
+          "candidate_ttfb_ms_min": 53.669588,
+          "candidate_ttfb_ms_samples": [
+            343.771059,
+            53.669588,
+            310.71424,
+            331.674913
+          ],
+          "candidate_wire_bytes_values": [
+            499,
+            500,
+            501
+          ],
+          "samples_per_system": 4,
+          "speedup_total_ms_baseline_over_candidate": 10.850894227715798,
+          "speedup_ttfb_ms_baseline_over_candidate": 10.85098254608916
+        },
+        "warehouse-30d-ret0": {
+          "all_status_200": true,
+          "baseline_edge_handler": [
+            "fallback"
+          ],
+          "baseline_handled_by": [
+            "oracle-proxy"
+          ],
+          "baseline_header_ms_max": 90.411741,
+          "baseline_header_ms_median": 40.9602115,
+          "baseline_header_ms_min": 40.38917,
+          "baseline_header_ms_samples": [
+            90.411741,
+            41.219627,
+            40.38917,
+            40.700796
+          ],
+          "baseline_payload_bytes_values": [
+            2595
+          ],
+          "baseline_rows_returned": [
+            7
+          ],
+          "baseline_statuses": [
+            200
+          ],
+          "baseline_total_ms_max": 90.456583,
+          "baseline_total_ms_median": 40.998330499999994,
+          "baseline_total_ms_min": 40.439869,
+          "baseline_total_ms_samples": [
+            90.456583,
+            41.258238,
+            40.439869,
+            40.738423
+          ],
+          "baseline_ttfb_ms_max": 90.453641,
+          "baseline_ttfb_ms_median": 40.995356,
+          "baseline_ttfb_ms_min": 40.437025,
+          "baseline_ttfb_ms_samples": [
+            90.453641,
+            41.255266,
+            40.437025,
+            40.735446
+          ],
+          "baseline_wire_bytes_values": [
+            746
+          ],
+          "candidate_all_edge": true,
+          "candidate_edge_handler": [
+            "rust"
+          ],
+          "candidate_handled_by": [
+            "khitmee-edge"
+          ],
+          "candidate_header_ms_max": 5.348892,
+          "candidate_header_ms_median": 5.037079,
+          "candidate_header_ms_min": 4.493686,
+          "candidate_header_ms_samples": [
+            5.348892,
+            4.493686,
+            5.02908,
+            5.045078
+          ],
+          "candidate_payload_bytes_values": [
+            2596,
+            2598
+          ],
+          "candidate_rows_returned": [
+            7
+          ],
+          "candidate_statuses": [
+            200
+          ],
+          "candidate_total_ms_max": 5.377381,
+          "candidate_total_ms_median": 5.0694965,
+          "candidate_total_ms_min": 4.534438,
+          "candidate_total_ms_samples": [
+            5.377381,
+            4.534438,
+            5.06049,
+            5.078503
+          ],
+          "candidate_ttfb_ms_max": 5.374938,
+          "candidate_ttfb_ms_median": 5.066841500000001,
+          "candidate_ttfb_ms_min": 4.531905,
+          "candidate_ttfb_ms_samples": [
+            5.374938,
+            4.531905,
+            5.057966,
+            5.075717
+          ],
+          "candidate_wire_bytes_values": [
+            747,
+            748
+          ],
+          "samples_per_system": 4,
+          "speedup_total_ms_baseline_over_candidate": 8.087258862887074,
+          "speedup_ttfb_ms_baseline_over_candidate": 8.090909494603293
+        },
+        "warehouse-30d-ret1": {
+          "all_status_200": true,
+          "baseline_edge_handler": [
+            "fallback"
+          ],
+          "baseline_handled_by": [
+            "oracle-proxy"
+          ],
+          "baseline_header_ms_max": 172.642756,
+          "baseline_header_ms_median": 59.906202,
+          "baseline_header_ms_min": 58.184827,
+          "baseline_header_ms_samples": [
+            172.642756,
+            60.899521,
+            58.912883,
+            58.184827
+          ],
+          "baseline_payload_bytes_values": [
+            2585
+          ],
+          "baseline_rows_returned": [
+            7
+          ],
+          "baseline_statuses": [
+            200
+          ],
+          "baseline_total_ms_max": 172.676114,
+          "baseline_total_ms_median": 59.944509999999994,
+          "baseline_total_ms_min": 58.233818,
+          "baseline_total_ms_samples": [
+            172.676114,
+            60.934954,
+            58.954066,
+            58.233818
+          ],
+          "baseline_ttfb_ms_max": 172.673319,
+          "baseline_ttfb_ms_median": 59.9414185,
+          "baseline_ttfb_ms_min": 58.230442,
+          "baseline_ttfb_ms_samples": [
+            172.673319,
+            60.932234,
+            58.950603,
+            58.230442
+          ],
+          "baseline_wire_bytes_values": [
+            748,
+            749
+          ],
+          "candidate_all_edge": true,
+          "candidate_edge_handler": [
+            "rust"
+          ],
+          "candidate_handled_by": [
+            "khitmee-edge"
+          ],
+          "candidate_header_ms_max": 13.559101,
+          "candidate_header_ms_median": 12.973321,
+          "candidate_header_ms_min": 12.258845,
+          "candidate_header_ms_samples": [
+            13.559101,
+            12.258845,
+            13.182024,
+            12.764618
+          ],
+          "candidate_payload_bytes_values": [
+            2588
+          ],
+          "candidate_rows_returned": [
+            7
+          ],
+          "candidate_statuses": [
+            200
+          ],
+          "candidate_total_ms_max": 13.600953,
+          "candidate_total_ms_median": 13.009603,
+          "candidate_total_ms_min": 12.288404,
+          "candidate_total_ms_samples": [
+            13.600953,
+            12.288404,
+            13.217376,
+            12.80183
+          ],
+          "candidate_ttfb_ms_max": 13.597942,
+          "candidate_ttfb_ms_median": 13.006761000000001,
+          "candidate_ttfb_ms_min": 12.286089,
+          "candidate_ttfb_ms_samples": [
+            13.597942,
+            12.286089,
+            13.214598,
+            12.798924
+          ],
+          "candidate_wire_bytes_values": [
+            750
+          ],
+          "samples_per_system": 4,
+          "speedup_total_ms_baseline_over_candidate": 4.607712472086964,
+          "speedup_ttfb_ms_baseline_over_candidate": 4.608481581233021
+        }
+      }
+    }
+  },
+  "remaining_risks": [
+    "worst one-year include-returns grouped cases remain roughly 0.46-0.49s candidate median under paired shared-cache ABBA measurement, versus multi-second Python fallback; further SQL batching/windowing would be needed if a stricter latency budget is imposed",
+    "hybrid replay is intentionally limited to bounded supported grouped Fast Gross Profit shapes; unsupported shapes still fail closed to ERPNext",
+    "canonical parity excludes only execution_time; raw response bytes differ because that field is run-dependent"
+  ],
+  "schema": "edge-wave2-report-delivery-hybrid-replay-v1",
+  "targeted_parity": {
+    "artifact": "docs/verification/edge-wave2-report-delivery-targeted-parity.json",
+    "candidate_binary_sha256": "25f12fbe81c81d109fd392a5e8010d79da18af7e825148ba1e11afa31f9d8343",
+    "candidate_commit": "cccfd4eb",
+    "candidate_path": "candidate frontend nginx -> candidate edge unix socket -> shared MariaDB/backend; response required x-khitmee-handled-by=khitmee-edge",
+    "case_count": 10,
+    "comparison": "canonical JSON equality after removing only the inherently run-dependent execution_time field; result values, columns, row/column key order, top-level key order, and message key order all checked",
+    "note": "raw JSON is not byte-identical solely because execution_time is inherently run-dependent; every other canonical value and key-order comparison passed",
+    "oracle_path": "temporary nginx -> shared backend with X-Khitmee-Handled-By reentrant header, forcing the Python ERPNext oracle path",
+    "summary": {
+      "all_candidate_native": true,
+      "all_canonical_equal_except_execution_time": true,
+      "all_columns_equal": true,
+      "all_key_orders_equal": true,
+      "all_results_equal": true,
+      "cases": 10
+    }
+  },
+  "verification": {
+    "cargo_test": "dockerized cargo test --locked --release --workspace exited 0 on the final Rust code",
+    "fast_check": "python tools/khitmee_dev.py fast-check passed after the probe lint cleanup (elapsed 28.76s)",
+    "integrator_independent_validation": "integrator reported 157 workspace tests passed at cd7dad10; rust_oracle_diff.py --sections gp sb permissions PASS with 5 native_match, 3 oracle_fallback, 0 persisted writes; --sections voucher search --require-rust-handled PASS 24/24 native",
+    "unit_focus": "empty_fifo_boundary_queue_defers_to_last_valuation_fallback_chain passed"
+  },
+  "verification_commits": [
+    "c28b60eb Record targeted hybrid report parity",
+    "cd7dad10 Refresh targeted parity for boundary reuse",
+    "d3dfe086 Renumber hybrid replay ADR",
+    "f0045714/76bff2cd fast-check probe lint cleanup"
+  ]
+}

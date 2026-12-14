@@ -1,0 +1,629 @@
+{
+  "endpoint_duration_ms_by_type": {
+    "purchase_invoice": {
+      "max": 12331.0,
+      "mean": 3242.98,
+      "n": 100,
+      "p50": 2456.0,
+      "p95": 9358.0
+    },
+    "purchase_receipt": {
+      "max": 12486.0,
+      "mean": 3699.08,
+      "n": 100,
+      "p50": 2768.0,
+      "p95": 9073.0
+    },
+    "sale": {
+      "max": 13233.0,
+      "mean": 791.477,
+      "n": 1597,
+      "p50": 166.0,
+      "p95": 3686.0
+    },
+    "transfer": {
+      "max": 12876.0,
+      "mean": 1379.432,
+      "n": 199,
+      "p50": 391.0,
+      "p95": 5990.0
+    }
+  },
+  "engine_attribution": "/srv/khitmee-w5-ceiling/runs/w5t-abba2baseline-r200-20261213T145349Z-engine-attribution.jsonl",
+  "k6_log": "/mnt/c/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-47aac85e-7e8f8d29f420f07e/perf-suite/results/w5t-abba2baseline-r200-20261213T145349Z-k6.log",
+  "longest_python_transactions": [
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 7822.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 1971,
+      "max_rows_modified": 965,
+      "observed_age_seconds": 4.722,
+      "path": "purchase_receipt_savedocs",
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "SELECT SUM(`reserved_qty`)-(SUM(`delivered_qty`)+SUM(`transferred_qty`)+SUM(`consumed_qty`)) FROM `tabStock Reservation Entry` WHERE `item_code`='KM-00038' AND `warehouse`='Dist Hub 1 - KMD' AND `docstatus`=1 AND `creation`<='2026-12-13 20:27:44.810048'"
+        }
+      ],
+      "trx_id": "25129",
+      "voucher_no": "MAT-PRE-2026-00037"
+    },
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 4551.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 1801,
+      "max_rows_modified": 872,
+      "observed_age_seconds": 4.71,
+      "path": "python_fallback_sale",
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "UPDATE `tabBin` SET `actual_qty`=1493.0,`ordered_qty`=0.0,`reserved_qty`=0.0,`indented_qty`=0.0,`planned_qty`=0.0,`projected_qty`=1493.0,`modified`='2026-12-13 20:29:34.709057',`modified_by`='cashier@seasonal.invalid' WHERE `name`='63386f26b2fef28f'"
+        }
+      ],
+      "trx_id": "25993",
+      "voucher_no": "ACC-SINV-2026-318718"
+    },
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 8238.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 2029,
+      "max_rows_modified": 997,
+      "observed_age_seconds": 4.44,
+      "path": "python_fallback_sale",
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "SELECT `item_code`,`warehouse`,`actual_qty`,`projected_qty`,`reserved_stock` FROM `tabBin` WHERE `item_code` IN ('KM-00007','KM-00023','KM-00522','KM-00029','KM-01086','KM-00297','KM-01083','KM-01026','KM-01194','KM-00273','KM-00392','KM-00501','KM-00381','KM-00020','KM-02001','KM-02128','KM-00304','KM-00511','KM-02150','KM-00246','KM-02196','KM-01027','KM-0"
+        }
+      ],
+      "trx_id": "25355",
+      "voucher_no": "ACC-SINV-2026-318513"
+    },
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 6548.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 1751,
+      "max_rows_modified": 845,
+      "observed_age_seconds": 4.342,
+      "path": "purchase_invoice_savedocs",
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "SELECT `barcode` FROM `tabItem Barcode` WHERE `parent`='KM-01234' ORDER BY `creation` DESC"
+        }
+      ],
+      "trx_id": "27748",
+      "voucher_no": "ACC-PINV-2026-00095"
+    },
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 6217.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 1953,
+      "max_rows_modified": 953,
+      "observed_age_seconds": 4.331,
+      "path": "purchase_receipt_savedocs",
+      "top_queries": [],
+      "trx_id": "23801",
+      "voucher_no": "MAT-PRE-2026-00011"
+    },
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 11967.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 1472,
+      "max_rows_modified": 684,
+      "observed_age_seconds": 3.885,
+      "path": "python_fallback_sale",
+      "top_queries": [],
+      "trx_id": "26425",
+      "voucher_no": "ACC-SINV-2026-318865"
+    },
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 9098.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 1805,
+      "max_rows_modified": 869,
+      "observed_age_seconds": 3.87,
+      "path": "python_fallback_sale",
+      "top_queries": [],
+      "trx_id": "25225",
+      "voucher_no": "ACC-SINV-2026-318470"
+    },
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 6151.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 1499,
+      "max_rows_modified": 689,
+      "observed_age_seconds": 3.556,
+      "path": "python_fallback_sale",
+      "top_queries": [],
+      "trx_id": "24760",
+      "voucher_no": "ACC-SINV-2026-318317"
+    },
+    {
+      "classification_basis": "sql_fingerprint",
+      "endpoint_duration_ms": 4636.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 1151,
+      "max_rows_modified": 505,
+      "observed_age_seconds": 3.241,
+      "path": "python_fallback_sale",
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_created_serial_and_batch_bundle`, `voucher_type`, `voucher_no`, `voucher_detail_no`, `serial_and_batch_bundle`, `dependant_sle_voucher_detai"
+        }
+      ],
+      "trx_id": "26101",
+      "voucher_no": "ACC-SINV-2026-318763"
+    },
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 3988.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 1151,
+      "max_rows_modified": 503,
+      "observed_age_seconds": 3.216,
+      "path": "python_fallback_sale",
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "SELECT `barcode` FROM `tabItem Barcode` WHERE `parent`='KM-00370' ORDER BY `creation` DESC"
+        }
+      ],
+      "trx_id": "27819",
+      "voucher_no": "ACC-SINV-2026-319358"
+    },
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 10269.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 1376,
+      "max_rows_modified": 625,
+      "observed_age_seconds": 3.18,
+      "path": "python_fallback_sale",
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "SELECT * FROM `tabCompany Restriction`\\n\\t\\t\\tWHERE `parent`= 'KM-00150'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'allowed_companies'\\n\\t\\t\\tORDER BY `idx` ASC"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT * FROM `tabStock Ledger Entry` WHERE `item_code`='KM-00285' AND `warehouse`='Dist Hub 1 - KMD' AND `is_cancelled`=0 AND `posting_datetime`='2026-12-13 20:30:36.211619' AND `creation`='2026-12-13 20:30:39.173974' ORDER BY `creation` ASC FOR UPDATE"
+        }
+      ],
+      "trx_id": "26503",
+      "voucher_no": "ACC-SINV-2026-318893"
+    },
+    {
+      "classification_basis": "k6_voucher_prefix",
+      "endpoint_duration_ms": 3662.0,
+      "lock_wait_snapshots": 0,
+      "max_rows_locked": 635,
+      "max_rows_modified": 312,
+      "observed_age_seconds": 3.017,
+      "path": "purchase_receipt_savedocs",
+      "top_queries": [],
+      "trx_id": "25707",
+      "voucher_no": "MAT-PRE-2026-00050"
+    }
+  ],
+  "measurement_limits": [
+    "transaction ages are lower bounds because the collector samples every two seconds and can miss commit completion inside the final interval",
+    "when a transaction is idle between ERPNext statements its current SQL is empty; those transactions are classified by definitive series/doctype SQL when observed and otherwise by overlap with the independent k6 voucher interval",
+    "rows_locked and rows_modified are InnoDB transaction cumulative counters, not counts inside one individual SQL statement"
+  ],
+  "python_transaction_classification": {
+    "purchase_invoice_savedocs": {
+      "endpoint_duration_ms": {
+        "max": 12164.0,
+        "mean": 3691.706,
+        "n": 34,
+        "p50": 2568.0,
+        "p95": 9946.0
+      },
+      "lock_wait_snapshots_total": 0,
+      "max_rows_locked": {
+        "max": 1751.0,
+        "mean": 177.471,
+        "n": 34,
+        "p50": 54.0,
+        "p95": 625.0
+      },
+      "max_rows_modified": {
+        "max": 845.0,
+        "mean": 91.853,
+        "n": 34,
+        "p50": 53.0,
+        "p95": 342.0
+      },
+      "observed_age_seconds": {
+        "max": 4.342,
+        "mean": 1.287,
+        "n": 34,
+        "p50": 1.087,
+        "p95": 2.462
+      },
+      "sql_fingerprinted": 1,
+      "time_correlated": 0,
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "SELECT SUM(`tabBin`.`actual_qty`) FROM `tabBin` JOIN `tabWarehouse` ON `tabBin`.`warehouse`=`tabWarehouse`.`name` WHERE `tabWarehouse`.`company`='Khit Me Distribution' AND `tabBin`.`item_code`='KM-00500'"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT * FROM `tabUOM Conversion Detail`\\n\\t\\t\\tWHERE `parent`= 'KM-00627'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'uoms'\\n\\t\\t\\tORDER BY `idx` ASC"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT * FROM `tabItem Reorder`\\n\\t\\t\\tWHERE `parent`= 'KM-01331'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'reorder_levels'\\n\\t\\t\\tORDER BY `idx` ASC"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT * FROM `tabItem Barcode`\\n\\t\\t\\tWHERE `parent`= 'KM-01386'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'barcodes'\\n\\t\\t\\tORDER BY `idx` ASC"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT `tabPurchase Receipt`.`name`,`tabPurchase Receipt`.`conversion_rate`,`tabPurchase Receipt Item`.`conversion_factor`,`tabPurchase Receipt Item`.`base_price_list_rate`,`tabPurchase Receipt Item`.`discount_percentage`,`tabPurchase Receipt Item`.`base_rate`,`tabPurchase Receipt Item`.`base_net_rate`,`tabPurchase Receipt`.`posting_date`,`tabPurchase Receip"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT * FROM `tabItem Reorder`\\n\\t\\t\\tWHERE `parent`= 'KM-00343'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'reorder_levels'\\n\\t\\t\\tORDER BY `idx` ASC"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT name\\n\\t\\t\\tFROM `tabItem`\\n\\t\\t\\tWHERE name IN ('KM-00001', 'KM-00002', 'KM-00003', 'KM-00004', 'KM-00005', 'KM-00050', 'KM-00051', 'KM-00052', 'KM-00053', 'KM-00054', 'KM-00055', 'KM-00057', 'KM-00401', 'KM-00452', 'KM-00728', 'KM-00729', 'KM-00734', 'KM-00735', 'KM-00736', 'KM-00738', 'KM-00739', 'KM-00740', 'KM-00741', 'KM-00742', 'KM-00743', 'KM-"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT `barcode` FROM `tabItem Barcode` WHERE `parent`='KM-01690' ORDER BY `creation` DESC"
+        }
+      ],
+      "transactions": 34,
+      "voucher_prefix_correlated": 33
+    },
+    "purchase_receipt_savedocs": {
+      "endpoint_duration_ms": {
+        "max": 12486.0,
+        "mean": 3728.797,
+        "n": 79,
+        "p50": 2874.0,
+        "p95": 9073.0
+      },
+      "lock_wait_snapshots_total": 0,
+      "max_rows_locked": {
+        "max": 1971.0,
+        "mean": 264.443,
+        "n": 79,
+        "p50": 214.0,
+        "p95": 635.0
+      },
+      "max_rows_modified": {
+        "max": 965.0,
+        "mean": 113.304,
+        "n": 79,
+        "p50": 69.0,
+        "p95": 312.0
+      },
+      "observed_age_seconds": {
+        "max": 4.722,
+        "mean": 1.521,
+        "n": 79,
+        "p50": 1.435,
+        "p95": 2.604
+      },
+      "sql_fingerprinted": 8,
+      "time_correlated": 0,
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "SELECT `name` FROM `tabBin` WHERE `item_code`='KM-00063' AND `warehouse`='Dist Hub 1 - KMD' ORDER BY `creation` DESC LIMIT 1"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT SUM(`tabBin`.`actual_qty`) FROM `tabBin` JOIN `tabWarehouse` ON `tabBin`.`warehouse`=`tabWarehouse`.`name` WHERE `tabWarehouse`.`company`='Khit Me Distribution' AND `tabBin`.`item_code`='KM-00922'"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT SUM(`tabBin`.`actual_qty`) FROM `tabBin` JOIN `tabWarehouse` ON `tabBin`.`warehouse`=`tabWarehouse`.`name` WHERE `tabWarehouse`.`company`='Khit Me Distribution' AND `tabBin`.`item_code`='KM-00506'"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT `tabPurchase Order`.`name`,`tabPurchase Order`.`conversion_rate`,`tabPurchase Order Item`.`conversion_factor`,`tabPurchase Order Item`.`base_price_list_rate`,`tabPurchase Order Item`.`discount_percentage`,`tabPurchase Order Item`.`base_rate`,`tabPurchase Order Item`.`base_net_rate`,`tabPurchase Order`.`transaction_date` FROM `tabPurchase Order` JOIN `"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT * FROM `tabItem Tax`\\n\\t\\t\\tWHERE `parent`= 'KM-01877'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'taxes'\\n\\t\\t\\tORDER BY `idx` ASC"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT SUM(`tabBin`.`actual_qty`) FROM `tabBin` JOIN `tabWarehouse` ON `tabBin`.`warehouse`=`tabWarehouse`.`name` WHERE `tabWarehouse`.`company`='Khit Me Distribution' AND `tabBin`.`item_code`='KM-02116'"
+        },
+        {
+          "count": 1,
+          "fingerprint": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_created_serial_and_batch_bundle`, `voucher_type`, `voucher_no`, `voucher_detail_no`, `serial_and_batch_bundle`, `dependant_sle_voucher_detai"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT * FROM `tabCompany Restriction`\\n\\t\\t\\tWHERE `parent`= 'KM-01087'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'allowed_companies'\\n\\t\\t\\tORDER BY `idx` ASC"
+        }
+      ],
+      "transactions": 79,
+      "voucher_prefix_correlated": 71
+    },
+    "python_fallback_sale": {
+      "endpoint_duration_ms": {
+        "max": 13233.0,
+        "mean": 6534.231,
+        "n": 26,
+        "p50": 5125.0,
+        "p95": 12032.0
+      },
+      "lock_wait_snapshots_total": 0,
+      "max_rows_locked": {
+        "max": 2029.0,
+        "mean": 791.577,
+        "n": 26,
+        "p50": 786.0,
+        "p95": 1805.0
+      },
+      "max_rows_modified": {
+        "max": 997.0,
+        "mean": 335.346,
+        "n": 26,
+        "p50": 289.0,
+        "p95": 872.0
+      },
+      "observed_age_seconds": {
+        "max": 4.71,
+        "mean": 2.315,
+        "n": 26,
+        "p50": 2.32,
+        "p95": 4.44
+      },
+      "sql_fingerprinted": 2,
+      "time_correlated": 0,
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "select *, posting_datetime as \"timestamp\"\\n\\t\\tfrom `tabStock Ledger Entry`\\n\\t\\twhere is_cancelled = 0\\n\\t\\t and posting_datetime <= '2026-12-13 20:26:09.283651' and item_code = 'KM-00015' and warehouse = 'Dist Hub 2 - KMD'\\n\\t\\torder by posting_datetime desc, creation desc\\n\\t\\tlimit 1"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT `name`,`has_batch_no`,`has_serial_no` FROM `tabItem` WHERE `name`='KM-00071' LIMIT 1"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT SUM(`tabBin`.`actual_qty`) FROM `tabBin` JOIN `tabWarehouse` ON `tabBin`.`warehouse`=`tabWarehouse`.`name` WHERE `tabWarehouse`.`company`='Khit Me Distribution' AND `tabBin`.`item_code`='KM-01045'"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT `item_code`,`warehouse`,`actual_qty`,`projected_qty`,`reserved_stock` FROM `tabBin` WHERE `item_code` IN ('KM-00007','KM-00023','KM-00522','KM-00029','KM-01086','KM-00297','KM-01083','KM-01026','KM-01194','KM-00273','KM-00392','KM-00501','KM-00381','KM-00020','KM-02001','KM-02128','KM-00304','KM-00511','KM-02150','KM-00246','KM-02196','KM-01027','KM-0"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT COALESCE(SUM(`projected_qty`),0) `projected_qty`,COALESCE(SUM(`actual_qty`),0) `actual_qty`,COALESCE(SUM(`reserved_qty`),0) `reserved_qty` FROM `tabBin` WHERE `item_code`='KM-00524' AND `warehouse` IN ('Dist Hub 2 - KMD')"
+        },
+        {
+          "count": 1,
+          "fingerprint": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_created_serial_and_batch_bundle`, `voucher_type`, `voucher_no`, `voucher_detail_no`, `serial_and_batch_bundle`, `dependant_sle_voucher_detai"
+        },
+        {
+          "count": 1,
+          "fingerprint": "UPDATE `tabBin` SET `actual_qty`=1493.0,`ordered_qty`=0.0,`reserved_qty`=0.0,`indented_qty`=0.0,`planned_qty`=0.0,`projected_qty`=1493.0,`modified`='2026-12-13 20:29:34.709057',`modified_by`='cashier@seasonal.invalid' WHERE `name`='63386f26b2fef28f'"
+        },
+        {
+          "count": 1,
+          "fingerprint": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_created_serial_and_batch_bundle`, `voucher_type`, `voucher_no`, `voucher_detail_no`, `serial_and_batch_bundle`, `dependant_sle_voucher_detai"
+        }
+      ],
+      "transactions": 26,
+      "voucher_prefix_correlated": 24
+    },
+    "python_fallback_transfer": {
+      "endpoint_duration_ms": {
+        "max": 12342.0,
+        "mean": 6541.375,
+        "n": 16,
+        "p50": 4539.0,
+        "p95": 12342.0
+      },
+      "lock_wait_snapshots_total": 0,
+      "max_rows_locked": {
+        "max": 706.0,
+        "mean": 344.438,
+        "n": 16,
+        "p50": 265.0,
+        "p95": 706.0
+      },
+      "max_rows_modified": {
+        "max": 306.0,
+        "mean": 95.938,
+        "n": 16,
+        "p50": 70.0,
+        "p95": 306.0
+      },
+      "observed_age_seconds": {
+        "max": 1.689,
+        "mean": 1.019,
+        "n": 16,
+        "p50": 1.071,
+        "p95": 1.689
+      },
+      "sql_fingerprinted": 0,
+      "time_correlated": 0,
+      "top_queries": [
+        {
+          "count": 1,
+          "fingerprint": "SELECT `name` FROM `tabUOM` WHERE `name`='Nos' LIMIT 1"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT * FROM `tabUOM Conversion Detail`\\n\\t\\t\\tWHERE `parent`= 'KM-01999'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'uoms'\\n\\t\\t\\tORDER BY `idx` ASC"
+        },
+        {
+          "count": 1,
+          "fingerprint": "SELECT * FROM `tabItem Customer Detail`\\n\\t\\t\\tWHERE `parent`= 'KM-01373'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'customer_items'\\n\\t\\t\\tORDER BY `idx` ASC"
+        }
+      ],
+      "transactions": 16,
+      "voucher_prefix_correlated": 16
+    }
+  },
+  "sample_interval_seconds_estimate": 2.26,
+  "samples": 282,
+  "wait_evidence": {
+    "edge_waiting_on_python_fraction": 0.8,
+    "edge_waiting_on_python_rows": 168,
+    "python_involved_fraction": 0.8,
+    "python_involved_rows": 168,
+    "requester_to_blocker_counts": {
+      "edge->edge": 42,
+      "edge->python": 168
+    },
+    "sampled_wait_rows": 210,
+    "top_blocking_statements": [
+      {
+        "count": 28,
+        "fingerprint": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`"
+      },
+      {
+        "count": 7,
+        "fingerprint": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_created_serial_and_b"
+      },
+      {
+        "count": 6,
+        "fingerprint": "(SELECT 22 AS `__rs`, `item_code`, `warehouse`, `qty_after_transaction`, `valuation_rate`, `stock_value`, `stock_queue`, `posting_datetime`, `is_adjustment_entry` FROM `tabStock Ledger Entry` FORCE INDEX (`item_code_warehouse_posting_dateti"
+      },
+      {
+        "count": 6,
+        "fingerprint": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `voucher_type`, `voucher_"
+      },
+      {
+        "count": 3,
+        "fingerprint": "UPDATE `tabBin` SET `modified`='2026-12-13 20:26:22.677059',`actual_qty`=1494.0,`stock_value`=736.6,`valuation_rate`=0.49303882195448456,`projected_qty`=0+1494.0+COALESCE(`ordered_qty`,0)+COALESCE(`indented_qty`,0)+COALESCE(`planned_qty`,0)"
+      },
+      {
+        "count": 3,
+        "fingerprint": "SELECT `name` FROM `tabStock Reconciliation` WHERE `purpose`='Adjustment Entry' AND `docstatus`=1 LIMIT 1"
+      },
+      {
+        "count": 2,
+        "fingerprint": "SELECT * FROM `tabPacked Item`\\n\\t\\t\\tWHERE `parent`= 'ACC-SINV-2026-318001'\\n\\t\\t\\t\\tAND `parenttype`= 'Sales Invoice'\\n\\t\\t\\t\\tAND `parentfield`= 'packed_items'\\n\\t\\t\\tORDER BY `idx` ASC FOR UPDATE"
+      },
+      {
+        "count": 2,
+        "fingerprint": "SELECT * FROM `tabItem Variant Attribute`\\n\\t\\t\\tWHERE `parent`= 'KM-02383'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'attributes'\\n\\t\\t\\tORDER BY `idx` ASC"
+      }
+    ],
+    "top_lock_objects": [
+      {
+        "count": 133,
+        "data": "'KM-00001'",
+        "index": "PRIMARY",
+        "mode": "X",
+        "table": "`_a540a3a0df36f60d`.`tabItem`"
+      },
+      {
+        "count": 17,
+        "data": "'ACC-SINV-2026-'",
+        "index": "PRIMARY",
+        "mode": "X",
+        "table": "`_a540a3a0df36f60d`.`tabSeries`"
+      },
+      {
+        "count": 5,
+        "data": "'KM-00010'",
+        "index": "PRIMARY",
+        "mode": "X",
+        "table": "`_a540a3a0df36f60d`.`tabItem`"
+      },
+      {
+        "count": 2,
+        "data": "supremum pseudo-record",
+        "index": "creation",
+        "mode": "X",
+        "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+      },
+      {
+        "count": 2,
+        "data": "'KM-00022'",
+        "index": "PRIMARY",
+        "mode": "X",
+        "table": "`_a540a3a0df36f60d`.`tabItem`"
+      },
+      {
+        "count": 2,
+        "data": "0x99BB9B46550D0BE2, '2d59954aa6'",
+        "index": "creation",
+        "mode": "X,GAP",
+        "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+      },
+      {
+        "count": 2,
+        "data": "'KM-00090'",
+        "index": "PRIMARY",
+        "mode": "X",
+        "table": "`_a540a3a0df36f60d`.`tabItem`"
+      },
+      {
+        "count": 2,
+        "data": "0x99BB9B469602FE9D, 'e72572506c'",
+        "index": "creation",
+        "mode": "X,GAP",
+        "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+      },
+      {
+        "count": 2,
+        "data": "0x99BB9B470507573C, '9e5a138731'",
+        "index": "creation",
+        "mode": "X,GAP",
+        "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+      },
+      {
+        "count": 2,
+        "data": "0x99BB9B470903A43F, 'bfd43ff288'",
+        "index": "creation",
+        "mode": "X,GAP",
+        "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+      },
+      {
+        "count": 2,
+        "data": "'KM-00036'",
+        "index": "PRIMARY",
+        "mode": "X",
+        "table": "`_a540a3a0df36f60d`.`tabItem`"
+      },
+      {
+        "count": 2,
+        "data": "0x99BB9B47480404B7, '7831d6aa51'",
+        "index": "creation",
+        "mode": "X,GAP",
+        "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+      }
+    ],
+    "top_requesting_statements": [
+      {
+        "count": 165,
+        "fingerprint": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`"
+      },
+      {
+        "count": 28,
+        "fingerprint": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `voucher_type`, `voucher_"
+      },
+      {
+        "count": 17,
+        "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name` = 'ACC-SINV-2026-' FOR UPDATE"
+      }
+    ]
+  }
+}

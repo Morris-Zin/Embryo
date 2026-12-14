@@ -11,6 +11,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import pathlib
 import re
 import subprocess
@@ -26,7 +27,7 @@ except ModuleNotFoundError:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import verify_run
 
-PROJECT = "khitmee-perf"
+PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "khitmee-perf")
 # At least 95% of nginx upstream rows must join to a Gunicorn application
 # record. This allows a small amount of infrastructure/probe noise while
 # rejecting disjoint request-id streams or systematically unparsed app logs.

@@ -1,0 +1,331 @@
+{
+  "analysis": "r100 minute-9 rejection stock-depletion reconstruction",
+  "critical_vouchers": [
+    {
+      "client_voucher_id": "K6S-79609cbf55-baseline-sale_medium-m9-s0",
+      "item_count": 50,
+      "scenarios": [
+        {
+          "most_constrained_items": [
+            {
+              "critical_voucher_demand_qty": 4.0,
+              "inbound_qty_before_minute9": 2.0,
+              "initial_qty": 60.0,
+              "item_code": "KM-00422",
+              "outbound_qty_before_minute9": 61.0,
+              "projected_qty_before_minute9": 1.0,
+              "shortfall_qty": 3.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 27.0,
+              "item_code": "KM-02143",
+              "outbound_qty_before_minute9": 14.0,
+              "projected_qty_before_minute9": 13.0,
+              "shortfall_qty": -10.0
+            },
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 2.0,
+              "initial_qty": 20.0,
+              "item_code": "KM-02120",
+              "outbound_qty_before_minute9": 6.0,
+              "projected_qty_before_minute9": 16.0,
+              "shortfall_qty": -14.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 30.0,
+              "item_code": "KM-02142",
+              "outbound_qty_before_minute9": 9.0,
+              "projected_qty_before_minute9": 21.0,
+              "shortfall_qty": -18.0
+            },
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 4.0,
+              "initial_qty": 20.0,
+              "item_code": "KM-01896",
+              "outbound_qty_before_minute9": 2.0,
+              "projected_qty_before_minute9": 22.0,
+              "shortfall_qty": -20.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 26.0,
+              "item_code": "KM-02027",
+              "outbound_qty_before_minute9": 3.0,
+              "projected_qty_before_minute9": 23.0,
+              "shortfall_qty": -20.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 30.0,
+              "item_code": "KM-01212",
+              "outbound_qty_before_minute9": 6.0,
+              "projected_qty_before_minute9": 24.0,
+              "shortfall_qty": -21.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 27.0,
+              "item_code": "KM-01279",
+              "outbound_qty_before_minute9": 3.0,
+              "projected_qty_before_minute9": 24.0,
+              "shortfall_qty": -21.0
+            }
+          ],
+          "scenario": "receipt_inbound_only"
+        },
+        {
+          "most_constrained_items": [
+            {
+              "critical_voucher_demand_qty": 4.0,
+              "inbound_qty_before_minute9": 4.0,
+              "initial_qty": 60.0,
+              "item_code": "KM-00422",
+              "outbound_qty_before_minute9": 61.0,
+              "projected_qty_before_minute9": 3.0,
+              "shortfall_qty": 1.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 27.0,
+              "item_code": "KM-02143",
+              "outbound_qty_before_minute9": 14.0,
+              "projected_qty_before_minute9": 13.0,
+              "shortfall_qty": -10.0
+            },
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 4.0,
+              "initial_qty": 20.0,
+              "item_code": "KM-02120",
+              "outbound_qty_before_minute9": 6.0,
+              "projected_qty_before_minute9": 18.0,
+              "shortfall_qty": -16.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 30.0,
+              "item_code": "KM-02142",
+              "outbound_qty_before_minute9": 9.0,
+              "projected_qty_before_minute9": 21.0,
+              "shortfall_qty": -18.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 26.0,
+              "item_code": "KM-02027",
+              "outbound_qty_before_minute9": 3.0,
+              "projected_qty_before_minute9": 23.0,
+              "shortfall_qty": -20.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 30.0,
+              "item_code": "KM-01212",
+              "outbound_qty_before_minute9": 6.0,
+              "projected_qty_before_minute9": 24.0,
+              "shortfall_qty": -21.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 27.0,
+              "item_code": "KM-01279",
+              "outbound_qty_before_minute9": 3.0,
+              "projected_qty_before_minute9": 24.0,
+              "shortfall_qty": -21.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 30.0,
+              "item_code": "KM-01824",
+              "outbound_qty_before_minute9": 3.0,
+              "projected_qty_before_minute9": 27.0,
+              "shortfall_qty": -24.0
+            }
+          ],
+          "scenario": "receipt_and_invoice_inbound_upper_bound"
+        }
+      ],
+      "target_warehouse": null,
+      "warehouse": "Dist Hub 1 - KMD"
+    },
+    {
+      "client_voucher_id": "K6S-79609cbf55-baseline-transfer-m9-s3",
+      "item_count": 50,
+      "scenarios": [
+        {
+          "most_constrained_items": [
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 20.0,
+              "item_code": "KM-02138",
+              "outbound_qty_before_minute9": 20.0,
+              "projected_qty_before_minute9": 0.0,
+              "shortfall_qty": 2.0
+            },
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 20.0,
+              "item_code": "KM-01760",
+              "outbound_qty_before_minute9": 6.0,
+              "projected_qty_before_minute9": 14.0,
+              "shortfall_qty": -12.0
+            },
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 2.0,
+              "initial_qty": 20.0,
+              "item_code": "KM-01682",
+              "outbound_qty_before_minute9": 4.0,
+              "projected_qty_before_minute9": 18.0,
+              "shortfall_qty": -16.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 26.0,
+              "item_code": "KM-01761",
+              "outbound_qty_before_minute9": 6.0,
+              "projected_qty_before_minute9": 20.0,
+              "shortfall_qty": -17.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 24.0,
+              "item_code": "KM-01729",
+              "outbound_qty_before_minute9": 3.0,
+              "projected_qty_before_minute9": 21.0,
+              "shortfall_qty": -18.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 30.0,
+              "item_code": "KM-02114",
+              "outbound_qty_before_minute9": 9.0,
+              "projected_qty_before_minute9": 21.0,
+              "shortfall_qty": -18.0
+            },
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 27.0,
+              "item_code": "KM-02117",
+              "outbound_qty_before_minute9": 6.0,
+              "projected_qty_before_minute9": 21.0,
+              "shortfall_qty": -19.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 26.0,
+              "item_code": "KM-02291",
+              "outbound_qty_before_minute9": 0.0,
+              "projected_qty_before_minute9": 26.0,
+              "shortfall_qty": -23.0
+            }
+          ],
+          "scenario": "receipt_inbound_only"
+        },
+        {
+          "most_constrained_items": [
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 20.0,
+              "item_code": "KM-02138",
+              "outbound_qty_before_minute9": 20.0,
+              "projected_qty_before_minute9": 0.0,
+              "shortfall_qty": 2.0
+            },
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 20.0,
+              "item_code": "KM-01760",
+              "outbound_qty_before_minute9": 6.0,
+              "projected_qty_before_minute9": 14.0,
+              "shortfall_qty": -12.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 26.0,
+              "item_code": "KM-01761",
+              "outbound_qty_before_minute9": 6.0,
+              "projected_qty_before_minute9": 20.0,
+              "shortfall_qty": -17.0
+            },
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 4.0,
+              "initial_qty": 20.0,
+              "item_code": "KM-01682",
+              "outbound_qty_before_minute9": 4.0,
+              "projected_qty_before_minute9": 20.0,
+              "shortfall_qty": -18.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 24.0,
+              "item_code": "KM-01729",
+              "outbound_qty_before_minute9": 3.0,
+              "projected_qty_before_minute9": 21.0,
+              "shortfall_qty": -18.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 30.0,
+              "item_code": "KM-02114",
+              "outbound_qty_before_minute9": 9.0,
+              "projected_qty_before_minute9": 21.0,
+              "shortfall_qty": -18.0
+            },
+            {
+              "critical_voucher_demand_qty": 2.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 27.0,
+              "item_code": "KM-02117",
+              "outbound_qty_before_minute9": 6.0,
+              "projected_qty_before_minute9": 21.0,
+              "shortfall_qty": -19.0
+            },
+            {
+              "critical_voucher_demand_qty": 3.0,
+              "inbound_qty_before_minute9": 0.0,
+              "initial_qty": 26.0,
+              "item_code": "KM-02291",
+              "outbound_qty_before_minute9": 0.0,
+              "projected_qty_before_minute9": 26.0,
+              "shortfall_qty": -23.0
+            }
+          ],
+          "scenario": "receipt_and_invoice_inbound_upper_bound"
+        }
+      ],
+      "target_warehouse": "Shop 2 - KMD",
+      "warehouse": "Dist Hub 1 - KMD"
+    }
+  ],
+  "method": "Unique voucher_start replay inputs from minutes 0-8 are netted against the seed-manifest warehouse quantities. Sales and transfer source quantities subtract; transfer target and purchase-receipt quantities add. The upper-bound scenario also treats purchase invoices as stock-in even though the linked workflow normally does not double-post stock. Quantities are therefore a conservative reconstruction, not a database query.",
+  "run_id": "w2t-abba1baseline-r100-20261212T085253Z"
+}

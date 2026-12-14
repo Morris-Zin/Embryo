@@ -1,0 +1,12 @@
+{
+  "run_id": "w3t-p1v3scale-r70-20261212T223845Z",
+  "search_count_when_stopped": 244,
+  "slow_searches_ge_300ms_when_stopped": 33,
+  "exact_nominal_full_search_count": 560,
+  "conservative_maximum_possible_full_search_count": 561,
+  "maximum_slow_searches_allowed_for_strict_p95_below_300_at_that_count": 28,
+  "sale10_completed_when_stopped": 195,
+  "slow_sale10_over_1500ms_when_stopped": 18,
+  "note": "stopped after the search p95 failure was mathematically certain; the run is diagnostic rather than a full-duration pass/fail measurement",
+  "schedule_derivation": "70/min scales the 80-per-100 search stream to 56 searches per minute for 10 minutes; one endpoint-aligned extra iteration is included conservatively"
+}
