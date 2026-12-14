@@ -55,8 +55,13 @@
 		return precision > 0 ? value / Math.pow(10, precision) : value * Math.pow(10, -precision);
 	}
 
+	function roundHalfEvenAt(value, precision) {
+		const factor = Math.pow(10, precision);
+		return roundHalfEven(value * factor) / factor;
+	}
+
 	function bankersLegacyRounding(value, precision) {
-		const scaled = roundHalfEven(scaleByPrecision(value, precision) * 100000000) / 100000000;
+		const scaled = roundHalfEvenAt(scaleByPrecision(value, precision), 8);
 		const floor = Math.floor(scaled);
 		const fraction = scaled - floor;
 		let rounded;
@@ -71,14 +76,22 @@
 	}
 
 	function bankersRounding(value, precision) {
-		const scaled = scaleByPrecision(Math.abs(value), precision);
-		const rounded = roundHalfEven(scaled);
+		const scaled = roundHalfEvenAt(scaleByPrecision(Math.abs(value), precision), 12);
+		if (!scaled) return 0;
+		const floor = Math.floor(scaled);
+		const fraction = scaled - floor;
+		const epsilon = Math.pow(2, Math.log2(Math.abs(scaled)) - 52);
+		const rounded = Math.abs(fraction - 0.5) < epsilon
+			? (floor % 2 === 0 ? floor : floor + 1)
+			: roundHalfEven(scaled);
 		return Math.sign(value || 1) * unscaleByPrecision(rounded, precision);
 	}
 
 	function commercialRounding(value, precision) {
-		const scaled = scaleByPrecision(Math.abs(value), precision);
-		return Math.sign(value || 1) * unscaleByPrecision(Math.round(scaled), precision);
+		const magnitude = Math.abs(value);
+		const epsilon = Math.pow(2, Math.log2(magnitude) - 52);
+		const scaled = scaleByPrecision(magnitude + epsilon, precision);
+		return Math.sign(value || 1) * unscaleByPrecision(Math.floor(scaled + 0.5), precision);
 	}
 
 	function roundMoney(value, precision, method) {
@@ -571,7 +584,7 @@
 			const currencyTerms = policy.currencies?.[currency] || {};
 			const precision = function (value) {
 				const parsed = Number.parseInt(value, 10);
-				return Number.isInteger(parsed) && parsed >= 0 && parsed <= 8 ? parsed : 2;
+				return Number.isInteger(parsed) && parsed >= 0 && parsed <= 9 ? parsed : 2;
 			};
 			return {
 				roundingMethod: policy.rounding_method || "Banker's Rounding (legacy)",
@@ -1061,7 +1074,7 @@
 
 	window.KhitmeeCounterCore = {
 		createCounter: createCounter,
-		formatMoney: formatMoney,
+		formatMoney: function (value) { return formatMoney(value, 2); },
 		formatQty: formatQty,
 	};
 })();

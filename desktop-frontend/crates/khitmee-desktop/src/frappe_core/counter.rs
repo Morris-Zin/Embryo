@@ -4,6 +4,7 @@ use crate::*;
 #[cfg(feature = "encrypted-catalog")]
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
+use khitmee_erp::counter_sale::{SaleTermSettings, SaleTerms};
 use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
 use slint::{ModelRc, SharedString, VecModel};
@@ -290,6 +291,24 @@ fn counter_money(value: f64) -> String {
     money_text(value, known_sysdefaults(crate::format::site_sysdefaults()).as_ref())
 }
 
+fn money_with_precision(value: f64, precision: usize) -> String {
+    let value = if value == 0.0 { 0.0 } else { value };
+    format!("{value:.precision$}")
+}
+
+fn counter_money_with_precision(value: f64, precision: Option<usize>) -> String {
+    let Some(precision) = precision else {
+        return counter_money(value);
+    };
+    if let Some(mut defaults) = known_sysdefaults(crate::format::site_sysdefaults()) {
+        defaults.currency_precision = precision;
+        defaults.smallest_currency_fraction_value = None;
+        money_text(value, Some(&defaults))
+    } else {
+        crate::format::format_number(value, precision, &SysDefaults::default())
+    }
+}
+
 /// Grouped quantity with at most three decimals, like the web counter.
 pub(crate) fn grouped_qty(value: f64, defaults: &SysDefaults) -> String {
     let plain = qty(value);
@@ -322,27 +341,37 @@ pub(crate) fn search_model(index: &CatalogIndex, term: &str) -> ModelRc<CatalogC
     Rc::new(VecModel::from(rows)).into()
 }
 
-pub(crate) fn voucher_model(lines: &[LineState], transfer: bool) -> ModelRc<VoucherLine> {
+pub(crate) fn voucher_model(lines: &[LineState], transfer: bool, terms: &SaleTerms) -> ModelRc<VoucherLine> {
     let rows = lines
         .iter()
-        .map(|line| VoucherLine {
-            item_code: line.item.item_code.clone().into(),
-            item_name: line
-                .item
-                .item_name
-                .clone()
-                .unwrap_or_else(|| line.item.item_code.clone())
-                .into(),
-            qty_text: qty(line.qty).into(),
-            uom: line
-                .item
-                .stock_uom
-                .clone()
-                .unwrap_or_else(|| "Nos".into())
-                .into(),
-            rate_text: counter_amount_text(line.counter_rate(transfer)).into(),
-            rate_value: line.counter_rate(transfer).map(money).unwrap_or_default().into(),
-            amount_text: counter_amount_text(line.counter_rate(transfer).map(|rate| rate * line.qty)).into(),
+        .map(|line| {
+            let rate = line.counter_rate(transfer).map(|rate| {
+                if transfer { rate } else { terms.line_rate_f64(rate) }
+            });
+            let amount = line.counter_rate(transfer).map(|rate| {
+                if transfer { rate * line.qty } else { terms.line_amount_f64(line.qty, rate) }
+            });
+            VoucherLine {
+                item_code: line.item.item_code.clone().into(),
+                item_name: line
+                    .item
+                    .item_name
+                    .clone()
+                    .unwrap_or_else(|| line.item.item_code.clone())
+                    .into(),
+                qty_text: qty(line.qty).into(),
+                uom: line
+                    .item
+                    .stock_uom
+                    .clone()
+                    .unwrap_or_else(|| "Nos".into())
+                    .into(),
+                rate_text: counter_amount_text(rate, (!transfer).then_some(terms.rate_precision() as usize)).into(),
+                rate_value: rate.map(|value| {
+                    if transfer { money(value) } else { money_with_precision(value, terms.rate_precision() as usize) }
+                }).unwrap_or_default().into(),
+                amount_text: counter_amount_text(amount, (!transfer).then_some(terms.amount_precision() as usize)).into(),
+            }
         })
         .collect::<Vec<_>>();
     Rc::new(VecModel::from(rows)).into()
@@ -442,20 +471,24 @@ pub(crate) fn add_item_to_draft(state: &mut PilotState, item: CatalogItem) {
 
 pub(crate) fn refresh_voucher(app: &AppWindow, state: &PilotState) {
     let transfer = app.get_current_screen() == 1;
-    app.set_voucher_lines(voucher_model(&state.lines, transfer));
+    let terms = state.counter_sale_terms();
+    app.set_voucher_lines(voucher_model(&state.lines, transfer, &terms));
     sync_counter_submit_ready(app, state);
     let (total_qty, subtotal) = state.counter_totals(transfer);
     let defaults = crate::format::site_sysdefaults();
     let total_qty_text = grouped_qty(total_qty, &defaults);
-    let subtotal_text = counter_amount_text(subtotal);
+    let subtotal_text = counter_amount_text(
+        subtotal,
+        (!transfer).then_some(terms.payable_total_precision() as usize),
+    );
     app.set_total_qty_width(tabular_bold_width_px(&total_qty_text));
     app.set_subtotal_width(tabular_bold_width_px(&subtotal_text));
     app.set_total_qty_text(total_qty_text.into());
     app.set_subtotal_text(subtotal_text.into());
 }
 
-fn counter_amount_text(amount: Option<f64>) -> String {
-    amount.map_or_else(|| "—".into(), counter_money)
+fn counter_amount_text(amount: Option<f64>, precision: Option<usize>) -> String {
+    amount.map_or_else(|| "—".into(), |value| counter_money_with_precision(value, precision))
 }
 
 pub(crate) fn fetch_transfer_valuation_rate(
@@ -1825,6 +1858,9 @@ pub(crate) struct CounterBootData {
     pub(crate) sysdefaults: SysDefaults,
     pub(crate) warehouses: Vec<(String, String)>,
     pub(crate) customers: Vec<(String, String)>,
+    pub(crate) customer_currencies: HashMap<String, String>,
+    pub(crate) warehouse_companies: HashMap<String, String>,
+    pub(crate) sale_term_settings: SaleTermSettings,
     pub(crate) payment_modes: Vec<(String, String)>,
     pub(crate) warehouse: String,
     pub(crate) price_list: String,
@@ -1862,11 +1898,28 @@ pub(crate) fn pos_profile_warehouse(payload: Option<&serde_json::Value>) -> Stri
 pub(crate) struct CounterBootDataParts {
     pub(crate) warehouses: Vec<(String, String)>,
     pub(crate) customers: Vec<(String, String)>,
+    pub(crate) customer_currencies: HashMap<String, String>,
+    pub(crate) warehouse_companies: HashMap<String, String>,
+    pub(crate) sale_term_settings: SaleTermSettings,
     pub(crate) payment_modes: Vec<(String, String)>,
     pub(crate) context_default_warehouse: String,
     pub(crate) price_list: String,
     pub(crate) print_endpoint: String,
     pub(crate) print_token: String,
+}
+
+fn row_field_map(rows: Option<&serde_json::Value>, key: &str, field: &str) -> HashMap<String, String> {
+    rows.and_then(|rows| rows.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let key = row.get(key)?.as_str()?;
+                    let value = row.get(field)?.as_str()?;
+                    (!value.is_empty()).then(|| (key.to_owned(), value.to_owned()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub(crate) fn parse_counter_context(
@@ -1896,6 +1949,9 @@ pub(crate) fn parse_counter_context(
     CounterBootDataParts {
         warehouses,
         customers,
+        customer_currencies: row_field_map(context.get("customers"), "name", "default_currency"),
+        warehouse_companies: row_field_map(context.get("warehouses"), "name", "company"),
+        sale_term_settings: SaleTermSettings::from_counter_context(context),
         payment_modes,
         context_default_warehouse: context
             .get("default_warehouse")
@@ -1976,6 +2032,9 @@ pub(crate) fn fetch_counter_boot_data(
         sysdefaults,
         warehouses: parts.warehouses,
         customers: parts.customers,
+        customer_currencies: parts.customer_currencies,
+        warehouse_companies: parts.warehouse_companies,
+        sale_term_settings: parts.sale_term_settings,
         payment_modes: parts.payment_modes,
         warehouse,
         price_list: parts.price_list,
@@ -2042,6 +2101,9 @@ pub(crate) fn apply_counter_boot_data(
     crate::format::set_site_sysdefaults(state.sysdefaults.clone());
     state.warehouses = data.warehouses;
     state.customers = data.customers;
+    state.customer_currencies = data.customer_currencies;
+    state.warehouse_companies = data.warehouse_companies;
+    state.sale_term_settings = data.sale_term_settings;
     state.payment_modes = data.payment_modes;
     state.price_list = data.price_list;
     state.print_endpoint = data.print_endpoint;
@@ -2081,6 +2143,7 @@ mod tests {
     };
     use crate::PilotState;
     use khitmee_catalog::CatalogItem;
+    use khitmee_erp::counter_sale::SaleTerms;
     use khitmee_erp::sysdefaults::SysDefaults;
     use serde_json::json;
     use slint::Model;
@@ -2181,7 +2244,7 @@ mod tests {
         state.lines[0].qty = 8.0;
         state.lines[1].qty = 3.0;
         assert_eq!(state.counter_totals(true), (11.0, None));
-        assert_eq!(voucher_model(&state.lines, true).row_data(0).unwrap().rate_text, "—");
+        assert_eq!(voucher_model(&state.lines, true, &SaleTerms::fallback()).row_data(0).unwrap().rate_text, "—");
         assert!(!state.counter_can_submit("transfer"));
 
         state.counter_boot_pending = Some("transfer");
@@ -2189,7 +2252,7 @@ mod tests {
         state.lines[1].valuation_rate = Some(2.5);
         assert!(!state.counter_can_submit("transfer"));
         state.counter_boot_pending = None;
-        let first_row = voucher_model(&state.lines, true).row_data(0).unwrap();
+        let first_row = voucher_model(&state.lines, true, &SaleTerms::fallback()).row_data(0).unwrap();
         assert_eq!(first_row.rate_value, "26.25");
         assert_eq!(first_row.rate_text.as_str(), super::counter_money(26.25));
         assert_eq!(first_row.amount_text.as_str(), super::counter_money(210.0));
@@ -2311,6 +2374,55 @@ mod tests {
         assert_eq!(parts.payment_modes.len(), 2);
         assert_eq!(parts.context_default_warehouse, "Shop - KMD");
         assert_eq!(parts.price_list, "Standard Selling");
+    }
+
+
+    #[test]
+    fn counter_context_terms_drive_native_precision_customer_currency_and_payable_total() {
+        let parts = parse_counter_context(&json!({
+            "warehouses": [{"name":"Shop - KMD","warehouse_name":"Shop","company":"Fixture Company"}],
+            "customers": [{"name":"Customer A","customer_name":"Customer A","default_currency":"MMK"}],
+            "sale_terms": {
+                "rounding_method": "Banker's Rounding (legacy)",
+                "rounded_total_enabled": true,
+                "default_currency": "USD",
+                "company_currencies": {"Fixture Company": "USD"},
+                "currencies": {
+                    "MMK": {
+                        "rate_precision": 3,
+                        "amount_precision": 3,
+                        "total_precision": 3,
+                        "rounded_total_precision": 3,
+                        "smallest_currency_fraction_value": null
+                    }
+                }
+            }
+        }), "Standard Selling");
+        assert_eq!(parts.customer_currencies.get("Customer A"), Some(&"MMK".to_owned()));
+        assert_eq!(parts.warehouse_companies.get("Shop - KMD"), Some(&"Fixture Company".to_owned()));
+
+        let mut state = PilotState {
+            warehouse: "Shop - KMD".into(),
+            customer: "Customer A".into(),
+            customer_currencies: parts.customer_currencies,
+            warehouse_companies: parts.warehouse_companies,
+            sale_term_settings: parts.sale_term_settings,
+            ..PilotState::default()
+        };
+        apply_context_catalog(&mut state, vec![priced_item(1.234)]);
+        add_item_to_draft(&mut state, priced_item(1.234));
+        let terms = state.counter_sale_terms();
+        assert_eq!(terms.line_amount_f64(1.0, 1.234), 1.234);
+        let row = voucher_model(&state.lines, false, &terms).row_data(0).unwrap();
+        assert_eq!(row.rate_value, "1.234");
+        assert_eq!(state.counter_totals(false), (1.0, Some(1.0)));
+
+        state.lines = vec![state.lines[0].clone(); 101];
+        for line in &mut state.lines {
+            line.item.rate = 333.0;
+            line.qty = 0.5;
+        }
+        assert_eq!(state.counter_totals(false), (50.5, Some(16816.0)));
     }
 
     #[test]

@@ -47,6 +47,7 @@ def install_frappe_stub():
 
 	utils = sys.modules.get("frappe.utils") or types.ModuleType("frappe.utils")
 	utils.cint = lambda value: int(value or 0)
+	utils.nowdate = lambda: "2026-12-01"
 
 	sys.modules["frappe"] = frappe
 	sys.modules["frappe.utils"] = utils
@@ -925,6 +926,15 @@ class TestCounterContextTerms(unittest.TestCase):
 			patch.object(search.frappe.db, "get_value", side_effect=db_value),
 			patch.object(search.frappe.db, "get_default", side_effect=lambda key: 3 if key == "currency_precision" else None),
 			patch.object(search.frappe, "get_cached_value", side_effect=cached_value),
+			patch.object(
+				search.frappe,
+				"get_all",
+				side_effect=lambda doctype, **kwargs: [
+					AttrDict(name="KWD", smallest_currency_fraction_value=None),
+					AttrDict(name="MMK", smallest_currency_fraction_value=0.5),
+				] if doctype == "Currency" else [],
+				create=True,
+			),
 			patch.object(search.frappe, "get_meta", side_effect=lambda doctype: FakeMeta(), create=True),
 		):
 			context = search.get_counter_context(mode="sales")
@@ -943,6 +953,7 @@ class TestCounterContextTerms(unittest.TestCase):
 				"smallest_currency_fraction_value": 0.5,
 			},
 		)
+		self.assertEqual(context["sale_terms"]["currencies"]["KWD"]["rate_precision"], 3)
 		self.assertEqual(context["customers"][0]["default_currency"], "MMK")
 
 

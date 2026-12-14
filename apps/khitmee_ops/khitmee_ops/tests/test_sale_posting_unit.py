@@ -37,6 +37,56 @@ class TestSalePosting(unittest.TestCase):
 		self.assertEqual(digest(-0.0), digest("0"))
 		self.assertNotEqual(digest(0), digest(None))
 
+	def test_validator_accepts_sum_of_erpnext_rounded_rows(self):
+		items = [{"item_code": "SKU", "qty": 0.1, "uom": "Nos", "rate": 1.24} for _ in range(100)]
+		lines = [
+			SimpleNamespace(item_code="SKU", qty=0.1, uom="Nos", rate=1.24, amount=0.12)
+			for _ in range(100)
+		]
+		doc = SimpleNamespace(currency="MMK", items=lines, rounded_total=0, grand_total=12.0, payments=[])
+		payload = {
+			"currency": "MMK",
+			"items": items,
+			"payment_mode": None,
+			"displayed_terms": {
+				"rates": ["1.24"] * 100,
+				"amounts": ["0.12"] * 100,
+				"total": "12.00",
+			},
+		}
+
+		sale_posting._validate_terms(doc, payload)
+
+		doc.items[0].amount = 0.13
+		with self.assertRaises(sale_posting.PostingFailed) as failure:
+			sale_posting._validate_terms(doc, payload)
+		self.assertEqual(failure.exception.code, "terms_changed")
+
+	def test_validator_accepts_erpnext_rounded_payable_total(self):
+		items = [{"item_code": "SKU", "qty": 0.5, "uom": "Nos", "rate": 333} for _ in range(101)]
+		lines = [
+			SimpleNamespace(item_code="SKU", qty=0.5, uom="Nos", rate=333, amount=166.50)
+			for _ in range(101)
+		]
+		doc = SimpleNamespace(currency="MMK", items=lines, rounded_total=16816.0, grand_total=16816.5, payments=[])
+		payload = {
+			"currency": "MMK",
+			"items": items,
+			"payment_mode": None,
+			"displayed_terms": {
+				"rates": ["333.00"] * 101,
+				"amounts": ["166.50"] * 101,
+				"total": "16816.00",
+			},
+		}
+
+		sale_posting._validate_terms(doc, payload)
+
+		payload["displayed_terms"] = dict(payload["displayed_terms"], total="16816.50")
+		with self.assertRaises(sale_posting.PostingFailed) as failure:
+			sale_posting._validate_terms(doc, payload)
+		self.assertEqual(failure.exception.code, "terms_changed")
+
 	def test_legacy_pending_retry_still_requires_original_payload(self):
 		sale = {"items": [{"item_code": "SKU", "qty": 1, "rate": 10}], "override_rate": True}
 		terms = {"rates": [10], "amounts": [10], "total": 10}

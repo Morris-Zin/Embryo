@@ -883,6 +883,32 @@ test.describe("cashier counter performance regressions", () => {
     });
   }
 
+  for (const scenario of [
+    { method: "Commercial Rounding", expected: "1.01" },
+    { method: "Banker's Rounding", expected: "1.00" },
+  ]) {
+    test(`sales display uses ERPNext ${scenario.method} tie behavior`, async ({ page }) => {
+      test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+      await page.route("**/api/method/khitmee_ops.api.search.get_counter_context?*", async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.message.sale_terms.rounding_method = scenario.method;
+        await route.fulfill({ response, json: body });
+      });
+      await page.route("**/api/method/khitmee_ops.api.search.search_items?*", async (route) => {
+        const code = new URL(route.request().url()).searchParams.get("q");
+        await route.fulfill({ json: { message: { items: [{
+          item_code: code, item_name: code + " name", stock_uom: "Nos", rate: 1.005, actual_qty: 100,
+        }] } } });
+      });
+      await openAuthenticatedCounter(page);
+      await measureBarcodeScan(page, "TIE", 0);
+      await expect(page.locator('#lines-body tr[data-index="0"] .line-rate')).toHaveText(scenario.expected);
+      await expect(page.locator('#lines-body tr[data-index="0"] .line-amount')).toHaveText(scenario.expected);
+      await expect(page.locator("#subtotal")).toHaveText(scenario.expected);
+    });
+  }
+
   test("deleting an early line preserves the amounts and controls of the remaining rows", async ({ page }) => {
     await openAuthenticatedCounter(page);
     const rates = { "TEST-A": 12.34, "TEST-B": 0.105, "TEST-C": 1.005 };
@@ -910,12 +936,12 @@ test.describe("cashier counter performance regressions", () => {
     expect(await rows.nth(1).evaluate((row) => row === window.__remainingRow)).toBe(true);
     await expect(rows.nth(1).locator("strong")).toHaveText("TEST-C");
     await expect(rows.nth(1).locator("input")).toHaveValue("2.125");
-    const preservedAmount = await page.evaluate((value) => window.KhitmeeCounterCore.formatMoney(value), 2.125 * 1.005);
+    const preservedAmount = await page.evaluate((value) => window.KhitmeeCounterCore.formatMoney(value), 2.125 * 1.01);
     await expect(rows.nth(1).locator(".line-amount")).toHaveText(preservedAmount);
 
     await rows.nth(1).locator('[data-action="inc"]').click();
     await expect(rows.nth(1).locator("input")).toHaveValue("3.125");
-    const expectedSubtotal = await page.evaluate((value) => window.KhitmeeCounterCore.formatMoney(value), 0.105 + 3.125 * 1.005);
+    const expectedSubtotal = await page.evaluate((value) => window.KhitmeeCounterCore.formatMoney(value), 0.11 + 3.16);
     await expect(page.locator("#subtotal")).toHaveText(expectedSubtotal);
   });
 

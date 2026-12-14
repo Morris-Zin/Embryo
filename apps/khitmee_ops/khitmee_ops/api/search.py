@@ -987,18 +987,20 @@ def _counter_field_precision(field, currency):
 	return _format_precision(number_format)
 
 
-def _counter_currency_terms(currency):
-	invoice_meta = frappe.get_meta("Sales Invoice")
-	item_meta = frappe.get_meta("Sales Invoice Item")
+def _counter_currency_terms(currency, invoice_meta=None, item_meta=None, currency_fractions=None):
+	invoice_meta = invoice_meta or frappe.get_meta("Sales Invoice")
+	item_meta = item_meta or frappe.get_meta("Sales Invoice Item")
+	fraction = (
+		currency_fractions[currency]
+		if currency_fractions is not None and currency in currency_fractions
+		else frappe.get_cached_value("Currency", currency, "smallest_currency_fraction_value")
+	)
 	return {
 		"rate_precision": _counter_field_precision(item_meta.get_field("rate"), currency),
 		"amount_precision": _counter_field_precision(item_meta.get_field("amount"), currency),
 		"total_precision": _counter_field_precision(invoice_meta.get_field("grand_total"), currency),
 		"rounded_total_precision": _counter_field_precision(invoice_meta.get_field("rounded_total"), currency),
-		"smallest_currency_fraction_value": frappe.get_cached_value(
-			"Currency", currency, "smallest_currency_fraction_value"
-		)
-		or None,
+		"smallest_currency_fraction_value": fraction or None,
 	}
 
 
@@ -1016,12 +1018,28 @@ def _sale_terms(warehouses, customers):
 	currency_names.update(company_currencies.values())
 	if default_currency:
 		currency_names.add(default_currency)
+	currency_fractions = {}
+	if hasattr(frappe, "get_all"):
+		currency_rows = frappe.get_all(
+			"Currency",
+			filters={"enabled": 1},
+			fields=["name", "smallest_currency_fraction_value"],
+		) or []
+		currency_names.update(row.get("name") for row in currency_rows if row.get("name"))
+		currency_fractions = {
+			row["name"]: row.get("smallest_currency_fraction_value")
+			for row in currency_rows
+			if row.get("name")
+		}
 
 	rounding_method = ""
 	if hasattr(frappe, "get_system_settings"):
 		rounding_method = frappe.get_system_settings("rounding_method") or ""
 	if not rounding_method:
 		rounding_method = frappe.db.get_single_value("System Settings", "rounding_method") or "Banker's Rounding (legacy)"
+
+	invoice_meta = frappe.get_meta("Sales Invoice")
+	item_meta = frappe.get_meta("Sales Invoice Item")
 
 	return {
 		"rounding_method": rounding_method,
@@ -1031,7 +1049,8 @@ def _sale_terms(warehouses, customers):
 		"default_currency": default_currency,
 		"company_currencies": company_currencies,
 		"currencies": {
-			currency: _counter_currency_terms(currency) for currency in sorted(currency_names)
+			currency: _counter_currency_terms(currency, invoice_meta, item_meta, currency_fractions)
+			for currency in sorted(currency_names)
 		},
 	}
 

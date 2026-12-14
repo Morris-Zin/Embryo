@@ -1,5 +1,5 @@
 use crate::*;
-use khitmee_erp::counter_sale::{SaleRequestError, SaleSubmission};
+use khitmee_erp::counter_sale::{SaleRequestError, SaleSubmission, SaleTerms};
 use serde_json::Value;
 
 pub(crate) struct PendingSale {
@@ -256,6 +256,7 @@ mod tests {
                 None,
                 "voucher",
                 None,
+                &SaleTerms::fallback(),
             ),
             request_id: None,
             replay_allowed: true,

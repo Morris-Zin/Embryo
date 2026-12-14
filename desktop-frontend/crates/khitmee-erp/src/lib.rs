@@ -504,10 +504,11 @@ impl ErpClient {
         items: &[SaleItem],
         payment_mode: Option<&str>,
         printer_type: &str,
+        terms: &counter_sale::SaleTerms,
     ) -> ErpResult<Value> {
         let sale = counter_sale::SaleSubmission::new(
             client_voucher_id, warehouse, customer, price_list, items, payment_mode,
-            printer_type, None,
+            printer_type, None, terms,
         );
         Ok(self.send_counter_sale(&sale)?)
     }

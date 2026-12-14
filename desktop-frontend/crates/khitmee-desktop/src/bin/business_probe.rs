@@ -19,6 +19,16 @@ struct SaleFixture {
     outgoing_stock_entry: Option<String>,
 }
 
+fn customer_currency<'a>(rows: Option<&'a serde_json::Value>, customer: &str) -> Option<&'a str> {
+    rows.and_then(|rows| rows.as_array()).and_then(|rows| {
+        rows.iter().find_map(|row| {
+            (row.get("name").and_then(|value| value.as_str()) == Some(customer))
+                .then(|| row.get("default_currency").and_then(|value| value.as_str()))
+                .flatten()
+        })
+    })
+}
+
 fn arg_value(args: &[String], name: &str) -> Option<String> {
     args.windows(2)
         .find(|pair| pair[0] == name)
@@ -53,15 +63,48 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             fixture.printer_type.as_deref().unwrap_or("voucher"),
         )?
     } else {
-        client.submit_sale(
-            &client_voucher_id,
-            &fixture.warehouse,
-            &fixture.customer,
-            &fixture.price_list,
-            &fixture.items,
-            fixture.payment_mode.as_deref(),
-            fixture.printer_type.as_deref().unwrap_or("voucher"),
-        )?
+        {
+            let context = client.post_method(
+                "khitmee_ops.api.search.get_counter_context",
+                &json!({ "mode": "sales" }),
+            )?;
+            let settings = khitmee_erp::counter_sale::SaleTermSettings::from_counter_context(&context);
+            let mut fixture_customer_currency =
+                customer_currency(context.get("customers"), &fixture.customer).map(str::to_owned);
+            if fixture_customer_currency.is_none() {
+                let search = client.post_method(
+                    "khitmee_ops.api.search.search_customers",
+                    &json!({ "query": fixture.customer, "start": 0 }),
+                )?;
+                fixture_customer_currency =
+                    customer_currency(search.get("customers"), &fixture.customer).map(str::to_owned);
+            }
+            let company = context
+                .get("warehouses")
+                .and_then(|rows| rows.as_array())
+                .and_then(|rows| {
+                    rows.iter().find_map(|row| {
+                        (row.get("name").and_then(|value| value.as_str()) == Some(fixture.warehouse.as_str()))
+                            .then(|| row.get("company").and_then(|value| value.as_str()))
+                            .flatten()
+                    })
+                });
+            let company_currency = company.and_then(|company| settings.company_currencies.get(company));
+            let currency = fixture_customer_currency
+                .as_deref()
+                .or(company_currency.map(String::as_str))
+                .unwrap_or(settings.default_currency.as_str());
+            client.submit_sale(
+                &client_voucher_id,
+                &fixture.warehouse,
+                &fixture.customer,
+                &fixture.price_list,
+                &fixture.items,
+                fixture.payment_mode.as_deref(),
+                fixture.printer_type.as_deref().unwrap_or("voucher"),
+                &settings.terms_for(currency),
+            )?
+        }
     };
     if let Some(parent) = outcome.parent() {
         fs::create_dir_all(parent)?;
