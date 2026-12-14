@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic two-session stock-serialization reproduction for GitHub issue #471.
 
-The in-container runner pauses ERPNext immediately after its first previous-SLE
-FOR UPDATE read, starts a native khitmee-edge transfer on the same item/warehouse,
+The in-container runner pauses ERPNext immediately after a selected previous-SLE
+FOR UPDATE read, starts a native khitmee-edge sale on the same item/warehouse,
 and only then releases ERPNext. Final state is audited by replaying the active FIFO
 ledger from zero, independently of the persisted qty/valuation chain.
 """
@@ -344,6 +344,7 @@ def stock_entry_doc(
             "posting_time": (posting_at or frappe.utils.now_datetime())
             .time()
             .isoformat(),
+            "set_posting_time": 1,
             "items": [row],
         }
     )
@@ -397,7 +398,7 @@ def prepare_fixture(frappe, case: str, run_token: str) -> dict[str, Any]:
             source=None,
             target=source,
             company=company,
-            rate=10,
+            rate=20,
             posting_at=posting_base,
         )
     )
@@ -461,11 +462,18 @@ def prepare_fixture(frappe, case: str, run_token: str) -> dict[str, Any]:
         "overflow_warehouse": overflow,
         "company": company,
         "seed_vouchers": seeds,
+        "posting_base": posting_base.isoformat(),
     }
 
 
 def install_prevsle_gate(
-    frappe, *, item_code: str, held_path: str, release_path: str, timeout: float
+    frappe,
+    *,
+    item_code: str,
+    held_path: str,
+    release_path: str,
+    timeout: float,
+    lock_warehouse: str = "",
 ) -> None:
     from erpnext.stock import stock_ledger
 
@@ -475,7 +483,12 @@ def install_prevsle_gate(
     def gated(args, *extra_args, **extra_kwargs):
         nonlocal fired
         result = original(args, *extra_args, **extra_kwargs)
-        if not fired and result and args.get("item_code") == item_code:
+        if (
+            not fired
+            and result
+            and args.get("item_code") == item_code
+            and (not lock_warehouse or args.get("warehouse") == lock_warehouse)
+        ):
             fired = True
             atomic_write_json(
                 held_path,
@@ -539,6 +552,7 @@ def worker_main(args: argparse.Namespace) -> int:
         held_path=args.held_path,
         release_path=args.release_path,
         timeout=args.gate_timeout,
+        lock_warehouse=args.lock_warehouse,
     )
     result: dict[str, Any] = {"case": args.worker_case}
     try:
@@ -612,7 +626,15 @@ def parse_queue(raw: Any) -> list[list[Decimal]]:
 
 
 def normalize_queue(queue: list[list[Decimal]]) -> list[list[Decimal]]:
-    return [[qty, rate] for qty, rate in queue if abs(qty) > QTY_TOL]
+    collapsed: list[list[Decimal]] = []
+    for qty, rate in queue:
+        if abs(qty) <= QTY_TOL:
+            continue
+        if collapsed and abs(collapsed[-1][1] - rate) <= VALUE_TOL:
+            collapsed[-1][0] += qty
+        else:
+            collapsed.append([qty, rate])
+    return collapsed
 
 
 def queue_json(queue: list[list[Decimal]]) -> list[list[str]]:
@@ -803,6 +825,58 @@ def wait_for_file(path: str, timeout: float) -> bool:
     return False
 
 
+def run_cancel_control(frappe, args: argparse.Namespace, token: str) -> dict[str, Any]:
+    fixture = prepare_fixture(frappe, "cancel", f"{token}x")
+    item = fixture["item_code"]
+    source = fixture["source_warehouse"]
+    target = fixture["target_warehouse"]
+    overflow = fixture["overflow_warehouse"]
+    posting_base = datetime.fromisoformat(fixture["posting_base"])
+    transfer = submit_stock_entry(
+        frappe,
+        "Material Transfer",
+        item,
+        100,
+        source=source,
+        target=target,
+        company=fixture["company"],
+        posting_at=posting_base + timedelta(seconds=3),
+    )
+    future = submit_stock_entry(
+        frappe,
+        "Material Receipt",
+        item,
+        40,
+        source=None,
+        target=source,
+        company=fixture["company"],
+        rate=20,
+        posting_at=posting_base + timedelta(seconds=4),
+    )
+    doc = frappe.get_doc("Stock Entry", transfer)
+    doc.cancel()
+    frappe.db.commit()
+    control_issue = submit_stock_entry(
+        frappe,
+        "Material Issue",
+        item,
+        1,
+        source=source,
+        target=None,
+        company=fixture["company"],
+        posting_at=posting_base + timedelta(seconds=5),
+    )
+    audit = audit_item(frappe, item, [source, target, overflow])
+    return {
+        "fixture": fixture,
+        "initial_voucher": transfer,
+        "future_voucher": future,
+        "control_issue_voucher": control_issue,
+        "independent_fifo_repost_audit": audit,
+        "corruption_detected": not audit.get("passed", False),
+    }
+
+
 def run_case(
     frappe, edge_client: FrappeHttpClient, args: argparse.Namespace, case: str
 ) -> dict[str, Any]:
@@ -821,6 +895,8 @@ def run_case(
 
     initial_voucher = None
     if case == "cancel":
+        case_report["cancel_control"] = run_cancel_control(frappe, args, token)
+        posting_base = datetime.fromisoformat(fixture["posting_base"])
         initial_voucher = submit_stock_entry(
             frappe,
             "Material Transfer",
@@ -829,8 +905,21 @@ def run_case(
             source=source,
             target=target,
             company=fixture["company"],
+            posting_at=posting_base + timedelta(seconds=3),
         )
         case_report["initial_voucher"] = initial_voucher
+        future_voucher = submit_stock_entry(
+            frappe,
+            "Material Receipt",
+            item,
+            40,
+            source=None,
+            target=source,
+            company=fixture["company"],
+            rate=20,
+            posting_at=posting_base + timedelta(seconds=4),
+        )
+        case_report["future_voucher"] = future_voucher
 
     gate_id = f"k471-{case}-{os.getpid()}-{int(time.time() * 1000)}"
     held_path = f"/tmp/{gate_id}.held.json"
@@ -861,6 +950,8 @@ def run_case(
         source,
         "--target-warehouse",
         target,
+        "--lock-warehouse",
+        source,
         "--company",
         fixture["company"],
         "--held-path",
@@ -963,6 +1054,13 @@ def run_case(
     if worker_rc != 0 or not ((case_report.get("worker_result") or {}).get("ok")):
         case_report["errors"].append("ERPNext worker failed")
 
+    before_release_info = "\n".join(
+        row.get("info") or "" for row in processlist_snapshots.get("before_release", [])
+    )
+    case_report["edge_reached_sle_insert_before_release"] = (
+        before_release_info.startswith("INSERT INTO `tabStock Ledger Entry`")
+        or ("\nINSERT INTO `tabStock Ledger Entry`" in before_release_info)
+    )
     return finish_case(frappe, case_report, item, [source, target, overflow])
 
 
@@ -992,7 +1090,7 @@ def inside_main(args: argparse.Namespace) -> int:
         "project": PROJECT,
         "edge_binary_sha256": args.edge_binary_sha256,
         "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "method": "ERPNext is paused after its first previous-SLE FOR UPDATE read; a native edge transfer is started on the same item/warehouse before ERPNext is released. Final state is independently replayed from zero using active FIFO SLE rows.",
+        "method": "ERPNext is paused after its first previous-SLE FOR UPDATE read; a native edge sale is started on the same item/warehouse before ERPNext is released. Final state is independently replayed from zero using active FIFO SLE rows.",
         "cases": [],
         "harness_passed": True,
         "corruption_detected": False,
@@ -1172,6 +1270,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--item-code", default="")
     parser.add_argument("--source-warehouse", default="")
     parser.add_argument("--target-warehouse", default="")
+    parser.add_argument("--lock-warehouse", default="")
     parser.add_argument("--company", default="")
     parser.add_argument("--voucher-no", default="")
     parser.add_argument("--transfer-qty", type=float, default=100.0)
