@@ -2332,6 +2332,13 @@ def run_inside_container(args: argparse.Namespace) -> int:
 								oracle_sb_rows or [],
 							)
 						)
+						diffs.extend(
+							perf_parity.compare_tree(
+								{"columns": msg.get("columns") or [], "result": msg.get("result") or []},
+								{"columns": oracle_sb_cols or [], "result": oracle_sb_rows or []},
+								"sb",
+							)
+						)
 				ok = len(diffs) == 0
 				if not ok:
 					report["passed"] = False
@@ -2662,6 +2669,8 @@ def main(argv: list[str] | None = None) -> int:
 	assert_safe_site(args.site)
 	if args.mode == "live-http" and not args.allow_writes:
 		raise SystemExit("--mode live-http requires explicit --allow-writes on a disposable restored fixture")
+	if args.mode == "live-http" and args.oracle_cache_dir:
+		raise SystemExit("--oracle-cache-dir cannot be combined with --mode live-http because committed writes change the oracle state")
 	if args.inside_container:
 		return run_inside_container(args)
 	return launch_in_sidecar(args)

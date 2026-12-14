@@ -349,6 +349,11 @@ class TestRustOracleDiff(unittest.TestCase):
 		with self.assertRaises(SystemExit):
 			rod.main(["--edge-url", "http://127.0.0.1:18088", "--mode", "live-http"])
 
+	def test_live_http_refuses_oracle_cache(self):
+		with self.assertRaises(SystemExit) as raised:
+			rod.main(["--edge-url", "http://127.0.0.1:18088", "--mode", "live-http", "--allow-writes", "--oracle-cache-dir", "/nonexistent-cache"])
+		self.assertIn("--oracle-cache-dir", str(raised.exception))
+
 	def test_identical_sale_snapshots_pass_even_with_different_voucher_no(self):
 		rust = _sample_sale_snapshot(voucher_no="ACC-SINV-2026-317830", sle_queue="[[10, 26.46000000]]")
 		oracle = _sample_sale_snapshot(voucher_no="ACC-SINV-2026-317831", sle_queue="[[10.0, 26.46]]")

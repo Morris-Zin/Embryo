@@ -29,7 +29,7 @@ use crate::sql_batch::{
 use crate::summary::{
     LinkedReturnEntry, REQUIRED_RIV_TRIGGERS, ReplaySleKey, ZeroPredecessorContext,
     ZeroPredecessorContextSpec, apply_linked_return_fold, average_rate_from_boundary,
-    fetch_zero_predecessor_contexts, get_filter_str, is_empty_filter_value, parse_iso_date,
+    fetch_zero_predecessor_contexts, get_filter_str, has_padded_string_filter, is_empty_filter_value, parse_iso_date,
     value_is_truthy,
 };
 
@@ -345,6 +345,9 @@ pub fn parse_invoice_filters(
     map: &Map<String, Value>,
     require_page: bool,
 ) -> Result<Result<InvoiceFilters, FallbackReason>, EngineError> {
+    if has_padded_string_filter(map) {
+        return Ok(Err(FallbackReason::UnsupportedEndpoint));
+    }
     let group_by = get_filter_str(map, "group_by").unwrap_or_else(|| "Invoice".to_string());
     if group_by != "Invoice" {
         return Ok(Err(FallbackReason::UnsupportedEndpoint));
@@ -817,6 +820,11 @@ pub async fn run_invoice_detail_page(
         Ok(f) => f,
         Err(reason) => return Ok(EngineOutcome::fallback(reason)),
     };
+    if !crate::stock_balance::language_is_english(pool, auth).await? {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "non_english_language".to_owned(),
+        )));
+    }
     let page = filters.invoice_page.unwrap_or(1);
 
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
@@ -858,6 +866,11 @@ pub async fn run_invoice_detail_full(
     if filters.invoice_page.is_some() {
         return run_invoice_detail_page(pool, auth, req, filter_map).await;
     }
+    if !crate::stock_balance::language_is_english(pool, auth).await? {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "non_english_language".to_owned(),
+        )));
+    }
 
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
@@ -896,6 +909,11 @@ pub async fn run_invoice_detail_full_spooled(
     };
     if filters.invoice_page.is_some() {
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+    }
+    if !crate::stock_balance::language_is_english(pool, auth).await? {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "non_english_language".to_owned(),
+        )));
     }
 
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
@@ -1040,16 +1058,13 @@ async fn prepare_invoice_full(
     }
 
     let flags = parse_site_profit_flags_from_pairs(&default_pairs, &single_pairs);
-    let currency = filters.currency.clone().or(company_currency);
+    let currency = company_currency;
     let hide_customer_name =
         supp_master_name == "Supplier Name" && cust_master_name == "Customer Name";
-    let warehouse_scope = filters.warehouse.as_ref().map(|wh| {
-        if wh_scope_rows.is_empty() {
-            vec![wh.clone()]
-        } else {
-            wh_scope_rows
-        }
-    });
+    if filters.warehouse.is_some() && wh_scope_rows.is_empty() {
+        return Ok(Err(FallbackReason::UnknownEdgeCase("warehouse_not_found".to_owned())));
+    }
+    let warehouse_scope = filters.warehouse.as_ref().map(|_| wh_scope_rows);
 
     Ok(Ok(InvoiceFullPrepared {
         flags,
@@ -1372,16 +1387,15 @@ async fn execute_invoice_page_batched(
     }
 
     let flags = parse_site_profit_flags_from_pairs(&default_pairs, &single_pairs);
-    let currency = filters.currency.as_deref().or(company_currency.as_deref());
+    let currency = company_currency.as_deref();
     let hide_customer_name =
         supp_master_name == "Supplier Name" && cust_master_name == "Customer Name";
-    let warehouse_scope = filters.warehouse.as_ref().map(|wh| {
-        if wh_scope_rows.is_empty() {
-            vec![wh.clone()]
-        } else {
-            wh_scope_rows
-        }
-    });
+    if filters.warehouse.is_some() && wh_scope_rows.is_empty() {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "warehouse_not_found".to_owned(),
+        )));
+    }
+    let warehouse_scope = filters.warehouse.as_ref().map(|_| wh_scope_rows);
 
     // Scan phase-1 invoices day-by-day descending starting with our pre-fetched `first_day_batch`!
     let mut skip = (page - 1).saturating_mul(INVOICE_PAGE_SIZE);
@@ -3201,6 +3215,27 @@ mod tests {
             currency: Some("USD".to_string()),
             empty_total: false,
         }
+    }
+
+    #[test]
+    fn padded_filter_values_fall_back_instead_of_trimming() {
+        let filters = serde_json::json!({
+            "company": "K",
+            "from_date": "2026-12-01",
+            "to_date": "2026-12-14",
+            "customer": " CUST",
+        });
+        match parse_invoice_filters(filters.as_object().unwrap(), false).unwrap() {
+            Err(FallbackReason::UnsupportedEndpoint) => {}
+            other => panic!("padded customer must fall back, got {other:?}"),
+        }
+        let clean = serde_json::json!({
+            "company": "K",
+            "from_date": "2026-12-01",
+            "to_date": "2026-12-14",
+            "customer": "CUST",
+        });
+        assert!(parse_invoice_filters(clean.as_object().unwrap(), false).unwrap().is_ok());
     }
 
     #[test]

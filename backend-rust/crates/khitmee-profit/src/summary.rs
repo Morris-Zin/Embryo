@@ -225,6 +225,10 @@ pub fn value_is_truthy(val: Option<&Value>) -> bool {
     }
 }
 
+pub fn has_padded_string_filter(map: &Map<String, Value>) -> bool {
+    map.values().any(|value| matches!(value, Value::String(s) if s.trim() != s))
+}
+
 pub fn get_filter_str(map: &Map<String, Value>, key: &str) -> Option<String> {
     map.get(key).and_then(|v| match v {
         Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
@@ -237,6 +241,9 @@ pub fn get_filter_str(map: &Map<String, Value>, key: &str) -> Option<String> {
 pub fn parse_summary_filters(
     map: &Map<String, Value>,
 ) -> Result<Result<SummaryFilters, FallbackReason>, EngineError> {
+    if has_padded_string_filter(map) {
+        return Ok(Err(FallbackReason::UnsupportedEndpoint));
+    }
     let group_by_raw = get_filter_str(map, "group_by").unwrap_or_default();
     let Some(group_by) = SummaryGroupBy::from_str(&group_by_raw) else {
         return Ok(Err(FallbackReason::UnsupportedEndpoint));
@@ -974,6 +981,11 @@ pub async fn run_summary_report(
         Ok(f) => f,
         Err(reason) => return Ok(EngineOutcome::fallback(reason)),
     };
+    if !crate::stock_balance::language_is_english(pool, auth).await? {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "non_english_language".to_owned(),
+        )));
+    }
 
     // 1. Authorization & fail-closed permission check (0 RTT for Admin, 1 batched RTT otherwise).
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
@@ -1441,13 +1453,12 @@ async fn execute_summary_batched(
         return Ok(EngineOutcome::fallback(FallbackReason::SetBReplayRequired));
     }
 
-    let warehouse_scope = filters.warehouse.as_ref().map(|wh| {
-        if wh_scope_rows.is_empty() {
-            vec![wh.clone()]
-        } else {
-            wh_scope_rows
-        }
-    });
+    if filters.warehouse.is_some() && wh_scope_rows.is_empty() {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "warehouse_not_found".to_owned(),
+        )));
+    }
+    let warehouse_scope = filters.warehouse.as_ref().map(|_| wh_scope_rows);
 
     // Gate 7: Replay ONLY visible Set B candidates (0 extra SQL RTTs when all candidates are
     //         excluded unlinked returns under `include_returned_invoices=0`!).
@@ -1513,7 +1524,7 @@ async fn execute_summary_batched(
         ));
     }
 
-    let currency = filters.currency.as_deref().or(company_currency.as_deref());
+    let currency = company_currency.as_deref();
     let columns = summary_columns(filters.group_by);
     let result = format_summary_group_slice(
         &aggregation.groups,

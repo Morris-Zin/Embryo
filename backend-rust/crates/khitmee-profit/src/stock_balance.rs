@@ -465,7 +465,7 @@ async fn load_numeric_settings_on_conn(
     }))
 }
 
-async fn language_is_english(pool: &Pool<MySql>, auth: &AuthContext) -> Result<bool, EngineError> {
+pub(crate) async fn language_is_english(pool: &Pool<MySql>, auth: &AuthContext) -> Result<bool, EngineError> {
     let user_language: Option<String> = sqlx::query_scalar("SELECT `language` FROM `tabUser` WHERE `name` = ? LIMIT 1")
         .bind(&auth.user)
         .fetch_optional(pool)
