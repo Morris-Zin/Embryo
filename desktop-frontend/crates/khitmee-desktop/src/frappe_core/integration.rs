@@ -418,7 +418,12 @@ pub(crate) fn route_doctype(route: &Route) -> Option<&str> {
         | Route::Calendar { doctype }
         | Route::ListReport { doctype, .. }
         | Route::Print { doctype, .. } => Some(doctype.as_str()),
-        Route::Home { .. } | Route::Report { .. } | Route::Page { .. } | Route::Counter(_) | Route::Login => None,
+        Route::Home { .. }
+        | Route::Report { .. }
+        | Route::NamedDashboard { .. }
+        | Route::Page { .. }
+        | Route::Counter(_)
+        | Route::Login => None,
     }
 }
 
@@ -503,9 +508,18 @@ pub(crate) fn route_for_screen(
         10 => Route::Report {
             name: report_route_name(&desk.report.state().report_name),
         },
-        11 => Route::Dashboard {
-            doctype: active_doctype(),
-        },
+        11 => {
+            if desk.views.dashboard.named_dashboard && !desk.views.dashboard.dashboard_name.is_empty()
+            {
+                Route::NamedDashboard {
+                    name: desk.views.dashboard.dashboard_name.clone(),
+                }
+            } else {
+                Route::Dashboard {
+                    doctype: active_doctype(),
+                }
+            }
+        }
         12 => Route::Kanban {
             doctype: active_doctype(),
             board: desk.views.kanban.active_board_name.clone(),
@@ -552,6 +566,9 @@ fn normalize_route(route: Route, state: &PilotState, desk: &FullDeskControllers)
         },
         Route::Dashboard { doctype } => Route::Dashboard {
             doctype: contextual_route_doctype(11, &doctype, state),
+        },
+        Route::NamedDashboard { name } => Route::NamedDashboard {
+            name: name.trim().to_owned(),
         },
         Route::Kanban { doctype, board } => Route::Kanban {
             doctype: contextual_route_doctype(12, &doctype, state),
@@ -828,7 +845,11 @@ fn restore_route_context(
                 sync_report_to_ui(app, desk);
             }
         }
-        Route::Dashboard { .. } | Route::Kanban { .. } | Route::Calendar { .. } | Route::Print { .. } => {
+        Route::Dashboard { .. }
+        | Route::NamedDashboard { .. }
+        | Route::Kanban { .. }
+        | Route::Calendar { .. }
+        | Route::Print { .. } => {
             load_view_route(app, state, desk, route);
         }
         Route::Counter(_) | Route::Page { .. } | Route::Login => {}
@@ -1155,6 +1176,17 @@ fn set_active_view_loading(views: &mut FrappeViewsController, loading: bool) {
 }
 
 fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, route: &Route) {
+    if let Route::NamedDashboard { name } = route {
+        let name = name.clone();
+        desk.views.active_view = FrappeViewMode::Dashboard;
+        desk.views.dashboard.named_dashboard = true;
+        desk.views.dashboard.dashboard_name = name.clone();
+        desk.views.error_dialog.clear();
+        queue_view_work(app, state, desk, move |views, client| {
+            let _ = views.open_named_dashboard(&name, Some(client));
+        });
+        return;
+    }
     let (doctype, mode) = match route {
         Route::Dashboard { doctype } => (doctype, FrappeViewMode::Dashboard),
         Route::Kanban { doctype, board } => {
@@ -2879,6 +2911,8 @@ pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     let v = &desk.views;
     app.set_frappe_doctype_title(v.active_doctype.clone().into());
     app.set_frappe_active_view(v.active_view.as_str().into());
+    app.set_dashboard_is_named(v.dashboard.named_dashboard);
+    app.set_dashboard_title(v.dashboard.display_title().into());
     app.set_dashboard_status_message(v.dashboard.status_message.clone().into());
     app.set_dashboard_loading(v.dashboard.loading);
     app.set_dashboard_number_cards(slint_model(
@@ -3128,7 +3162,14 @@ pub fn dispatch_navigation_target(
             navigate_and_load(app, state, desk, Route::Report { name: report_name });
         }
         WorkspaceNavigationTarget::Dashboard { dashboard_name } => {
-            navigate_view_route(app, state, desk, Route::Dashboard { doctype: dashboard_name });
+            navigate_view_route(
+                app,
+                state,
+                desk,
+                Route::NamedDashboard {
+                    name: dashboard_name,
+                },
+            );
         }
         WorkspaceNavigationTarget::Page { page_name } => {
             let route = Route::parse(&page_name)
@@ -5214,6 +5255,36 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if desk.views.dashboard.named_dashboard {
+                let name = desk.views.dashboard.dashboard_name.clone();
+                match index {
+                    0 if !name.is_empty() => load_desk_route(
+                        &app,
+                        &mut state,
+                        &mut desk,
+                        Route::Form {
+                            doctype: "Dashboard".into(),
+                            name,
+                        },
+                        true,
+                    ),
+                    1 => load_desk_route(
+                        &app,
+                        &mut state,
+                        &mut desk,
+                        Route::NewForm {
+                            doctype: "Dashboard".into(),
+                        },
+                        true,
+                    ),
+                    2 if !name.is_empty() => {
+                        desk.views.dashboard.chart_choices.clear();
+                        load_view_route(&app, &mut state, &mut desk, &Route::NamedDashboard { name });
+                    }
+                    _ => {}
+                }
+                return;
+            }
             let doctype = desk.views.active_doctype.clone();
             match index {
                 0 => open_filtered_list(&app, &mut state, &mut desk, "Dashboard Chart",

@@ -51,6 +51,9 @@ pub enum Route {
     Dashboard {
         doctype: String,
     },
+    NamedDashboard {
+        name: String,
+    },
     Kanban {
         doctype: String,
         board: String,
@@ -165,7 +168,11 @@ impl RouteTables {
                 | Route::Calendar { doctype }
                 | Route::Print { doctype, .. } => tables.insert_doctype(doctype.clone()),
                 Route::Page { page } => tables.insert_page(page.clone()),
-                Route::Home { .. } | Route::Report { .. } | Route::Counter(_) | Route::Login => {}
+                Route::Home { .. }
+                | Route::Report { .. }
+                | Route::NamedDashboard { .. }
+                | Route::Counter(_)
+                | Route::Login => {}
             }
         }
         tables
@@ -354,7 +361,7 @@ impl Route {
             Self::Form { .. } | Self::NewForm { .. } => 6,
             Self::Tree { .. } => 7,
             Self::Report { .. } | Self::ListReport { .. } => 10,
-            Self::Dashboard { .. } => 11,
+            Self::Dashboard { .. } | Self::NamedDashboard { .. } => 11,
             Self::Kanban { .. } => 12,
             Self::Calendar { .. } => 13,
             Self::Print { .. } => 14,
@@ -457,6 +464,10 @@ impl Route {
                 "/app/{}/view/dashboard",
                 encode_path_segment(&frappe_router_slug(doctype))
             )),
+            Self::NamedDashboard { name } => Some(format!(
+                "/app/dashboard-view/{}",
+                encode_path_segment(name)
+            )),
             Self::Kanban { doctype, board } if board.is_empty() => Some(format!(
                 "/app/{}/view/kanban",
                 encode_path_segment(&frappe_router_slug(doctype))
@@ -530,6 +541,17 @@ impl Route {
             });
         }
 
+        if segments[0] == "dashboard-view" {
+            if segments.len() >= 2 {
+                return Ok(Self::NamedDashboard {
+                    name: segments[1..].join("/"),
+                });
+            }
+            return Ok(Self::List {
+                doctype: "Dashboard".to_owned(),
+            });
+        }
+
         if segments[0] == "print" && segments.len() >= 3 {
             let doctype = tables.resolve_doctype(&segments[1].to_lowercase());
             return Ok(Self::Print {
@@ -551,6 +573,15 @@ impl Route {
             segments.remove(0);
         }
         let first_slug = segments[0].to_lowercase();
+        if segments.len() >= 3
+            && !tables.knows_doctype(&first_slug)
+            && tables.shell_slugs.contains(&first_slug)
+            && segments[1] == "dashboard-view"
+        {
+            return Ok(Self::NamedDashboard {
+                name: segments[2..].join("/"),
+            });
+        }
         // Desk may prefix a tree or report-builder route with its sidebar shell.
         // A DocType slug in that position still opens a document.
         if let [_, doctype, view, mode] = segments.as_slice() {
@@ -640,6 +671,13 @@ impl Route {
             Self::Tree { doctype } => format!("{doctype} Tree"),
             Self::Report { name } => name.clone(),
             Self::Dashboard { doctype } => format!("{doctype} Dashboard"),
+            Self::NamedDashboard { name } => {
+                if name.to_ascii_lowercase().contains("dashboard") {
+                    name.clone()
+                } else {
+                    format!("{name} Dashboard")
+                }
+            }
             Self::Kanban { doctype, board } if board.is_empty() => format!("{doctype} Kanban"),
             Self::Kanban { doctype, board } => format!("{doctype} / {board}"),
             Self::Calendar { doctype } => format!("{doctype} Calendar"),
@@ -665,6 +703,7 @@ impl Route {
             Self::Form { name, doctype } if name.is_empty() => doctype.clone(),
             Self::Form { name, .. } => name.clone(),
             Self::Dashboard { doctype } => format!("{doctype} / Dashboard"),
+            Self::NamedDashboard { name } => format!("Dashboard / {name}"),
             Self::Tree { .. } | Self::Report { .. } | Self::ListReport { .. } => String::new(),
             Self::Kanban { board, .. } if !board.is_empty() => board.clone(),
             Self::Print { name, .. } if !name.is_empty() => format!("{name} / Print"),
@@ -1253,6 +1292,31 @@ mod tests {
     fn dashboard_breadcrumb_keeps_the_doctype_as_a_separate_crumb() {
         let route = Route::Dashboard { doctype: "Stock Ledger Entry".into() };
         assert_eq!(route.breadcrumb(), "Stock Ledger Entry / Dashboard");
+    }
+
+    #[test]
+    fn named_dashboard_routes_roundtrip_separately_from_doctype_dashboards() {
+        let mut tables = RouteTables::new();
+        tables.extend_from_boot(&serde_json::json!({
+            "user": { "can_read": ["Item"] },
+            "module_sidebars": { "Selling": {}, "Stock": {} },
+        }));
+        let named = Route::NamedDashboard {
+            name: "Selling".into(),
+        };
+        assert_eq!(named.desk_path().as_deref(), Some("/app/dashboard-view/Selling"));
+        assert_eq!(named.breadcrumb(), "Dashboard / Selling");
+        assert_eq!(named.page_title(), "Selling Dashboard");
+        assert_eq!(Route::parse_with_tables("/app/dashboard-view/Selling", &tables), Ok(named.clone()));
+        assert_eq!(Route::parse_with_tables("/app/selling/dashboard-view/Selling", &tables), Ok(named));
+        assert_eq!(
+            Route::parse_with_tables("/app/dashboard-view", &tables),
+            Ok(Route::List { doctype: "Dashboard".into() })
+        );
+        assert_eq!(
+            Route::parse_with_tables("/app/item/view/dashboard", &tables),
+            Ok(Route::Dashboard { doctype: "Item".into() })
+        );
     }
 
     #[test]

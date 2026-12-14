@@ -586,7 +586,7 @@ fn follow(
         "Workspace" => Route::Home { workspace: name },
         "DocType" => Route::List { doctype: name },
         "Report" => Route::Report { name },
-        "Dashboard" => Route::Dashboard { doctype: name },
+        "Dashboard" => Route::NamedDashboard { name },
         "Page" => resolve_desk_path(&format!("/app/{name}"), state, desk)
             .unwrap_or(Route::Page { page: name }),
         "URL" => {
@@ -759,6 +759,76 @@ mod tests {
             let workspace_rows = app.get_desk_sidebar_rows();
             assert!(!std::ptr::eq(list_rows.as_any(), workspace_rows.as_any()));
             assert_eq!(workspace_rows.row_data(0).unwrap().label.as_str(), "Home");
+        });
+    }
+
+    #[test]
+    fn clicking_sidebar_dashboard_link_opens_named_dashboard_instead_of_doctype_dashboard() {
+        use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
+
+        run_ui(|events| {
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                "POST /api/method/frappe.desk.doctype.dashboard.dashboard.get_permitted_cards" => {
+                    DeskReply::json(json!({"message": [{"card": "Annual Sales"}]}))
+                }
+                "POST /api/method/frappe.desk.doctype.dashboard.dashboard.get_permitted_charts" => {
+                    DeskReply::json(json!({"message": []}))
+                }
+                route if route.starts_with("GET /api/method/frappe.desk.reportview.get_list")
+                    && route.contains("Number") =>
+                {
+                    DeskReply::json(json!({"message": [{
+                        "name": "Annual Sales",
+                        "label": "Annual Sales",
+                        "document_type": "Sales Invoice",
+                        "function": "Count",
+                        "filters_json": "[]"
+                    }]}))
+                }
+                "POST /api/method/frappe.desk.doctype.number_card.number_card.get_result" => {
+                    DeskReply::json(json!({"message": 42}))
+                }
+                _ => DeskReply::json(json!({"message": {}})),
+            });
+            let fixture = DeskFixture::signed_in(
+                &server.url,
+                Route::Home { workspace: "Selling".into() },
+            );
+            let app = &fixture.app;
+            let mut boot = boot();
+            boot["canonical_shell"]["Dashboard"] = json!({"Selling": "Selling"});
+            boot["module_sidebars"]["Selling"]["items"] = json!([
+                {"type": "Link", "label": "Dashboard", "link_type": "Dashboard", "link_to": "Selling"},
+                {"type": "Link", "label": "Sales Invoice", "link_type": "DocType", "link_to": "Sales Invoice"}
+            ]);
+            {
+                let mut desk = fixture.desk.borrow_mut();
+                desk.sidebar.install(Some(&boot), &SidebarAssets::default());
+                desk.sidebar.project(app, &desk);
+            }
+            app.invoke_desk_sidebar_row_selected(0, false);
+            events.until("named dashboard loaded", || {
+                !fixture.desk.borrow().views.dashboard.loading
+                    && fixture.desk.borrow().views.dashboard.number_cards.len() == 1
+            });
+            let desk = fixture.desk.borrow();
+            assert_eq!(
+                desk.router.current(),
+                &Route::NamedDashboard { name: "Selling".into() }
+            );
+            assert!(desk.views.dashboard.named_dashboard);
+            assert_eq!(desk.views.dashboard.dashboard_name, "Selling");
+            assert_eq!(desk.views.dashboard.number_cards[0].label, "Annual Sales");
+            assert_eq!(desk.views.dashboard.number_cards[0].value, "42");
+            assert!(app.get_dashboard_is_named());
+            assert_eq!(app.get_dashboard_title(), "Selling Dashboard");
+            let requests = server.requests.lock().unwrap();
+            assert!(requests.iter().any(|req| {
+                req.route.ends_with(".get_permitted_cards")
+                    && serde_json::from_str::<Value>(&req.body).ok().as_ref()
+                        == Some(&json!({"dashboard_name": "Selling"}))
+            }));
+            assert!(requests.iter().all(|req| !req.route.contains("document_type%22%3A%22Selling")));
         });
     }
 }

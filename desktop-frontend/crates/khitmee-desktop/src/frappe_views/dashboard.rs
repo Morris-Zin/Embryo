@@ -67,6 +67,10 @@ pub struct ChartTimeSettings {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DashboardViewState {
     pub doctype: String,
+    #[serde(default)]
+    pub dashboard_name: String,
+    #[serde(default)]
+    pub named_dashboard: bool,
     pub number_cards: Vec<NumberCardViewModel>,
     pub chart_cards: Vec<ChartCardViewModel>,
     pub chart_choices: std::collections::HashMap<String, ChartTimeSettings>,
@@ -168,11 +172,49 @@ pub fn merged_filters(doc: &Value, context: &DynamicContext) -> Value {
             .and_then(Value::as_str)
             .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
     };
-    let mut filters = match parse("filters_json") {
+    let static_filters = parse("filters_json");
+    let dynamic_filters = parse("dynamic_filters_json");
+    let has_dynamic_object = matches!(&dynamic_filters, Some(Value::Object(map)) if !map.is_empty());
+    if matches!(static_filters, Some(Value::Object(_))) || has_dynamic_object {
+        let mut map = match static_filters {
+            Some(Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        };
+        match dynamic_filters {
+            Some(Value::Object(dynamic)) => {
+                for (key, expr) in dynamic {
+                    if let Some(value) = expr
+                        .as_str()
+                        .and_then(|expression| context.evaluate(expression))
+                    {
+                        map.insert(key, value);
+                    }
+                }
+            }
+            Some(Value::Array(dynamic)) => {
+                for filter in dynamic.into_iter().filter_map(|item| match item {
+                    Value::Array(parts) => Some(parts),
+                    _ => None,
+                }) {
+                    if let (Some(key), Some(expr)) = (
+                        filter.get(1).and_then(Value::as_str),
+                        filter.get(3).and_then(Value::as_str),
+                    ) {
+                        if let Some(value) = context.evaluate(expr) {
+                            map.insert(key.to_owned(), value);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        return Value::Object(map);
+    }
+    let mut filters = match static_filters {
         Some(Value::Array(items)) => items,
         _ => Vec::new(),
     };
-    if let Some(Value::Array(dynamic)) = parse("dynamic_filters_json") {
+    if let Some(Value::Array(dynamic)) = dynamic_filters {
         for mut filter in dynamic.into_iter().filter_map(|item| match item {
             Value::Array(parts) => Some(parts),
             _ => None,
@@ -192,6 +234,21 @@ pub fn merged_filters(doc: &Value, context: &DynamicContext) -> Value {
 }
 
 impl DashboardViewState {
+    pub fn display_title(&self) -> String {
+        let name = if self.named_dashboard {
+            self.dashboard_name.as_str()
+        } else {
+            self.doctype.as_str()
+        };
+        if name.is_empty() {
+            "Dashboard".to_owned()
+        } else if self.named_dashboard && name.to_ascii_lowercase().contains("dashboard") {
+            name.to_owned()
+        } else {
+            format!("{name} Dashboard")
+        }
+    }
+
     pub fn load_from_erp(
         client: &ErpClient,
         doctype: &str,
@@ -207,25 +264,101 @@ impl DashboardViewState {
         });
         let card_docs = card_docs.map_err(|err| failed("number cards", err.to_string()))?;
         let chart_docs = chart_docs.map_err(|err| failed("dashboard charts", err.to_string()))?;
-        let mut state = Self {
+        let state = Self {
             doctype: doctype.to_owned(),
             chart_choices,
             ..Self::default()
         };
+        Self::populate_from_docs(client, state, card_docs, chart_docs)
+    }
+
+    pub fn load_named_from_erp(
+        client: &ErpClient,
+        dashboard_name: &str,
+        chart_choices: std::collections::HashMap<String, ChartTimeSettings>,
+    ) -> Result<Self, String> {
+        let failed = |what: &str, err: String| {
+            tidy_error(&format!(
+                "Failed to load {what} for dashboard {dashboard_name}: {err}"
+            ))
+        };
+        let (card_names, chart_names) = std::thread::scope(|scope| {
+            let charts =
+                scope.spawn(|| retry_when_busy(|| client.dashboard_permitted_charts(dashboard_name)));
+            let cards = retry_when_busy(|| client.dashboard_permitted_cards(dashboard_name));
+            (cards, charts.join().expect("permitted dashboard charts request"))
+        });
+        let card_names = card_names.map_err(|err| failed("permitted cards", err.to_string()))?;
+        let chart_names = chart_names.map_err(|err| failed("permitted charts", err.to_string()))?;
+        let (card_docs, chart_docs) = std::thread::scope(|scope| {
+            let charts =
+                scope.spawn(|| retry_when_busy(|| client.dashboard_chart_docs_by_names(&chart_names)));
+            let cards = retry_when_busy(|| client.number_cards_by_names(&card_names));
+            (cards, charts.join().expect("named dashboard chart docs request"))
+        });
+        let card_docs = card_docs.map_err(|err| failed("number cards", err.to_string()))?;
+        let chart_docs = chart_docs.map_err(|err| failed("dashboard charts", err.to_string()))?;
+        let state = Self {
+            dashboard_name: dashboard_name.to_owned(),
+            named_dashboard: true,
+            chart_choices,
+            ..Self::default()
+        };
+        Self::populate_from_docs(client, state, card_docs, chart_docs)
+    }
+
+    fn populate_from_docs(
+        client: &ErpClient,
+        mut state: Self,
+        card_docs: Vec<NumberCardMeta>,
+        chart_docs: Vec<Value>,
+    ) -> Result<Self, String> {
         if card_docs.is_empty() && chart_docs.is_empty() {
             return Ok(state);
         }
-        // The boot page is only needed when something filters dynamically.
         let dynamic = card_docs
             .iter()
             .map(|card| &card.raw)
             .chain(&chart_docs)
             .any(|doc| !text(doc, "dynamic_filters_json").is_empty());
-        let (defaults, context, meta) = std::thread::scope(|scope| {
+        let mut doctypes = std::collections::BTreeSet::new();
+        if !state.named_dashboard && !state.doctype.is_empty() {
+            doctypes.insert(state.doctype.clone());
+        }
+        for card in &card_docs {
+            if !card.document_type.is_empty() {
+                doctypes.insert(card.document_type.clone());
+            }
+        }
+        for chart in &chart_docs {
+            let dt = text(chart, "document_type");
+            if !dt.is_empty() {
+                doctypes.insert(dt.to_owned());
+            }
+        }
+        let doctypes: Vec<String> = doctypes.into_iter().collect();
+        let (defaults, context, metas) = std::thread::scope(|scope| {
             let defaults = scope.spawn(|| client.system_defaults());
-            let context = scope.spawn(|| if dynamic { DynamicContext::load(client) } else { DynamicContext::default() });
-            let meta = retry_when_busy(|| client.doctype_metadata(doctype)).unwrap_or(Value::Null);
-            (defaults.join().expect("system defaults request"), context.join().expect("Desk boot request"), meta)
+            let context = scope.spawn(|| {
+                if dynamic {
+                    DynamicContext::load(client)
+                } else {
+                    DynamicContext::default()
+                }
+            });
+            let metas = concurrent_in_order(&doctypes, |dt| {
+                (
+                    dt.clone(),
+                    retry_when_busy(|| client.doctype_metadata(dt)).unwrap_or(Value::Null),
+                )
+            })
+            .into_iter()
+            .collect::<std::collections::HashMap<String, Value>>();
+            (
+                defaults.join().expect("system defaults request"),
+                context.join().expect("Desk boot request"),
+                metas,
+            )
         });
 
         let card_results = concurrent_in_order(&card_docs, |card| {
@@ -251,25 +384,41 @@ impl DashboardViewState {
             let name = text(chart, "name");
             let filters = merged_filters(chart, &context);
             let choice = chart_choices.get(name);
-            let interval = choice.map(|choice| choice.interval.as_str())
+            let interval = choice
+                .map(|choice| choice.interval.as_str())
                 .filter(|interval| !interval.is_empty());
-            let timespan = choice.map(|choice| choice.timespan.as_str())
+            let timespan = choice
+                .map(|choice| choice.timespan.as_str())
                 .filter(|timespan| !timespan.is_empty());
             let range = choice.and_then(|choice| choice.date_range.as_ref());
-            let request_timespan = timespan.filter(|span| *span != CUSTOM_DATE_RANGE || range.is_some());
+            let request_timespan =
+                timespan.filter(|span| *span != CUSTOM_DATE_RANGE || range.is_some());
             retry_when_busy(|| {
-                client.dashboard_chart_get_raw(name, Some(&filters), true, interval, request_timespan,
-                    range.map(|(start, _)| start.as_str()), range.map(|(_, end)| end.as_str()))
+                client.dashboard_chart_get_raw(
+                    name,
+                    Some(&filters),
+                    true,
+                    interval,
+                    request_timespan,
+                    range.map(|(start, _)| start.as_str()),
+                    range.map(|(_, end)| end.as_str()),
+                )
             })
             .map(|payload| parse_dashboard_chart_response(name, text(chart, "type"), &payload))
         });
 
-        for (index, (card, (filters, result, percentage))) in card_docs.iter().zip(card_results).enumerate() {
-            let currency = is_currency_field(
-                &meta,
-                doctype,
-                text(&card.raw, "aggregate_function_based_on"),
-            );
+        for (index, (card, (filters, result, percentage))) in
+            card_docs.iter().zip(card_results).enumerate()
+        {
+            let dt = if card.document_type.is_empty() {
+                state.doctype.as_str()
+            } else {
+                card.document_type.as_str()
+            };
+            let currency = !text(&card.raw, "currency").is_empty()
+                || metas.get(dt).is_some_and(|meta| {
+                    is_currency_field(meta, dt, text(&card.raw, "aggregate_function_based_on"))
+                });
             let mut vm = build_number_card_vm(card, result, currency, percentage, &defaults);
             vm.accent_index = (index % 6) as i32;
             vm.filters = filters;
@@ -279,15 +428,28 @@ impl DashboardViewState {
         for (chart, data) in chart_docs.iter().zip(chart_results) {
             let name = text(chart, "name");
             let choice = state.chart_choices.get(name);
-            let interval = choice.map(|choice| choice.interval.as_str())
+            let interval = choice
+                .map(|choice| choice.interval.as_str())
                 .filter(|interval| !interval.is_empty());
-            let timespan = choice.map(|choice| choice.timespan.as_str())
+            let timespan = choice
+                .map(|choice| choice.timespan.as_str())
                 .filter(|timespan| !timespan.is_empty());
             let range = choice.and_then(|choice| choice.date_range.as_ref());
-            let currency = is_currency_field(&meta, doctype, text(chart, "value_based_on"));
+            let dt = {
+                let raw = text(chart, "document_type");
+                if raw.is_empty() { state.doctype.as_str() } else { raw }
+            };
+            let currency = !text(chart, "currency").is_empty()
+                || metas
+                    .get(dt)
+                    .is_some_and(|meta| is_currency_field(meta, dt, text(chart, "value_based_on")));
             let mut vm = build_chart_card_vm(chart, data.as_ref().ok(), currency, &defaults);
-            if let Some(value) = timespan { vm.timespan = value.to_owned(); }
-            if let Some(value) = interval { vm.interval = value.to_owned(); }
+            if let Some(value) = timespan {
+                vm.timespan = value.to_owned();
+            }
+            if let Some(value) = interval {
+                vm.interval = value.to_owned();
+            }
             if let Some((start, end)) = range {
                 vm.from_date = start.clone();
                 vm.to_date = end.clone();
@@ -303,6 +465,15 @@ impl DashboardViewState {
     pub fn failed(doctype: &str, message: &str) -> Self {
         Self {
             doctype: doctype.to_owned(),
+            status_message: message.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    pub fn failed_named(dashboard_name: &str, message: &str) -> Self {
+        Self {
+            dashboard_name: dashboard_name.to_owned(),
+            named_dashboard: true,
             status_message: message.to_owned(),
             ..Self::default()
         }
@@ -754,6 +925,24 @@ mod tests {
                 ["Sales Invoice", "company", "=", ""],
                 ["Sales Invoice", "posting_date", "Between", ["2026-01-01", "2026-12-31"]],
             ])
+        );
+
+        let report_chart = json!({
+            "filters_json": r#"{"periodicity":"Yearly"}"#,
+            "dynamic_filters_json": r#"{"company":"frappe.defaults.get_user_default(\"Company\")"}"#,
+        });
+        assert_eq!(
+            merged_filters(&report_chart, &context),
+            json!({"periodicity": "Yearly", "company": ""})
+        );
+
+        let doctype_with_empty_dynamic_object = json!({
+            "filters_json": "[]",
+            "dynamic_filters_json": "{}",
+        });
+        assert_eq!(
+            merged_filters(&doctype_with_empty_dynamic_object, &context),
+            json!([])
         );
     }
 }

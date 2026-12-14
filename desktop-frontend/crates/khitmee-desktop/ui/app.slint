@@ -471,6 +471,8 @@ export component AppWindow inherits Window {
 
     // Shard 4: View Switcher, Dashboard, Kanban, Calendar, Print Preview
     in property <string> frappe-active-view: "list";
+    in property <bool> dashboard-is-named: false;
+    in property <string> dashboard-title: "";
     in property <[FrappeNumberCard]> dashboard-number-cards: [];
     in property <[FrappeChartCard]> dashboard-chart-cards: [];
     in property <string> dashboard-status-message: "";
@@ -1322,6 +1324,8 @@ export component AppWindow inherits Window {
         embedded: true;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
+        named-dashboard: root.dashboard-is-named;
+        dashboard-title: root.dashboard-title;
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         number-cards: root.dashboard-number-cards;

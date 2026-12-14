@@ -183,6 +183,36 @@ impl FrappeViewsController {
         Ok(view.screen_id())
     }
 
+    pub fn open_named_dashboard(
+        &mut self,
+        dashboard_name: &str,
+        client: Option<&ErpClient>,
+    ) -> Result<i32, String> {
+        self.active_view = FrappeViewMode::Dashboard;
+        let choices = if self.dashboard.named_dashboard && self.dashboard.dashboard_name == dashboard_name {
+            self.dashboard.chart_choices.clone()
+        } else {
+            Default::default()
+        };
+        if let Some(client) = client {
+            match DashboardViewState::load_named_from_erp(client, dashboard_name, choices) {
+                Ok(dashboard) => self.dashboard = dashboard,
+                Err(message) => {
+                    self.dashboard = DashboardViewState::failed_named(dashboard_name, &message);
+                    return Err(message);
+                }
+            }
+        } else {
+            self.dashboard = DashboardViewState {
+                dashboard_name: dashboard_name.to_owned(),
+                named_dashboard: true,
+                chart_choices: choices,
+                ..DashboardViewState::default()
+            };
+        }
+        Ok(FrappeViewMode::Dashboard.screen_id())
+    }
+
     pub fn open_print_preview(
         &mut self,
         doctype: &str,
