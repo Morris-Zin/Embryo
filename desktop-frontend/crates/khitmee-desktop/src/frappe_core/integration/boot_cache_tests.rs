@@ -102,3 +102,17 @@ fn boot_restore_latency_receipt() {
         }
     }
 }
+
+#[test]
+fn revalidated_boot_survives_form_round_row_wise_tax_overlay() {
+    let stale = json!({"user": {"name": USER}, "sysdefaults": {"currency": "MMK"}});
+    let mut current = stale.clone();
+    current["sysdefaults"]["round_row_wise_tax"] = json!(1);
+    assert!(boot_matches_ignoring_form_overlay(&current, &stale));
+    let fresh = json!({"user": {"name": USER}, "sysdefaults": {"currency": "USD"}});
+    let installed = carry_form_overlay(&current, fresh);
+    assert_eq!(installed["sysdefaults"]["currency"], "USD");
+    assert_eq!(installed["sysdefaults"]["round_row_wise_tax"], json!(1));
+    let replaced = json!({"user": {"name": "other@example.com"}, "sysdefaults": {"currency": "MMK"}});
+    assert!(!boot_matches_ignoring_form_overlay(&replaced, &stale));
+}

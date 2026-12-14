@@ -264,6 +264,28 @@ impl AuthenticatedSession {
     }
 }
 
+fn without_form_overlay(boot: &serde_json::Value) -> serde_json::Value {
+    let mut boot = boot.clone();
+    if let Some(sysdefaults) = boot.get_mut("sysdefaults").and_then(serde_json::Value::as_object_mut) {
+        sysdefaults.remove("round_row_wise_tax");
+    }
+    boot
+}
+
+fn boot_matches_ignoring_form_overlay(current: &serde_json::Value, stale: &serde_json::Value) -> bool {
+    current == stale || without_form_overlay(current) == without_form_overlay(stale)
+}
+
+fn carry_form_overlay(current: &serde_json::Value, mut fresh: serde_json::Value) -> serde_json::Value {
+    let Some(overlay) = current.get("sysdefaults").and_then(|sysdefaults| sysdefaults.get("round_row_wise_tax")).cloned() else {
+        return fresh;
+    };
+    if let Some(sysdefaults) = fresh.get_mut("sysdefaults").and_then(serde_json::Value::as_object_mut) {
+        sysdefaults.entry("round_row_wise_tax").or_insert(overlay);
+    }
+    fresh
+}
+
 fn revalidate_boot(app: &AppWindow, client: ErpClient, stale: serde_json::Value) {
     crate::runtime::spawn_erp_background(app.as_weak(), move || {
         let fresh = super::route_cache::fetch_boot(&client, super::route_cache::boot_path(&client));
@@ -276,9 +298,11 @@ fn revalidate_boot(app: &AppWindow, client: ErpClient, stale: serde_json::Value)
             let same_session = state.erp_client.as_ref().is_some_and(|current| {
                 current.base_url() == client.base_url() && current.username() == client.username()
             });
-            if !same_session || state.frappe_boot.as_ref() != Some(&stale) {
+            let Some(current) = state.frappe_boot.as_ref() else { return };
+            if !same_session || !boot_matches_ignoring_form_overlay(current, &stale) {
                 return;
             }
+            let fresh = carry_form_overlay(current, fresh);
             state.frappe_boot = Some(fresh);
         }
         let _ = start_sidebar_async(&app, &desk);
