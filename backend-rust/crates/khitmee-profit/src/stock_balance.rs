@@ -99,6 +99,7 @@ struct SleEntry {
     warehouse: String,
     posting_date: NaiveDate,
     posting_datetime: Option<NaiveDateTime>,
+    creation: Option<NaiveDateTime>,
     actual_qty: f64,
     valuation_rate: f64,
     company: String,
@@ -280,6 +281,49 @@ impl BalanceMap {
         self.rows.push(BalanceRow::zero_from_entry(entry, currency));
         self.index.insert(key, idx);
         idx
+    }
+}
+
+type ScanPosition = (Option<NaiveDateTime>, Option<NaiveDateTime>);
+
+#[derive(Default)]
+struct FirstSeenTieDetector {
+    seen_keys: HashMap<String, HashSet<String>>,
+    first_keys_by_position: HashMap<ScanPosition, HashSet<(String, String)>>,
+}
+
+impl FirstSeenTieDetector {
+    fn with_existing(balances: &BalanceMap) -> Self {
+        let mut seen_keys: HashMap<String, HashSet<String>> = HashMap::new();
+        for (item_code, warehouse) in balances.index.keys() {
+            seen_keys
+                .entry(item_code.clone())
+                .or_default()
+                .insert(warehouse.clone());
+        }
+        Self {
+            seen_keys,
+            first_keys_by_position: HashMap::new(),
+        }
+    }
+
+    fn observe(&mut self, entry: &SleEntry) -> bool {
+        if self
+            .seen_keys
+            .get(&entry.item_code)
+            .is_some_and(|warehouses| warehouses.contains(&entry.warehouse))
+        {
+            return false;
+        }
+        self.seen_keys
+            .entry(entry.item_code.clone())
+            .or_default()
+            .insert(entry.warehouse.clone());
+        let key = (entry.item_code.clone(), entry.warehouse.clone());
+        let position = (entry.posting_datetime, entry.creation);
+        let first_keys = self.first_keys_by_position.entry(position).or_default();
+        first_keys.insert(key);
+        first_keys.len() > 1
     }
 }
 
@@ -1343,6 +1387,10 @@ fn decode_sle(row: &MySqlRow) -> Result<SleEntry, EngineError> {
             .try_get::<Option<NaiveDateTime>, _>("posting_datetime")
             .ok()
             .flatten(),
+        creation: row
+            .try_get::<Option<NaiveDateTime>, _>("creation")
+            .ok()
+            .flatten(),
         actual_qty: decimal_val(row, "actual_qty"),
         valuation_rate: decimal_val(row, "valuation_rate"),
         company: string_val(row, "company"),
@@ -1765,7 +1813,7 @@ fn sle_query_sql(has_warehouse: bool, has_start: bool, has_company: bool) -> Str
     let mut sql = String::from(
         "SELECT `tabStock Ledger Entry`.`item_code`, `tabStock Ledger Entry`.`warehouse`, \
          `tabStock Ledger Entry`.`posting_date`, `tabStock Ledger Entry`.`posting_datetime`, \
-         `tabStock Ledger Entry`.`actual_qty`, \
+         `tabStock Ledger Entry`.`creation`, `tabStock Ledger Entry`.`actual_qty`, \
          `tabStock Ledger Entry`.`valuation_rate`, `tabStock Ledger Entry`.`company`, \
          `tabStock Ledger Entry`.`voucher_type`, `tabStock Ledger Entry`.`qty_after_transaction`, \
          `tabStock Ledger Entry`.`stock_value_difference`, `tabStock Ledger Entry`.`voucher_no`, \
@@ -1807,6 +1855,7 @@ enum ReplayOutcome {
     },
     BudgetExceeded,
     BoundaryViolation,
+    FirstSeenOrderAmbiguous,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1846,9 +1895,13 @@ async fn replay_sle_window_on_conn(
     let mut prefix_rows_scanned: i64 = 0;
     let mut prefix_max_dt: Option<NaiveDateTime> = boundary_prev_max_dt;
     let mut captured: Option<CapturedPrefix> = None;
+    let mut first_seen_ties = FirstSeenTieDetector::with_existing(balances);
 
     while let Some(row) = stream.try_next().await? {
         let entry = decode_sle(&row)?;
+        if first_seen_ties.observe(&entry) {
+            return Ok(ReplayOutcome::FirstSeenOrderAmbiguous);
+        }
 
         if let Some(prev_dt) = boundary_prev_max_dt {
             let Some(dt) = entry.posting_datetime else {
@@ -2060,6 +2113,7 @@ enum SnapshotAttempt {
         reserved: HashMap<(String, String), f64>,
     },
     BudgetExceeded,
+    FirstSeenOrderAmbiguous,
     Miss,
 }
 
@@ -2146,6 +2200,9 @@ async fn try_snapshot_accelerated_ignore_closing_on_conn(
         match replay {
             ReplayOutcome::BudgetExceeded => return Ok(SnapshotAttempt::BudgetExceeded),
             ReplayOutcome::BoundaryViolation => continue,
+            ReplayOutcome::FirstSeenOrderAmbiguous => {
+                return Ok(SnapshotAttempt::FirstSeenOrderAmbiguous);
+            }
             ReplayOutcome::Completed { captured } => {
                 if let (Some(new_date), Some(cap)) = (capture_newer, captured)
                     && let Some(new_stamp) = compute_live_snapshot_stamp(
@@ -2578,6 +2635,12 @@ async fn execute_stock_balance(
                     "stock balance shape exceeds native resource budget".into(),
                 )));
             }
+            SnapshotAttempt::FirstSeenOrderAmbiguous => {
+                tx.rollback().await?;
+                return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+                    "stock balance first-seen row order is ambiguous".into(),
+                )));
+            }
             SnapshotAttempt::Miss => {}
         }
     }
@@ -2705,6 +2768,13 @@ async fn execute_stock_balance(
         capture_date,
     )
     .await?;
+
+    if matches!(&replay, ReplayOutcome::FirstSeenOrderAmbiguous) {
+        tx.rollback().await?;
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "stock balance first-seen row order is ambiguous".into(),
+        )));
+    }
 
     if let (Some(cap_date), ReplayOutcome::Completed { captured: Some(cap) }) =
         (capture_date, replay)
@@ -2919,6 +2989,7 @@ mod tests {
                 warehouse: "Shop 1 - KMD".into(),
                 posting_date: day1,
                 posting_datetime: NaiveDateTime::parse_from_str("2026-10-01 09:00:00", "%Y-%m-%d %H:%M:%S").ok(),
+                creation: None,
                 actual_qty: 10.0,
                 valuation_rate: 12.345,
                 company: "C".into(),
@@ -2941,6 +3012,7 @@ mod tests {
                 warehouse: "Shop 1 - KMD".into(),
                 posting_date: day2,
                 posting_datetime: NaiveDateTime::parse_from_str("2026-11-25 18:00:00", "%Y-%m-%d %H:%M:%S").ok(),
+                creation: None,
                 actual_qty: 3.3,
                 valuation_rate: 7.77,
                 company: "C".into(),
@@ -2963,6 +3035,7 @@ mod tests {
                 warehouse: "Shop 1 - KMD".into(),
                 posting_date: from_date,
                 posting_datetime: NaiveDateTime::parse_from_str("2026-11-26 10:00:00", "%Y-%m-%d %H:%M:%S").ok(),
+                creation: None,
                 actual_qty: -2.5,
                 valuation_rate: 12.345,
                 company: "C".into(),
@@ -3012,6 +3085,56 @@ mod tests {
             assert_eq!(a.bal_val.to_bits(), b.bal_val.to_bits());
             assert_eq!(a.val_rate.to_bits(), b.val_rate.to_bits());
         }
+    }
+
+    fn tie_detector_entry(item: &str, posting: &str, creation: &str) -> SleEntry {
+        let posting_datetime = NaiveDateTime::parse_from_str(posting, "%Y-%m-%d %H:%M:%S").unwrap();
+        SleEntry {
+            item_code: item.into(),
+            warehouse: "Shop 1 - KMD".into(),
+            posting_date: posting_datetime.date(),
+            posting_datetime: Some(posting_datetime),
+            creation: NaiveDateTime::parse_from_str(creation, "%Y-%m-%d %H:%M:%S").ok(),
+            actual_qty: 1.0,
+            valuation_rate: 1.0,
+            company: "C".into(),
+            voucher_type: "Stock Entry".into(),
+            qty_after_transaction: 1.0,
+            stock_value_difference: 1.0,
+            voucher_no: format!("STE-{item}"),
+            stock_value: 1.0,
+            batch_no: String::new(),
+            serial_no: String::new(),
+            serial_and_batch_bundle: String::new(),
+            voucher_detail_no: String::new(),
+            is_adjustment_entry: false,
+            item_group: Some("G".into()),
+            stock_uom: Some("Nos".into()),
+            item_name: Some(item.into()),
+        }
+    }
+
+    #[test]
+    fn first_seen_tie_detector_flags_only_distinct_new_keys_at_one_scan_position() {
+        let mut detector = FirstSeenTieDetector::default();
+        assert!(!detector.observe(&tie_detector_entry("ITEM-A", "2026-11-26 10:00:00", "2026-11-26 10:00:01")));
+        assert!(!detector.observe(&tie_detector_entry("ITEM-A", "2026-11-26 10:00:00", "2026-11-26 10:00:01")));
+        assert!(detector.observe(&tie_detector_entry("ITEM-B", "2026-11-26 10:00:00", "2026-11-26 10:00:01")));
+
+        let mut detector = FirstSeenTieDetector::default();
+        assert!(!detector.observe(&tie_detector_entry("ITEM-A", "2026-11-26 10:00:00", "2026-11-26 10:00:01")));
+        assert!(!detector.observe(&tie_detector_entry("ITEM-B", "2026-11-26 10:00:00", "2026-11-26 10:00:02")));
+    }
+
+    #[test]
+    fn first_seen_tie_detector_seeds_existing_balance_keys() {
+        let existing = tie_detector_entry("ITEM-EXISTING", "2026-11-26 09:00:00", "2026-11-26 09:00:01");
+        let mut balances = BalanceMap::default();
+        balances.upsert_closing(BalanceRow::zero_from_entry(&existing, "MMK"));
+        let mut detector = FirstSeenTieDetector::with_existing(&balances);
+        assert!(!detector.observe(&tie_detector_entry("ITEM-EXISTING", "2026-11-26 10:00:00", "2026-11-26 10:00:01")));
+        assert!(!detector.observe(&tie_detector_entry("ITEM-A", "2026-11-26 10:00:00", "2026-11-26 10:00:01")));
+        assert!(detector.observe(&tie_detector_entry("ITEM-B", "2026-11-26 10:00:00", "2026-11-26 10:00:01")));
     }
 
     #[test]

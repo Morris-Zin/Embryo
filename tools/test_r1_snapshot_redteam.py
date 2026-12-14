@@ -113,7 +113,7 @@ class TestSnapshotDigestRedteam(unittest.TestCase):
 
 	def test_ksb2_format_has_header_payload_and_lz4_integrity(self):
 		for expected in (
-			"pub const STOCK_SNAPSHOT_SCHEMA_VERSION: u32 = 2",
+			"pub const STOCK_SNAPSHOT_SCHEMA_VERSION: u32 = 3",
 			"compute_header_sha256",
 			"payload_sha256",
 			"content_checksum(true)",
