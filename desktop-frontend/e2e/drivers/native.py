@@ -132,6 +132,8 @@ WORKSPACE_SLUGS = {
     "payroll", "projects", "quality-management", "selling", "setup", "stock", "support",
 }
 
+PAYMENT_RECONCILIATION = "Payment Reconciliation"
+
 VIEW_SCREENS = {
     "calendar": "calendar",
     "dashboard": "dashboard",
@@ -260,7 +262,10 @@ class NativeDriver:
         launch = launch_environment(route)
         fixtures = set(self.context.get("fixtures", {}).values())
         fixtures.add(self.context.get("document"))
-        if launch["document"] and launch["document"] not in fixtures:
+        reconciliation = launch["screen"] == "frappe-form" and (
+            launch["doctype"] == launch["document"] == PAYMENT_RECONCILIATION
+        )
+        if launch["document"] and launch["document"] not in fixtures and not reconciliation:
             raise ActionError("Native form launch requires a disposable fixture document")
         self.builder_heading = (
             f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
@@ -986,6 +991,11 @@ class NativeDriver:
     def add_comment(self, text):
         self.input("Add comment", text, body=True)
         self.press("Enter")
+        if not until(lambda: any(
+            item.get("accessibleRole") == "TextInput" and not item.get("accessibleValue")
+            for item in self.named_controls("Add comment")
+        )):
+            raise ActionError("The native comment draft did not clear after posting")
 
     def assign_to(self, user):
         self.click(self.find("Assign To", "Button"))
@@ -1030,7 +1040,8 @@ class NativeDriver:
             return f"{doctype} form (title not visible)"
 
         if (header := self.form_header(tree)) and (name := header.get("accessibleValue")):
-            return f"/app/{desk_slug(name)}"
+            path = f"/app/{desk_slug(name)}"
+            return f"{path}/{name}" if name == PAYMENT_RECONCILIATION else path
 
         if "FrappeReportView" in types:
             reports_index = next((index for index, crumb in enumerate(crumbs) if crumb == "Reports"), None)

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "journal_entry_multi_currency_live",
+  "steps": [
+    "open_route /app/journal-entry/new",
+    "title_contains Journal Entry",
+    "click_control Multi Currency",
+    "control_shown Debit in Account Currency",
+    "control_shown Credit in Account Currency",
+    "click_control Close Error"
+  ]
+}

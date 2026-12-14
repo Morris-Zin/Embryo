@@ -6,7 +6,7 @@ use crate::frappe_write::{
 use khitmee_erp::write_path::extract_doctype_meta;
 use serde_json::{json, Value};
 
-const DIMENSIONS: &str = "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions";
+use super::accounting_dimensions::GET_DIMENSIONS as DIMENSIONS;
 const OUTSTANDING: &str = "erpnext.accounts.doctype.payment_entry.payment_entry.get_outstanding_reference_documents";
 const INVOICES: &str = "Get Outstanding Invoices";
 const ORDERS: &str = "Get Outstanding Orders";
@@ -33,10 +33,16 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControlle
         .unwrap_or(chrono_tz::UTC);
     let now: chrono::DateTime<chrono::Utc> = std::time::SystemTime::now().into();
     let today = now.with_timezone(&zone).date_naive();
+    let dimensions = state.desk_loads.form_extras.as_ref().and_then(|extras| extras.dimensions.as_ref())
+        .map(|dimensions| dimensions.fields.clone());
     spawn_form_operation(
         app,
         desk,
-        move || client.post_method(DIMENSIONS, &json!({"with_cost_center_and_project": "true"})),
+        move || match dimensions {
+            Some(fields) => Ok(fields),
+            None => client.post_method(DIMENSIONS, &json!({"with_cost_center_and_project": "true"}))
+                .map(|response| response[0].as_array().cloned().unwrap_or_default()),
+        },
         move |app, _, desk, result| {
             let dimensions = match result {
                 Ok(dimensions) => dimensions,
@@ -62,7 +68,7 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControlle
             .into_iter()
             .map(|(key, label, kind)| field(key, label, kind, ""))
             .collect();
-            for dimension in dimensions[0].as_array().into_iter().flatten() {
+            for dimension in dimensions {
                 let Some(doctype) = dimension["document_type"].as_str().filter(|kind| *kind != "Project") else {
                     continue;
                 };

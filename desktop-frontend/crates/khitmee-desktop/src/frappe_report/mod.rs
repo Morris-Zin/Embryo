@@ -1,6 +1,6 @@
 pub mod export;
 pub mod format;
-mod chart;
+pub(crate) mod chart;
 mod chart_selection;
 mod dashboard_actions;
 pub(crate) use chart_selection::{ChartSelection, CHART_TYPES};
@@ -223,6 +223,7 @@ pub struct ReportViewState {
     pub filters: Vec<FilterState>,
     pub result: Option<ReportResult>,
     result_filters: Value,
+    synchronous_prepared_result: bool,
     pub sort_column: Option<usize>,
     pub sort_ascending: bool,
     pub default_currency: String,
@@ -245,6 +246,7 @@ impl Default for ReportViewState {
             filters: Vec::new(),
             result: None,
             result_filters: Value::Null,
+            synchronous_prepared_result: false,
             sort_column: None,
             sort_ascending: true,
             default_currency: "MMK".to_owned(),
@@ -390,6 +392,7 @@ impl ReportController {
             self.state.builder_has_more = run.state.builder_has_more;
             self.apply_report_result(result);
             self.state.result_filters = run.state.result_filters;
+            self.state.synchronous_prepared_result = run.state.synchronous_prepared_result;
         }
         self.builder_group_dirty = run.builder_group_dirty;
         self.state.is_loading = false;
@@ -572,6 +575,10 @@ impl ReportController {
 
     pub(crate) fn apply_builder_group_url(&mut self, raw: &str) {
         let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return };
+        if raw.is_empty() {
+            request.group_by = None;
+            return;
+        }
         let Ok((field, source, function)) = serde_json::from_str::<(String, Option<String>, String)>(raw) else { return };
         let settings = json!({"group_by": field, "aggregate_on": source, "aggregate_function": function});
         if let Some(group) = self.builder_group_options.saved(&request.doctype, &settings) {
@@ -588,12 +595,22 @@ impl ReportController {
             let [doctype, field, operator, value, ..] = row.as_array()?.as_slice() else { return None };
             let (doctype, field) = (doctype.as_str()?, field.as_str()?);
             let key = if doctype == request.doctype { field.to_owned() } else { format!("{doctype}.{field}") };
-            let value = if operator == "=" { value_to_text(value) } else { json!([operator, value]).to_string() };
+            let value = if operator == "=" {
+                let text = value_to_text(value);
+                if serde_json::from_str::<Vec<Value>>(&text).is_ok() {
+                    json!(["=", text]).to_string()
+                } else {
+                    text
+                }
+            } else {
+                json!([operator, value]).to_string()
+            };
             Some((key, value))
         }).collect::<Vec<_>>();
-        if let Some(group) = &request.group_by {
-            options.push(("_group_by".into(), json!(grouping::setting_values(group)).to_string()));
-        }
+        let grouping = request.group_by.as_ref().map_or_else(String::new, |group| {
+            json!(grouping::setting_values(group)).to_string()
+        });
+        options.push(("_group_by".into(), grouping));
         Some(options)
     }
 
@@ -897,6 +914,8 @@ impl ReportController {
                     self.state.builder_has_more = result.rows.len() >= request.page_length;
                 }
                 self.apply_report_result(result);
+                self.state.synchronous_prepared_result = self.state.prepared_report
+                    && ignore_prepared_report && matches!(self.state.mode, ReportMode::QueryOrScript);
                 Ok(())
             }
             Err(err) => {
@@ -933,6 +952,7 @@ impl ReportController {
         self.state.status_message = result.message.clone();
         self.state.error_message = None;
         self.state.result_filters = self.filters_json();
+        self.state.synchronous_prepared_result = false;
         self.state.result = Some(result);
         if let Some(col_idx) = self.state.sort_column {
             self.sort_rows_in_place(col_idx, self.state.sort_ascending);

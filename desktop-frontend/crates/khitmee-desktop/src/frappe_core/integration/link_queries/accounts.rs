@@ -43,6 +43,10 @@ pub(super) const RULES: &[Rule] = &[
     rule(PAYMENT, "references", "reference_doctype", payment_reference_type),
     rule(PAYMENT, "references", "reference_name", payment_reference),
     rule(PAYMENT, "deductions", "account", company_leaf),
+    rule(JOURNAL, "", "periodic_entry_difference_account", company_leaf),
+    rule(JOURNAL, "", "stock_asset_account", |c| filtered(
+        json!({"company":c.doc["company"], "is_group":0, "account_type":"Stock"}),
+    )),
     rule(JOURNAL, "accounts", "account", journal_account),
     rule(JOURNAL, "accounts", "party_type", |c| custom(
         "erpnext.setup.doctype.party_type.party_type.get_party_type", json!({"account":c.row["account"]}),
@@ -160,11 +164,7 @@ fn payment_reference(c: &Context<'_>) -> Query {
 }
 
 fn journal_account(c: &Context<'_>) -> Query {
-    let mut filters = json!({"company":c.doc["company"],"is_group":0});
-    if !value_is_truthy(c.doc.get("multi_currency")) {
-        filters["account_currency"] = json!(["in",[c.company()["default_currency"], Value::Null]]);
-    }
-    filtered(filters)
+    filtered(super::super::journal_actions::account_filters(c.doc, &c.company()["default_currency"]))
 }
 
 fn journal_reference(c: &Context<'_>) -> Query {
@@ -225,13 +225,13 @@ fn profit_loss_account(c: &Context<'_>) -> Query {
     filtered(json!({"company":c.doc["company"],"report_type":"Profit and Loss","is_group":0}))
 }
 
-fn cost_center(c: &Context<'_>) -> Query {
+pub(super) fn cost_center(c: &Context<'_>) -> Query {
     let source = if c.row.is_null() { c.doc } else { c.row };
     let account = c.fields.iter()
         .filter(|field| field["fieldtype"] == "Link" && field["options"] == "Account")
         .filter_map(|field| field["fieldname"].as_str().and_then(|key| nonempty(&source[key])))
         .next().unwrap_or_default();
-    custom(COST_CENTER_QUERY, json!({"dimension":"cost_center","account":account,"company":c.doc["company"]}))
+    custom(COST_CENTER_QUERY, json!({"dimension":c.field,"account":account,"company":c.doc["company"]}))
 }
 
 fn customer_party(source: &Value) -> &Value {
@@ -324,6 +324,10 @@ mod tests {
             ("Journal Entry","accounts","account","Account",json!({"multi_currency":1}),json!({}),None,json!({"company":"Co","is_group":0})),
             ("Journal Entry","accounts","party_type","Party Type",json!({}),json!({"account":"Debtors"}),Some("erpnext.setup.doctype.party_type.party_type.get_party_type"),json!({"account":"Debtors"})),
             ("Journal Entry","accounts","reference_name","Sales Invoice",json!({}),json!({"account":"Debtors","party_type":"Customer","party":"Buyer","cost_center":"Main"}),None,json!([["Sales Invoice","docstatus","=",1],["Sales Invoice","outstanding_amount","!=",0],["Sales Invoice","cost_center","in",["","Main"]],["Sales Invoice","debit_to","=","Debtors"],["Sales Invoice","customer","=","Buyer"]])),
+            ("Journal Entry","accounts","reference_name","Purchase Order",json!({}),json!({"party_type":"Supplier","party":"Vendor"}),None,json!([["Purchase Order","docstatus","=",1],["Purchase Order","per_billed","<",100],["Purchase Order","supplier","=","Vendor"]])),
+            ("Journal Entry","accounts","reference_name","Journal Entry",json!({}),json!({"account":"Debtors","party":"Buyer"}),Some("erpnext.accounts.doctype.journal_entry.journal_entry.get_against_jv"),json!({"account":"Debtors","party":"Buyer"})),
+            ("Journal Entry","","periodic_entry_difference_account","Account",json!({}),Value::Null,None,json!({"is_group":0,"company":"Co"})),
+            ("Journal Entry","","stock_asset_account","Account",json!({}),Value::Null,None,json!({"is_group":0,"company":"Co","account_type":"Stock"})),
             ("Customer","accounts","account","Account",json!({"default_currency":"EUR"}),json!({"company":"Holding"}),None,json!({"account_type":"Receivable","root_type":"Asset","company":"Holding","is_group":0,"account_currency":"EUR"})),
             ("Supplier","accounts","account","Account",json!({}),json!({"company":"Co"}),None,json!({"account_type":"Payable","root_type":"Liability","company":"Co","is_group":0,"account_currency":"MMK"})),
             ("Supplier","accounts","advance_account","Account",json!({}),json!({"company":"Co"}),None,json!({"account_type":"Payable","root_type":"Asset","company":"Co","is_group":0})),

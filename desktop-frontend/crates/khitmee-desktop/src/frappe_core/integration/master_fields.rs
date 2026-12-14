@@ -1,4 +1,5 @@
 use super::*;
+use crate::frappe_write::state::{json_value_to_display_string, GridLinkCell};
 use khitmee_erp::write_path::value_is_truthy;
 use serde_json::{json, Value};
 
@@ -30,6 +31,20 @@ pub(super) fn handles_child(doc: &Value, table: &str, field: &str) -> bool {
         | ("attributes", "attribute") | ("taxes", "tax_type"))
 }
 
+pub(super) struct PendingLink {
+    cell: GridLinkCell,
+    field: String,
+}
+
+pub(super) fn flush_pending_links(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers) {
+    while !desk.form_draft.pending.get() {
+        let Some(PendingLink { cell, field }) = desk.form_draft.pending_item_links.borrow_mut().pop_front() else { break; };
+        if state.frappe_current_document_payload.as_ref().and_then(|doc| cell.row(doc)).is_some() {
+            child_edited(app, state, desk, &cell.table, cell.index, &field);
+        }
+    }
+}
+
 pub(super) fn child_edited(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, table: &str, index: usize, field: &str,
 ) -> bool {
@@ -43,47 +58,73 @@ pub(super) fn child_edited(
     }
     let (target, name, fields): (&str, &str, &[&str]) = match (table, field) {
         ("customer_items", "customer_name" | "customer_group") => ("Customer", "customer_name", &["customer_group"]),
-        ("attributes", "attribute") => ("Item Attribute", "attribute", &["numeric_values", "from_range", "to_range", "increment"]),
+        ("attributes", "attribute") => ("Item Attribute", "attribute",
+            &["numeric_values", "from_range", "to_range", "increment", "disabled"]),
         ("taxes", "tax_type") => ("Account", "tax_type", &["tax_rate"]),
         _ => return false,
     };
     let Some(value) = row[name].as_str().filter(|value| !value.is_empty()).map(str::to_owned) else { return true; };
     let Some(client) = state.erp_client.clone() else { return true; };
-    let table = table.to_owned();
+    let cell = GridLinkCell {
+        table: table.to_owned(),
+        index,
+        name: row["name"].as_str().map(str::to_owned),
+        revision: crate::frappe_write::child_table::child_rows_revision(),
+    };
+    if desk.form_draft.pending.get() {
+        let mut pending = desk.form_draft.pending_item_links.borrow_mut();
+        pending.retain(|link| link.cell != cell || link.field != field);
+        pending.push_back(PendingLink { cell, field: field.to_owned() });
+        return true;
+    }
     let warn = field == "customer_group";
     let reference = row["doctype"].as_str().unwrap_or_default().to_owned();
+    let page_length = state.frappe_boot.as_ref()
+        .and_then(|boot| boot["sysdefaults"]["link_field_results_limit"].as_i64())
+        .filter(|limit| *limit > 0).unwrap_or(10);
+    let selected = value.clone();
     spawn_form_operation(app, desk, move || {
         let result = if target == "Customer" {
             client.get_method("frappe.desk.form.load.getdoc", &[("doctype", target), ("name", &value)])
                 .map(|payload| payload["docs"][0].clone())
+        } else if target == "Item Attribute" {
+            client.validate_form_link(&json!({"doctype":target, "txt":value,
+                "reference_doctype":reference, "link_fieldname":"attribute", "page_length":page_length}), fields)
         } else {
             client.validate_link_and_fetch(target, &value, &reference, fields)
         }.map_err(|error| friendly_message(error.as_ref()))?;
         if result["name"] != value {
             return Err(format!("Could not find {target}: {value}"));
         }
-        Ok((result, value))
-    }, move |app, state, desk, result: Result<(Value, String), String>| match result {
-        Ok((values, selected)) => {
-            let Some(row) = state.frappe_current_document_payload.as_mut()
-                .and_then(|doc| doc[&table].get_mut(index)).filter(|row| row[name] == selected) else { return; };
-            for field in fields {
-                row[*field] = values[*field].clone();
-            }
-            repaint_frappe_form(app, state);
-            let modal = &desk.write.state.child_row_modal;
-            if modal.open && modal.table_fieldname == table && modal.row_index == index {
-                let meta = desk_writes::grid_fields(state, &table).map(|(_, child)| child);
-                if let Some(doc) = state.frappe_current_document_payload.as_ref() {
-                    desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
-                    sync_write_dialogs_to_ui(app, desk);
-                }
-            }
-            if warn {
-                show_frappe_form_error(app, "Customer Group", "Changing Customer Group for the selected Customer is not allowed.");
-            }
+        Ok(result)
+    }, move |app, state, desk, result: Result<Value, String>| {
+        let Some(doc) = state.frappe_current_document_payload.as_mut() else { return; };
+        if !cell.row(doc).is_some_and(|row| row[name] == selected) {
+            return;
         }
-        Err(message) => show_frappe_form_error(app, "Update Item defaults", &message),
+        let values = match result {
+            Ok(values) => values,
+            Err(message) => {
+                show_frappe_form_error(app, "Update Item defaults", &message);
+                return;
+            }
+        };
+        let row = &mut doc[&cell.table][index];
+        for field in fields {
+            row[*field] = values[*field].clone();
+        }
+        let modal = &mut desk.write.state.child_row_modal;
+        if modal.open && modal.table_fieldname == cell.table && modal.row_index == index {
+            for field in modal.fields.iter_mut().filter(|field| fields.contains(&field.key.as_str())) {
+                field.value = json_value_to_display_string(row.get(&field.key));
+                field.checked = value_is_truthy(row.get(&field.key));
+            }
+            sync_write_dialogs_to_ui(app, desk);
+        }
+        repaint_frappe_form(app, state);
+        if warn {
+            show_frappe_form_error(app, "Customer Group", "Changing Customer Group for the selected Customer is not allowed.");
+        }
     });
     true
 }

@@ -134,9 +134,14 @@ impl QueryExcelExport {
 }
 
 impl super::ReportController {
+    pub(crate) fn excel_uses_local_rows(&self) -> bool {
+        self.state().synchronous_prepared_result
+            || matches!(self.state().mode, super::ReportMode::ReportBuilder(_))
+    }
+
     pub(crate) fn query_excel_export(&self) -> Option<QueryExcelExport> {
         let result = self.state().result.as_ref()?;
-        if !matches!(self.state().mode, super::ReportMode::QueryOrScript) { return None; }
+        if self.excel_uses_local_rows() { return None; }
         let mut index: Vec<_> = result.rows.iter().filter(|row| !row.is_total_row).map(|row| row.source_index).collect();
         if index.is_empty() { return None; }
         let identity = index.iter().copied().eq(0..index.len());

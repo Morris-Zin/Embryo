@@ -1999,6 +1999,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             state.frappe_active_tab = index as usize;
             repaint_frappe_form(&app, &mut state);
+            frappe_core::form::show_party_overview(&app, &mut state);
             let tab_label = app.get_frappe_form_tabs().row_data(index as usize).map(|tab| tab.label.to_string());
             if let Some(label) = tab_label {
                 frappe_core::form::load_party_item_panels(&app, &mut state, &label);
@@ -2030,6 +2031,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         .map(str::to_owned)
                 })
                 .unwrap_or_else(|| "Data".to_owned());
+            if frappe_core::integration::payment_reconciliation::edit_header(
+                &app, &mut state, &desk.borrow(), key.as_str(), &fieldtype, value.as_str(),
+            ) {
+                return;
+            }
             if crate::frappe_core::integration::desk_writes::edit_transaction_header(
                 &app, &state, &desk.borrow(), key.as_str(), &fieldtype, value.as_str(),
             ) {
@@ -2038,7 +2044,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !edit_frappe_form_field(&app, &mut state, key.as_str(), &fieldtype, value.as_str()) {
                 return;
             }
-            if fieldtype == "Check" {
+            if fieldtype == "Check" || (doctype == "Item" && matches!(key.as_str(), "item_code" | "stock_uom" | "variant_based_on")) {
                 render_frappe_form(&app, &mut state, true);
             }
         }

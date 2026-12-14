@@ -86,7 +86,7 @@ fn party_master_group_actions_sync_the_current_document() {
 }
 
 #[test]
-fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_error() {
+fn party_overview_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_error() {
     run_ui(|events| {
         let server = DeskServer::new(|request| {
             if request.route != SAVE {
@@ -98,17 +98,19 @@ fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_er
             assert_eq!(doc["name"], "Buyer");
             assert_eq!(doc["__unsaved"], 1);
             assert_eq!(doc["credit_limits"][0]["company"], "Company A");
+            assert_eq!(doc["credit_limits"][0]["bypass_credit_limit_check"], 1);
             let amount = if doc["credit_limits"].as_array().unwrap().len() == 2 {
                 assert_eq!(doc["credit_limits"][0]["credit_limit"].as_f64(), Some(500.0));
                 let added = &doc["credit_limits"][1];
                 assert_eq!(added["company"], "Company B");
                 assert_eq!(added["parentfield"], "credit_limits");
                 assert_eq!(added["doctype"], "Customer Credit Limit");
+                assert_eq!(added["bypass_credit_limit_check"], 0);
                 added["credit_limit"].as_f64().unwrap()
             } else {
                 doc["credit_limits"][0]["credit_limit"].as_f64().unwrap()
             };
-            if amount == 800.0 {
+            if amount == 1800.0 {
                 doc.as_object_mut().unwrap().remove("__unsaved");
                 DeskReply::json(json!({"docs": [doc]}))
             } else {
@@ -117,30 +119,30 @@ fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_er
             }
         });
         let fixture = master_fixture(&server.url, &json!({"name": "Buyer", "doctype": "Customer",
-            "docstatus": 0, "credit_limits": [{"company": "Company A", "credit_limit": 500}]}));
-        let mut extras = super::super::form::FormExtras::default();
-        extras.customer_companies = Some(json!(["Company A", "Company B"]));
-        fixture.state.borrow_mut().desk_loads.form_extras = Some(extras);
+            "docstatus": 0, "credit_limits": [{"company": "Company A", "credit_limit": 500, "bypass_credit_limit_check": 1}]}));
         let app = &fixture.app;
-        let open = || app.invoke_frappe_dashboard_create("Customer".into(), "credit_limits".into());
-        let amount = || app.get_customer_credit_fields().row_data(1).unwrap().value;
+        let open = |company| super::party_groups::open_credit_prompt(app, &fixture.state.borrow(), company);
+        let amount = || app.get_customer_credit_fields().row_data(0).unwrap().value;
         let limits = || fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["credit_limits"].clone();
-        open();
+        open("Company A");
         assert!(app.get_customer_credit_open());
         assert_eq!(amount(), "500");
-        app.invoke_customer_credit_edited("credit_limit".into(), "500x".into());
-        app.invoke_customer_credit_save();
-        assert!(app.get_customer_credit_open());
-        assert_eq!(app.get_customer_credit_error(), "Enter a valid credit limit.");
-        assert!(!server.requests.lock().unwrap().iter().any(|req| req.route == SAVE));
+        for invalid in ["500x", "NaN", "Infinity", "-inf", "1e999"] {
+            app.invoke_customer_credit_edited("credit_limit".into(), invalid.into());
+            app.invoke_customer_credit_save();
+            assert!(app.get_customer_credit_open());
+            assert_eq!(amount(), invalid);
+            assert_eq!(app.get_customer_credit_error(), "Enter a valid credit limit.");
+            assert_eq!(limits(), json!([{"company": "Company A", "credit_limit": 500, "bypass_credit_limit_check": 1}]));
+            assert!(!server.requests.lock().unwrap().iter().any(|req| req.route == SAVE));
+        }
         app.invoke_customer_credit_edited("credit_limit".into(), "900".into());
         app.invoke_customer_credit_save();
         events.until("failed credit limit save", || !app.get_frappe_form_busy());
-        assert_eq!(limits(), json!([{"company": "Company A", "credit_limit": 500}]));
+        assert_eq!(limits(), json!([{"company": "Company A", "credit_limit": 500, "bypass_credit_limit_check": 1}]));
         assert!(!fixture.state.borrow().frappe_form_dirty);
 
-        open();
-        app.invoke_customer_credit_edited("company".into(), "Company B".into());
+        open("Company B");
         assert_eq!(amount(), "0");
         app.invoke_customer_credit_edited("credit_limit".into(), "900".into());
         app.invoke_customer_credit_save();
@@ -148,12 +150,11 @@ fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_er
         assert_eq!(limits().as_array().unwrap().len(), 1);
         assert!(!fixture.state.borrow().frappe_form_dirty);
 
-        open();
-        app.invoke_customer_credit_edited("company".into(), "Company B".into());
-        app.invoke_customer_credit_edited("credit_limit".into(), "800".into());
+        open("Company B");
+        app.invoke_customer_credit_edited("credit_limit".into(), " 1,800 ".into());
         app.invoke_customer_credit_save();
         events.until("saved credit limit", || !app.get_frappe_form_busy());
-        assert_eq!(limits()[1]["credit_limit"].as_f64(), Some(800.0));
+        assert_eq!(limits()[1]["credit_limit"].as_f64(), Some(1800.0));
         assert!(!fixture.state.borrow().frappe_form_dirty);
         assert_eq!(app.get_frappe_banner_text(), "Credit limit updated");
         assert_eq!(server.requests.lock().unwrap().iter().filter(|req| req.route == SAVE).count(), 3);

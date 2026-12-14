@@ -30,7 +30,7 @@ fn metadata_path(client: &ErpClient, doctype: &str) -> Option<PathBuf> {
     cache_path(client, "doctype-cache-v1", doctype)
 }
 
-fn write_cache(path: PathBuf, data: &impl Serialize) {
+pub(super) fn write_cache(path: PathBuf, data: &impl Serialize) {
     let Some(folder) = path.parent() else { return };
     let Ok(bytes) = serde_json::to_vec(data) else { return };
     let staged = path.with_extension(format!("{}.{}.tmp", std::process::id(), crate::new_client_voucher_id()));

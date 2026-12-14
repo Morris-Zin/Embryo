@@ -1503,6 +1503,10 @@ def zizmor_workflows(root):
 	run([cli, "--offline", "--collect=workflows", "."], root)
 
 
+def timing_budget_seconds():
+	return 90 if os.environ.get("GITHUB_ACTIONS") == "true" else 60
+
+
 def check(root):
 	start = time.monotonic()
 	app = root / "apps/khitmee_ops"
@@ -1680,9 +1684,10 @@ def check(root):
 				print("FAIL", futures[future], str(error)[:800])
 				failed = True
 	elapsed = time.monotonic() - start
+	budget = timing_budget_seconds()
 	print(f"elapsed={elapsed:.2f}s")
-	if elapsed >= 60.0:
-		print(f"FAIL timing fast-check exceeded 60s: {elapsed:.2f}s")
+	if elapsed >= budget:
+		print(f"FAIL timing fast-check exceeded {budget}s: {elapsed:.2f}s")
 		failed = True
 	if failed:
 		sys.exit(1)

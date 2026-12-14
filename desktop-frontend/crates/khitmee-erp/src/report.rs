@@ -676,9 +676,22 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
     }
 }
 
-pub fn dashboard_filter_definitions(bundle: &Value, boot: &Value) -> Vec<ReportFilterDef> {
+pub struct DashboardFilterDef {
+    pub filter: ReportFilterDef,
+    pub read_only: bool,
+}
+
+pub fn dashboard_filter_definitions(bundle: &Value, boot: &Value) -> Vec<DashboardFilterDef> {
     let script = bundle.as_str().or_else(|| bundle["script"].as_str()).unwrap_or_default();
-    let filters = parse_script_report_filters(script, |pointer| boot.pointer(pointer).cloned());
+    let filters: Vec<_> = script_report_filter_objects(script).into_iter().filter_map(|object| {
+        let filter = parse_js_filter_object(object, &mut |pointer| boot.pointer(pointer).cloned())?;
+        let read_only = extract_js_prop_value(object, "dashboard_config")
+            .and_then(|config| extract_balanced_block(config, '{', '}'))
+            .and_then(|config| extract_js_scalar_prop(config, "read_only"))
+            .or_else(|| extract_js_scalar_prop(object, "read_only"))
+            .is_some_and(|value| matches!(value.as_str(), "1" | "true"));
+        Some(DashboardFilterDef { filter, read_only })
+    }).collect();
     if !filters.is_empty() { return filters; }
     let mut bundle = bundle.clone();
     if let Some(fields) = bundle.get_mut("filters").and_then(Value::as_array_mut) {
@@ -688,7 +701,12 @@ pub fn dashboard_filter_definitions(bundle: &Value, boot: &Value) -> Vec<ReportF
             }
         }
     }
-    parse_report_metadata_doc(&bundle).filters
+    parse_report_metadata_doc(&bundle).filters.into_iter().map(|filter| {
+        let read_only = bundle["filters"].as_array().into_iter().flatten()
+            .find(|field| field["fieldname"].as_str() == Some(filter.fieldname.as_str()))
+            .and_then(|field| field.get("read_only")).is_some_and(value_as_bool);
+        DashboardFilterDef { filter, read_only }
+    }).collect()
 }
 
 /// Extracts declarative `filters: [ { ... }, ... ]` definitions from a Frappe Script Report JS file.
@@ -698,6 +716,12 @@ fn parse_script_report_filters(
     script: &str,
     mut boot: impl FnMut(&str) -> Option<Value>,
 ) -> Vec<ReportFilterDef> {
+    script_report_filter_objects(script).into_iter()
+        .filter_map(|object| parse_js_filter_object(object, &mut boot))
+        .collect()
+}
+
+fn script_report_filter_objects(script: &str) -> Vec<&str> {
     let Some(array_slice) = script.match_indices("filters").find_map(|(start, key)| {
         let before = &script[..start];
         let after = &script[start + key.len()..];
@@ -716,22 +740,20 @@ fn parse_script_report_filters(
         return Vec::new();
     };
 
-    let mut defs = Vec::new();
+    let mut objects = Vec::new();
     let bytes = array_block.as_bytes();
     let mut i = 1;
     while i < bytes.len() {
         if bytes[i] == b'{' {
             if let Some(obj_block) = extract_balanced_block(&array_block[i..], '{', '}') {
-                if let Some(def) = parse_js_filter_object(obj_block, &mut boot) {
-                    defs.push(def);
-                }
+                objects.push(obj_block);
                 i += obj_block.len();
                 continue;
             }
         }
         i += 1;
     }
-    defs
+    objects
 }
 
 fn extract_balanced_block(text: &str, open: char, close: char) -> Option<&str> {

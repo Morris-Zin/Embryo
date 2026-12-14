@@ -18,6 +18,7 @@ pub enum ConfirmActionKind {
     Cancel,
     Submit,
     Amend,
+    BundleQuantity,
 }
 
 impl ConfirmActionKind {
@@ -27,6 +28,7 @@ impl ConfirmActionKind {
             Self::Cancel => "cancel",
             Self::Submit => "submit",
             Self::Amend => "amend",
+            Self::BundleQuantity => "bundle-quantity",
         }
     }
 
@@ -36,6 +38,7 @@ impl ConfirmActionKind {
             "cancel" => Some(Self::Cancel),
             "submit" => Some(Self::Submit),
             "amend" => Some(Self::Amend),
+            "bundle-quantity" => Some(Self::BundleQuantity),
             _ => None,
         }
     }
@@ -60,6 +63,7 @@ impl ConfirmActionKind {
                 "Yes".to_owned(),
                 false,
             ),
+            Self::BundleQuantity => ("Confirm".into(), String::new(), "Yes".into(), false),
             Self::Amend => (
                 format!("Amend {doctype}"),
                 format!(
@@ -213,6 +217,8 @@ impl LinkAutocompleteState {
 pub struct QuickEntryState {
     pub open: bool,
     pub doctype: String,
+    pub title: String,
+    pub primary_action: String,
     pub fields: Vec<DialogFieldSpec>,
     pub draft_doc: Value,
     pub error_message: String,
@@ -327,6 +333,8 @@ impl QuickEntryState {
         }
         self.open = true;
         self.link_source = None;
+        self.title.clear();
+        self.primary_action.clear();
         self.doctype = doctype.to_owned();
         self.fields = fields;
         self.draft_doc = draft;
@@ -380,6 +388,8 @@ impl QuickEntryState {
     pub fn close(&mut self) {
         self.open = false;
         self.link_source = None;
+        self.title.clear();
+        self.primary_action.clear();
         self.busy = false;
         self.error_message.clear();
     }

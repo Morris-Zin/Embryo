@@ -679,7 +679,9 @@ impl KanbanViewState {
         }
         let board = &mut self.boards[board_index];
         let written = if board.use_kanban_v2 {
-            client.set_field_value(&self.doctype, card_name, &board.field_name, to_column).map(|_| ())
+            client.set_field_value(&self.doctype, card_name, &board.field_name, to_column)
+                .map(|document| document[&board.field_name].as_str()
+                    .filter(|saved| *saved != to_column).map(str::to_owned))
         } else {
             let order_for = |column: &str| {
                 let saved = board.columns.iter().find(|entry| entry.column_name == column)
@@ -708,12 +710,22 @@ impl KanbanViewState {
                         column.order = order;
                     }
                 }
+                None
             })
         };
         match written {
-            Ok(()) => {
+            Ok(saved) => {
                 self.status_message.clear();
                 self.move_error.clear();
+                if let Some(saved) = saved {
+                    if self.columns.iter().any(|column| column.name == saved) {
+                        self.move_card_local(card_name, to_column, &saved, 0)?;
+                    } else if let Some(column) = self.columns.iter_mut().find(|column| column.name == to_column) {
+                        column.cards.remove(new);
+                        adjust_count(column, -1);
+                    }
+                    self.move_error = "The card was saved in another column".into();
+                }
                 Ok(())
             }
             Err(err) => {

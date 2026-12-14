@@ -280,7 +280,8 @@ fn encode_query_value(value: &str) -> String {
 }
 
 fn decode_query_value(value: &str) -> String {
-    decode_path_segment(value).unwrap_or_else(|_| value.to_owned())
+    let value = value.replace('+', " ");
+    decode_path_segment(&value).unwrap_or(value)
 }
 
 fn split_desk_path(path: &str) -> Result<(Vec<String>, Vec<(String, String)>), RouteParseError> {
