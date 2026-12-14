@@ -69,7 +69,7 @@ test.describe("cashier counter performance regressions", () => {
   });
 
   test("narrow invoices keep scanned rows and quantity controls in view", async ({ page }) => {
-    await page.setViewportSize({ width: 360, height: 800 });
+    await page.setViewportSize({ width: 360, height: 600 });
     await openAuthenticatedCounter(page);
     await page.getByRole("button", { name: "Payment", exact: true }).click();
     await expect(page.locator("#payment-mode")).toBeFocused();
@@ -79,7 +79,8 @@ test.describe("cashier counter performance regressions", () => {
       await measureBarcodeScan(page, ean13ForIndex(index), index);
     }
     const lines = page.locator("#lines-body tr");
-    await expect(lines.last().locator(".line-amount")).toBeInViewport();
+    await expect(lines.last().locator(".line-amount")).toBeInViewport({ ratio: 1 });
+    await expect(lines.last().locator(".line-qty")).toBeInViewport({ ratio: 1 });
     await measureBarcodeRepeat(page, ean13ForIndex(0), 0, 2);
     await expect(lines.first().getByRole("button", { name: "Increase quantity" })).toBeInViewport();
     await expect(page.locator("#line-count")).toHaveText("5");

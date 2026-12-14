@@ -558,16 +558,16 @@
 				state.lines.push(line);
 				els.linesBody.appendChild(createLineRow(line, state.lines.length - 1));
 			}
-			if (mode === "sales") {
-				const row = els.linesBody.children[existingIndex >= 0 ? existingIndex : state.lines.length - 1];
-				row.scrollIntoView?.({ block: "nearest", inline: "nearest", container: "nearest" });
-			}
 			if (resetSearch) {
 				els.search.value = "";
 				hideResults();
 				els.search.focus();
 			}
 			renderTotals();
+			if (mode === "sales") {
+				const row = els.linesBody.children[existingIndex >= 0 ? existingIndex : state.lines.length - 1];
+				row.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+			}
 		}
 
 		function removeLine(index) {
