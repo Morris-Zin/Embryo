@@ -319,14 +319,16 @@
 			const customer = els.customer && els.customer.value ? els.customer.value : "";
 			const priceList = els.priceList && els.priceList.value ? els.priceList.value : state.context.default_price_list;
 			const searchKey = [term, searchWarehouse(), priceList, customer, config.showRates ? "rates" : "no-rates"].join("\u001f");
-			const selectedItemCode =
-				state.searchKey === searchKey && state.searchItems[state.activeIndex]
-					? state.searchItems[state.activeIndex].item_code
-					: "";
-			if (state.searchKey === searchKey && state.searchItems.length && Date.now() - state.searchAt < SEARCH_RESULT_TTL_MS) return;
+			const selectedItemCode = options?.itemCode ||
+				(state.searchKey === searchKey ? state.searchItems[state.activeIndex]?.item_code : "");
+			if (state.searchKey === searchKey && state.searchItems.length && Date.now() - state.searchAt < SEARCH_RESULT_TTL_MS) {
+				return options?.itemCode
+					? state.searchItems.find(function (item) { return item.item_code === selectedItemCode; })
+					: state.searchItems[state.activeIndex];
+			}
 			const useCache = !!(options && options.cache);
 			const shouldRender = !options || options.render !== false;
-			if (useCache) {
+			if (useCache && !selectedItemCode) {
 				const cached = state.searchCache.get(searchKey);
 				if (cached && Date.now() - cached.at < SEARCH_RESULT_TTL_MS) {
 					state.searchCache.delete(searchKey);
@@ -336,7 +338,7 @@
 					state.searchItems = cached.items;
 					state.activeIndex = state.searchItems.length ? 0 : -1;
 					if (shouldRender) renderResults();
-					return;
+					return state.searchItems[state.activeIndex];
 				}
 			}
 			let requestId;
@@ -377,6 +379,7 @@
 					state.activeIndex = selectedIndex;
 				} else if (selectedItemCode) {
 					state.activeIndex = -1;
+					els.search.removeAttribute("aria-activedescendant");
 					setStatus(selectedItemCode + " is no longer available in the current search results.", "error");
 				} else {
 					state.activeIndex = state.searchItems.length ? 0 : -1;
@@ -388,7 +391,8 @@
 						state.searchCache.delete(state.searchCache.keys().next().value);
 					}
 				}
-				if (shouldRender && flight.render) renderResults();
+				if ((shouldRender && flight.render) || (selectedItemCode && selectedIndex < 0)) renderResults();
+				return state.searchItems[state.activeIndex];
 			} catch (error) {
 				setStatus(error.message, "error");
 			} finally {
@@ -398,6 +402,12 @@
 		}
 
 		const searchDebouncer = createDebouncer(searchItems, 100);
+
+		async function selectSearchItem(itemCode) {
+			searchDebouncer.cancel();
+			const item = await searchItems({ cache: true, render: false, itemCode: itemCode });
+			if (item && state.searchItems.includes(item)) addItem(item);
+		}
 
 		function addItem(item) {
 			if (state.pending || state.submitting) return;
@@ -755,7 +765,7 @@
 			if (!button || !els.results.contains(button)) return;
 			const li = button.closest(".search-option");
 			const item = state.searchItems[Number(li.dataset.index)];
-			if (item) addItem(item);
+			if (item) selectSearchItem(item.item_code);
 		});
 		els.search.addEventListener("input", function () {
 			// Any typed change invalidates the currently displayed results immediately;
@@ -779,11 +789,7 @@
 				event.preventDefault();
 				// Hardware scanners type and hit Enter faster than the debounce; cancel
 				// any pending search and resolve the current input, reusing only a bounded fresh scan cache entry.
-				searchDebouncer.cancel();
-				searchItems({ cache: true, render: false }).then(function () {
-					const item = state.activeIndex >= 0 ? state.searchItems[state.activeIndex] : null;
-					if (item) addItem(item);
-				});
+				selectSearchItem();
 			} else if (event.key === "Escape") {
 				hideResults();
 			}
