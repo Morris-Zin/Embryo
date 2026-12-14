@@ -269,8 +269,8 @@ class AddedTest(unittest.TestCase):
         workflow = (REPO_ROOT / ".github/workflows/autoloop-gate.yml").read_text(encoding="utf-8")
         _, shadow_step = workflow.split("- name: Report Phase 2 shadow verification", 1)
         self.assertIn("continue-on-error: true", shadow_step)
-        self.assertIn("steps.trusted_finalize.outputs.legacy_integrated_result", shadow_step)
-        self.assertIn("steps.trusted_finalize.outcome", shadow_step)
+        self.assertIn("needs.autoloop-integrity.outputs.legacy_integrated_result", shadow_step)
+        self.assertIn("needs.autoloop-integrity.result", shadow_step)
 
     def test_ci_integration_reporting_failure_cannot_change_finalize(self):
         repo, base, attestation = self.ready_pr_fixture("ci-output-failure")
