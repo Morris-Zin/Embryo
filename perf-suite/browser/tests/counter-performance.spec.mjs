@@ -8,6 +8,7 @@ import {
   installProbe,
   itemCode,
   loginContext,
+  measureBarcodeRepeat,
   measureBarcodeScan,
   openCounter,
   probeSummary,
@@ -608,5 +609,56 @@ test.describe("cashier counter performance regressions", () => {
 
     const after = await collect();
     expect(after - before, "heap growth after GC across repeated scan/clear cycles").toBeLessThan(4 * 1024 * 1024);
+  });
+
+  test("changing sales customers requires clearing the priced basket", async ({ page }) => {
+    test.skip(!fixtureMode, "Uses synthetic customer prices");
+    await openAuthenticatedCounter(page);
+    const ann = "KM-CUST-0001";
+    const bob = "KM-CUST-0002";
+    const rates = { [ann]: 500, [bob]: 400 };
+    await page.route("**/api/method/khitmee_ops.api.search.search_items?*", (route) => {
+      const customer = new URL(route.request().url()).searchParams.get("customer");
+      return route.fulfill({
+        json: { message: { items: [{ item_code: "PEN", stock_uom: "Piece", rate: rates[customer] }] } },
+      });
+    });
+
+    const customer = page.locator("#customer");
+    const rows = page.locator("#lines-body tr");
+    const subtotal = page.locator("#subtotal");
+    const resetHint = page.getByText("Clear the basket to change customers.");
+    const search = page.locator("#item-search");
+    await customer.selectOption("");
+    await search.fill("111");
+    await search.press("Enter");
+    await expect(customer).toBeFocused();
+    await expect(customer).toBeEnabled();
+    await expect(rows).toHaveCount(0);
+    await search.clear();
+
+    for (const selected of [ann, bob, ann]) {
+      await customer.selectOption(selected);
+      await measureBarcodeScan(page, "111", 0);
+      await expect(customer).toBeDisabled();
+      await expect(customer).toHaveValue(selected);
+      await expect(resetHint).toBeVisible();
+      const [rate, total, empty] = await page.evaluate(
+        (price) => [price, price * 2, 0].map(window.KhitmeeCounterCore.formatMoney), rates[selected],
+      );
+      await expect(rows.locator(".line-rate")).toHaveText(rate);
+      await expect(subtotal).toHaveText(rate);
+
+      await measureBarcodeRepeat(page, "111", 0, 2);
+      await expect(rows).toHaveCount(1);
+      await expect(rows.locator(".line-amount")).toHaveText(total);
+      await expect(subtotal).toHaveText(total);
+
+      await page.locator("#clear-lines").click();
+      await expect(rows).toHaveCount(0);
+      await expect(subtotal).toHaveText(empty);
+      await expect(customer).toBeEnabled();
+      await expect(resetHint).toBeHidden();
+    }
   });
 });

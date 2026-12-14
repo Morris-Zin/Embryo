@@ -102,6 +102,7 @@
 			warehouse: document.getElementById("warehouse"),
 			targetWarehouse: document.getElementById("target-warehouse"),
 			customer: document.getElementById("customer"),
+			customerResetHint: document.getElementById("customer-reset-hint"),
 			customerSearch: document.getElementById("customer-search"),
 			customerMore: document.getElementById("customer-more"),
 			paymentMode: document.getElementById("payment-mode"),
@@ -172,7 +173,7 @@
 		function refillCustomers(rows, append) {
 			if (!els.customer) return;
 			const selected = els.customer.value;
-			if (!append) els.customer.innerHTML = "";
+			if (!append) els.customer.replaceChildren(option("Choose customer", ""));
 			rows.forEach(function (row) {
 				els.customer.appendChild(option(row.customer_name || row.name, row.name));
 			});
@@ -400,6 +401,10 @@
 
 		function addItem(item) {
 			if (state.pending || state.submitting) return;
+			if (els.customer && !els.customer.value) {
+				els.customer.reportValidity();
+				return;
+			}
 			const existingIndex = state.lines.findIndex(function (line) {
 				return line.item_code === item.item_code;
 			});
@@ -536,6 +541,11 @@
 			});
 			els.totalQty.textContent = formatQty(totalQty);
 			els.subtotal.textContent = config.showRates ? formatMoney(subtotal) : formatQty(totalQty);
+			if (els.customer) {
+				const hasLines = state.lines.length > 0;
+				els.customer.toggleAttribute("disabled", hasLines || Boolean(state.pending));
+				els.customerResetHint?.toggleAttribute("hidden", !hasLines);
+			}
 			els.submit.disabled = (!state.lines.length && !state.pending) || state.submitting;
 		}
 
@@ -779,6 +789,13 @@
 			}
 		});
 
+		if (els.customer) {
+			els.customer.addEventListener("change", function () {
+				state.searchRequestId += 1;
+				hideResults();
+				searchDebouncer.schedule();
+			});
+		}
 		if (els.customerSearch) {
 			els.customerSearch.addEventListener("input", function () {
 				customerDebouncer.schedule();
