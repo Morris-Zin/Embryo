@@ -567,7 +567,7 @@ class TestRustOracleDiff(unittest.TestCase):
 			self.assertEqual(args.parity_token, "khitmee-local-parity")
 
 	def test_all_sections_exclude_unimplemented_and_zero_case_guard_fails_closed(self):
-		self.assertEqual(rod.ALL_SECTIONS, ("voucher", "search", "gp", "sb", "permissions"))
+		self.assertEqual(rod.ALL_SECTIONS, ("voucher", "search", "gp", "sb", "fs", "permissions"))
 		self.assertNotIn("export", rod.ALL_SECTIONS)
 		self.assertNotIn("returns", rod.ALL_SECTIONS)
 		missing = rod.validate_section_coverage({"voucher", "search", "gp"}, [{"section": "search"}])
@@ -819,6 +819,40 @@ class TestRustOracleDiff(unittest.TestCase):
 			self.assertEqual(cmd[cmd.index("--oracle-cache-dir") + 1], "/tmp/khitmee-oracle-cache")
 			self.assertEqual(cmd[cmd.index("--oracle-manifest") + 1], "/tmp/khitmee-oracle-manifest/manifest.json")
 			self.assertEqual(cmd[cmd.index("--oracle-manifest-sha256") + 1], "a" * 64)
+
+	def test_diff_financial_statement_response_exact_equality_type_and_key_order(self):
+		oracle_msg = {
+			"columns": [{"fieldname": "account", "label": "Account", "fieldtype": "Link", "options": "Account", "width": 300}],
+			"result": [{"account": "Sales - KMD", "dec_2026": 100.0, "has_value": True}],
+			"message": None,
+			"chart": {"data": {"labels": ["2026"], "datasets": [{"name": "Income", "values": [100.0]}]}, "type": "bar"},
+			"report_summary": [{"value": 100.0, "label": "Profit This Year", "datatype": "Currency", "currency": "USD"}],
+			"skip_total_row": 100.0,
+			"status": None,
+			"execution_time": 96.1,
+			"add_total_row": 0,
+		}
+		rust_ok = copy.deepcopy(oracle_msg)
+		rust_ok["execution_time"] = 16.2
+		self.assertEqual(rod.diff_financial_statement_response(rust_ok, oracle_msg), [])
+
+		rust_int_zero = copy.deepcopy(rust_ok)
+		rust_int_zero["skip_total_row"] = 100
+		diffs = rod.diff_financial_statement_response(rust_int_zero, oracle_msg)
+		self.assertEqual(len(diffs), 1)
+		self.assertEqual(diffs[0]["kind"], "type")
+
+		rust_reordered = copy.deepcopy(rust_ok)
+		rust_reordered["result"] = [{"dec_2026": 100.0, "account": "Sales - KMD", "has_value": True}]
+		diffs = rod.diff_financial_statement_response(rust_reordered, oracle_msg)
+		self.assertEqual(len(diffs), 1)
+		self.assertEqual(diffs[0]["kind"], "key_order")
+
+		rust_drift = copy.deepcopy(rust_ok)
+		rust_drift["result"][0]["dec_2026"] = 100.001
+		diffs = rod.diff_financial_statement_response(rust_drift, oracle_msg)
+		self.assertEqual(len(diffs), 1)
+		self.assertEqual(diffs[0]["kind"], "exact")
 
 
 if __name__ == "__main__":
