@@ -423,10 +423,15 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 	def test_ui_export_requires_a_long_queue_worker_before_creating_a_log(self):
 		jobs = self.installed_modules["frappe.utils.background_jobs"]
 		jobs.get_workers.return_value = []
+		self.fake._ = str
+		self.fake.throw = Mock(side_effect=export_service.ProfitExportUnavailableError)
 		with self.assertRaises(export_service.ProfitExportUnavailableError) as error:
 			export_service.enqueue_profit_csv_export({"company": "Company"})
 
 		self.assertEqual(error.exception.http_status_code, 503)
+		message, exception = self.fake.throw.call_args.args
+		self.assertIn("not queued", message)
+		self.assertIs(exception, export_service.ProfitExportUnavailableError)
 		jobs.get_queue.assert_called_once_with("long")
 		jobs.get_workers.assert_called_once_with(jobs.get_queue.return_value)
 		self.fake.db.rollback()

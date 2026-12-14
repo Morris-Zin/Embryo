@@ -799,7 +799,10 @@ def enqueue_profit_csv_export_for_user(
 		from frappe.utils.background_jobs import get_queue, get_workers
 
 		if not get_workers(get_queue("long")):
-			raise ProfitExportUnavailableError("No profit export worker is available. Retry later.")
+			frappe.throw(
+				frappe._("Profit CSV export was not queued because no worker is available. Please try again later."),
+				ProfitExportUnavailableError,
+			)
 
 	export_uuid = str(uuid.uuid4())
 	expires_at = _now_datetime() + timedelta(hours=24)
