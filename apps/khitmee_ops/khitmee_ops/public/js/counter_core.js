@@ -628,6 +628,14 @@
 			if (!state.lines.length) {
 				throw new Error("Add at least one item before submitting.");
 			}
+			const activeQty = document.activeElement;
+			if (activeQty?.matches('input[data-action="qty"]') && els.linesBody.contains(activeQty)) {
+				const qty = Number(activeQty.value);
+				if (!Number.isFinite(qty) || qty <= 0) {
+					throw new Error("Enter a quantity greater than zero.");
+				}
+				setQty(Number(activeQty.closest("tr").dataset.index), qty);
+			}
 			return config.validate(els);
 		}
 
