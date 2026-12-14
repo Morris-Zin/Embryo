@@ -393,6 +393,21 @@ impl DashboardViewState {
             let range = choice.and_then(|choice| choice.date_range.as_ref());
             let request_timespan =
                 timespan.filter(|span| *span != CUSTOM_DATE_RANGE || range.is_some());
+            if text(chart, "chart_type") == "Custom" {
+                let config = json!({
+                    "time_interval": interval,
+                    "timespan": request_timespan,
+                    "from_date": range.map(|(start, _)| start.as_str()),
+                    "to_date": range.map(|(_, end)| end.as_str()),
+                    "heatmap_year": Value::Null,
+                });
+                return retry_when_busy(|| {
+                    crate::frappe_workspace::chart_filters::fetch_filtered_chart(
+                        client, chart, &config, &filters, true,
+                    )
+                })
+                .map(|payload| parse_dashboard_chart_response(name, text(chart, "type"), &payload));
+            }
             retry_when_busy(|| {
                 client.dashboard_chart_get_raw(
                     name,
