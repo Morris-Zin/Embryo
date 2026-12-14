@@ -1175,12 +1175,19 @@ fn set_active_view_loading(views: &mut FrappeViewsController, loading: bool) {
     }
 }
 
+fn adopt_named_dashboard_identity(views: &mut FrappeViewsController, name: &str) {
+    if !views.dashboard.named_dashboard || views.dashboard.dashboard_name != name {
+        views.dashboard.chart_choices.clear();
+    }
+    views.dashboard.named_dashboard = true;
+    views.dashboard.dashboard_name = name.to_owned();
+}
+
 fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, route: &Route) {
     if let Route::NamedDashboard { name } = route {
         let name = name.clone();
         desk.views.active_view = FrappeViewMode::Dashboard;
-        desk.views.dashboard.named_dashboard = true;
-        desk.views.dashboard.dashboard_name = name.clone();
+        adopt_named_dashboard_identity(&mut desk.views, &name);
         desk.views.error_dialog.clear();
         queue_view_work(app, state, desk, move |views, client| {
             let _ = views.open_named_dashboard(&name, Some(client));

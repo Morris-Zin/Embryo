@@ -116,3 +116,16 @@ fn revalidated_boot_survives_form_round_row_wise_tax_overlay() {
     let replaced = json!({"user": {"name": "other@example.com"}, "sysdefaults": {"currency": "MMK"}});
     assert!(!boot_matches_ignoring_form_overlay(&replaced, &stale));
 }
+
+#[test]
+fn switching_named_dashboards_drops_the_previous_chart_choices() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+    let mut views = FrappeViewsController::new("Sales Invoice", today);
+    adopt_named_dashboard_identity(&mut views, "Selling");
+    views.dashboard.chart_choices.insert("Sales Trends".to_owned(), Default::default());
+    adopt_named_dashboard_identity(&mut views, "Selling");
+    assert!(views.dashboard.chart_choices.contains_key("Sales Trends"));
+    adopt_named_dashboard_identity(&mut views, "Accounts");
+    assert!(views.dashboard.chart_choices.is_empty());
+    assert_eq!(views.dashboard.dashboard_name, "Accounts");
+}
