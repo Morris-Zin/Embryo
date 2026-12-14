@@ -54,6 +54,20 @@ test.describe("cashier counter performance regressions", () => {
     }
   });
 
+  test("short screens show an F9 rejection while scanning", async ({ page }) => {
+    test.skip(!fixtureMode, "Use the synthetic cashier for posting responses");
+    await page.setViewportSize({ width: 360, height: 600 });
+    await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", route => route.fulfill({
+      status: 422,
+      json: { message: { error: { message: "Check the payment" } } },
+    }));
+    await openAuthenticatedCounter(page);
+    await measureBarcodeScan(page, ean13ForIndex(0), 0);
+    await page.locator("#item-search").press("F9");
+    await expect(page.locator("#status")).toHaveText("Check the payment");
+    await expect(page.locator("#status")).toBeInViewport({ ratio: 1 });
+  });
+
   test("narrow invoices keep scanned rows and quantity controls in view", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await openAuthenticatedCounter(page);

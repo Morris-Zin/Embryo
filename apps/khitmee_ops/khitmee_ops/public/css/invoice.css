@@ -265,7 +265,16 @@
 .invoice-total { display: grid; text-align: end; font-weight: 600; }
 .invoice-total strong { font-size: 24px; line-height: 1.25; }
 .settlement .submit-button { min-block-size: 48px; padding-inline: 14px; font-weight: 600; font-size: 14px; }
-.invoice .status { grid-row: auto; font-size: 12px; padding-block: 6px; text-align: start; }
+.invoice .status {
+	position: sticky;
+	inset-block-end: 0;
+	z-index: 2;
+	grid-row: auto;
+	background: white;
+	font-size: 12px;
+	padding-block: 6px;
+	text-align: start;
+}
 .invoice .status[data-kind="success"] { color: #146345; }
 
 @container counter (inline-size < 68rem) {
@@ -282,7 +291,7 @@
 	.module-rail { display: flex; }
 	.module-rail a { flex: 1; display: flex; justify-content: center; align-items: center; min-block-size: 44px; }
 	.module-rail svg { inline-size: 20px; block-size: 20px; }
-	.invoice-form { block-size: auto; border: 0; grid-template-rows: auto auto auto minmax(12rem, 40dvh) auto auto; }
+	.invoice-form { block-size: auto; border: 0; grid-template-rows: auto auto auto auto minmax(12rem, 40dvh) auto; }
 	.invoice-toolbar h1 { order: -1; inline-size: 100%; padding: 4px; font-size: 16px; }
 	.invoice-toolbar button { flex: 1; font-size: 11px; padding-inline: 2px; }
 	.entry-row { flex-direction: column; gap: 6px; align-items: start; }
@@ -291,7 +300,12 @@
 	.settlement { grid-template-columns: 1fr 1fr; }
 	.settlement > label, .settlement .submit-button { grid-column: 1 / -1; }
 	.invoice-total { text-align: end; }
-	.invoice .status { padding-block-end: max(6px, env(safe-area-inset-bottom, 0px)); }
+	.invoice .status { grid-row: 2; inset-block: 0 auto; }
+	.settlement { padding-block-end: max(10px, env(safe-area-inset-bottom, 0px)); }
+}
+
+@media (width < 48rem) {
+	html { scroll-padding-block: 4rem 1rem; }
 }
 
 @container counter (inline-size < 54rem) {
