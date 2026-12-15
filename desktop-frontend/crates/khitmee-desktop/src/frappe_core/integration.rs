@@ -5681,6 +5681,9 @@ mod workspace_chart_filters;
 mod desktop_test_support;
 mod report_charts;
 #[cfg(test)]
+#[path = "report_filter_tests.rs"]
+mod report_filter_tests;
+#[cfg(test)]
 #[path = "report_group_tests.rs"]
 mod report_group_tests;
 #[cfg(test)]

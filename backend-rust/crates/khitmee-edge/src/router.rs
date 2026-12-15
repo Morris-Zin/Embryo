@@ -1149,24 +1149,43 @@ async fn execute_hot_route(
         }
         HotRoute::QueryReportRun => {
             let report_name = param_nonempty_str(&params, "report_name").unwrap_or_default();
+            let is_fs = matches!(
+                report_name.as_str(),
+                "Profit and Loss Statement" | "Balance Sheet" | "Cash Flow"
+            );
             let stock_shape_supported = report_name != "Stock Balance"
                 || (!param_sbool_truthy(&params, "custom_columns")
                     && !param_sbool_truthy(&params, "is_tree")
                     && !param_sbool_truthy(&params, "parent_field")
                     && !param_sbool_truthy(&params, "user")
                     && !param_sbool_truthy(&params, "js_filters"));
-            if !matches!(report_name.as_str(), "Fast Gross Profit" | "Stock Balance")
+            let fs_shape_supported = !is_fs
+                || (!param_sbool_truthy(&params, "custom_columns")
+                    && !param_sbool_truthy(&params, "user"));
+            if (!matches!(report_name.as_str(), "Fast Gross Profit" | "Stock Balance") && !is_fs)
                 || !stock_shape_supported
+                || !fs_shape_supported
             {
                 Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint))
             } else {
-                match parse_json_value(params.get("filters")) {
-                    Ok(filters) => {
+                let parsed_js_filters = if is_fs && param_sbool_truthy(&params, "js_filters") {
+                    match parse_json_value(params.get("js_filters")) {
+                        Ok(Value::Null) => Ok(None),
+                        Ok(val) => Ok(Some(val)),
+                        Err(_) => Err(FallbackReason::UnsupportedEndpoint),
+                    }
+                } else {
+                    Ok(None)
+                };
+                match (parse_json_value(params.get("filters")), parsed_js_filters) {
+                    (_, Err(reason)) => Ok(EngineOutcome::Fallback(reason)),
+                    (Ok(filters), Ok(js_filters)) => {
                         let req = QueryReportRequest {
                             report_name,
                             filters: if filters.is_null() { json!({}) } else { filters },
                             ignore_prepared_report: param_truthy(&params, "ignore_prepared_report"),
                             are_default_filters: param_truthy(&params, "are_default_filters"),
+                            js_filters,
                         };
                         match state.profit.run_query_report_spooled(&auth, &req).await {
                             Err(e) => Err(e),
@@ -1187,7 +1206,7 @@ async fn execute_hot_route(
                             }
                         }
                     }
-                    Err(e) => Err(e),
+                    (Err(e), _) => Err(e),
                 }
             }
         }

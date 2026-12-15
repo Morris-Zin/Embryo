@@ -86,11 +86,11 @@ struct NumericSettings {
 }
 
 #[derive(Debug, Clone, Default)]
-struct DocTypeGrants {
-    read: bool,
-    report: bool,
-    select: bool,
-    owner_only: bool,
+pub(crate) struct DocTypeGrants {
+    pub(crate) read: bool,
+    pub(crate) report: bool,
+    pub(crate) select: bool,
+    pub(crate) owner_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -327,7 +327,7 @@ impl FirstSeenTieDetector {
     }
 }
 
-fn py_truthy(value: Option<&Value>) -> bool {
+pub(crate) fn py_truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
         Some(Value::Bool(v)) => *v,
@@ -338,7 +338,7 @@ fn py_truthy(value: Option<&Value>) -> bool {
     }
 }
 
-fn filter_string(filter_map: &Map<String, Value>, key: &str) -> Option<String> {
+pub(crate) fn filter_string(filter_map: &Map<String, Value>, key: &str) -> Option<String> {
     match filter_map.get(key) {
         Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
         _ => None,
@@ -406,22 +406,22 @@ fn parse_stock_filters(filter_map: &Map<String, Value>) -> Option<StockFilters> 
     })
 }
 
-fn decimal_opt(row: &MySqlRow, col: &str) -> Option<f64> {
+pub(crate) fn decimal_opt(row: &MySqlRow, col: &str) -> Option<f64> {
     if let Ok(value) = row.try_get::<Option<Decimal>, _>(col) {
         return value.and_then(|v| v.to_f64());
     }
     row.try_get::<Option<f64>, _>(col).ok().flatten()
 }
 
-fn decimal_val(row: &MySqlRow, col: &str) -> f64 {
+pub(crate) fn decimal_val(row: &MySqlRow, col: &str) -> f64 {
     decimal_opt(row, col).unwrap_or(0.0)
 }
 
-fn string_opt(row: &MySqlRow, col: &str) -> Option<String> {
+pub(crate) fn string_opt(row: &MySqlRow, col: &str) -> Option<String> {
     row.try_get::<Option<String>, _>(col).ok().flatten()
 }
 
-fn string_val(row: &MySqlRow, col: &str) -> String {
+pub(crate) fn string_val(row: &MySqlRow, col: &str) -> String {
     row.try_get::<Option<String>, _>(col)
         .ok()
         .flatten()
@@ -433,7 +433,7 @@ fn string_flt(value: &str) -> f64 {
     normalized.parse::<f64>().unwrap_or(0.0)
 }
 
-fn parse_cint(value: Option<&str>) -> i32 {
+pub(crate) fn parse_cint(value: Option<&str>) -> i32 {
     let Some(raw) = value.map(str::trim).filter(|s| !s.is_empty()) else {
         return 0;
     };
@@ -465,7 +465,7 @@ async fn load_report_meta(pool: &Pool<MySql>) -> Result<Option<ReportMeta>, Engi
     }))
 }
 
-async fn begin_repeatable_read_ro(
+pub(crate) async fn begin_repeatable_read_ro(
     pool: &Pool<MySql>,
 ) -> Result<Transaction<'static, MySql>, EngineError> {
     Ok(pool
@@ -596,7 +596,7 @@ async fn role_rows_for_report(
     .await?))
 }
 
-async fn doctype_grants(
+pub(crate) async fn doctype_grants(
     pool: &Pool<MySql>,
     auth: &AuthContext,
     doctype: &str,
@@ -1580,7 +1580,7 @@ fn round_and_filter_rows(
     map.index = new_index;
 }
 
-fn json_float(value: f64) -> Value {
+pub(crate) fn json_float(value: f64) -> Value {
     serde_json::Number::from_f64(value)
         .map(Value::Number)
         .unwrap_or(Value::Null)
@@ -2505,7 +2505,7 @@ pub async fn run_stock_balance_report(
             message: None,
             chart: None,
             report_summary: None,
-            skip_total_row: 0,
+            skip_total_row: Value::from(0),
             status: None,
             execution_time: meta.execution_time,
             add_total_row: if meta.add_total_row != 0 { 1 } else { 0 },

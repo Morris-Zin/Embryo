@@ -275,6 +275,12 @@ pub struct QueryReportRequest {
     pub ignore_prepared_report: bool,
     #[serde(default)]
     pub are_default_filters: bool,
+    #[serde(default)]
+    pub js_filters: Option<Value>,
+}
+
+fn default_skip_total_row() -> Value {
+    Value::from(0)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -284,8 +290,8 @@ pub struct QueryReportResponse {
     pub message: Option<Value>,
     pub chart: Option<Value>,
     pub report_summary: Option<Value>,
-    #[serde(default)]
-    pub skip_total_row: i32,
+    #[serde(default = "default_skip_total_row")]
+    pub skip_total_row: Value,
     pub status: Option<Value>,
     #[serde(default)]
     pub execution_time: f64,
