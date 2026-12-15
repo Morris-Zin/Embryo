@@ -265,7 +265,7 @@ impl FrappeWriteController {
             if field.key == fieldname {
                 fieldtype = field.fieldtype.clone();
                 field.value = raw_value.to_owned();
-                if field.fieldtype == "Check" {
+                if matches!(field.fieldtype.as_str(), "Check" | "Pill Check") {
                     field.checked = matches!(raw_value.trim(), "1" | "true" | "True" | "yes");
                 }
                 break;

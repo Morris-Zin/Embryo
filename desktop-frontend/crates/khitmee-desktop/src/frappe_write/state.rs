@@ -107,7 +107,7 @@ pub fn json_value_to_display_string(value: Option<&Value>) -> String {
 
 pub fn coerce_field_json_value(fieldtype: &str, raw_value: &str) -> Value {
     match fieldtype {
-        "Check" => {
+        "Check" | "Pill Check" => {
             let checked = matches!(raw_value.trim(), "1" | "true" | "True" | "yes");
             json!(if checked { 1 } else { 0 })
         }
@@ -349,7 +349,7 @@ impl QuickEntryState {
             if field.key == key {
                 fieldtype = field.fieldtype.clone();
                 field.value = raw_value.to_owned();
-                if field.fieldtype == "Check" {
+                if matches!(field.fieldtype.as_str(), "Check" | "Pill Check") {
                     field.checked = matches!(raw_value.trim(), "1" | "true" | "True" | "yes");
                 }
                 break;

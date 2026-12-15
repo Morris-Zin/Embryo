@@ -2791,8 +2791,11 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 }
 
 fn dialog_field_to_slint(spec: &DialogFieldSpec) -> FrappeDialogField {
-    let options: Vec<SharedString> = if spec.fieldtype == "Select" {
-        spec.options.split('\n').map(|option| option.trim().into()).collect()
+    let options: Vec<SharedString> = if matches!(spec.fieldtype.as_str(), "Select" | "Variant Number") {
+        spec.options.split('\n')
+            .filter(|option| spec.fieldtype != "Variant Number" || !option.is_empty())
+            .map(|option| option.trim().into())
+            .collect()
     } else {
         Vec::new()
     };
@@ -4578,6 +4581,27 @@ pub fn bind_full_desk_callbacks(
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
+    app.on_quick_entry_field_focus_gained({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            if desk_ref.write.state.quick_entry.busy
+                || !item_variants::is_attribute_search(&desk_ref, key.as_str(), "Item Attribute Value")
+            {
+                return;
+            }
+            item_variants::edit(&mut desk_ref, key.as_str(), "");
+            let state_ref = state.borrow();
+            if let Some(client) = state_ref.erp_client.clone() {
+                desk_writes::start_link_search(&app, &mut desk_ref, client, key.as_str(),
+                    key.as_str(), "Item Attribute Value", "", &state_ref, None);
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
     app.on_stock_selector_field_committed({
         let app = app.as_weak();
         let state = state.clone();
@@ -4732,8 +4756,14 @@ pub fn bind_full_desk_callbacks(
             let was_inclusive = state_ref.frappe_current_document_payload.as_ref().is_some_and(|doc| {
                 khitmee_erp::write_path::value_is_truthy(doc["taxes"][modal.row_index].get("included_in_print_rate"))
             });
+            let variant_setting = state_ref.frappe_current_document_payload.as_ref().is_some_and(|doc| {
+                doc["doctype"] == "Item Variant Settings"
+                    && desk_ref.write.state.child_row_modal.table_fieldname == "fields" && key == "field_name"
+            });
+            let mapped_value = variant_setting.then(|| item_variants::variant_settings_option_value(val.as_str()));
+            let value = mapped_value.as_deref().unwrap_or(val.as_str());
             let updated = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
-                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str()));
+                desk_ref.write.edit_child_row_field(doc, key.as_str(), value));
             if updated {
                 state_ref.frappe_form_dirty = true;
             }
