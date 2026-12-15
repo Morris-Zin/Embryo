@@ -468,6 +468,10 @@ pub(crate) fn frappe_eval_condition_expression_with_parent(
     if expression.is_empty() {
         return false;
     }
+    if expression == "erpnext.stock.is_subcontracting_or_return_transfer(doc)" {
+        return doc["purpose"] == "Send to Subcontractor"
+            || doc["purpose"] == "Material Transfer" && frappe_js_truthy(&doc["is_return"]);
+    }
     let alternatives = frappe_split_top_level(expression, "||");
     if alternatives.len() > 1 {
         return alternatives.iter().any(|part| frappe_eval_condition_expression_with_parent(part, doc, parent));

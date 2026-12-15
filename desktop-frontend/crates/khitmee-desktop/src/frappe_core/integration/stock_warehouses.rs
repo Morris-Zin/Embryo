@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 pub(super) fn handles(doc: &Value, field: &str) -> bool {
     doc["doctype"] == "Stock Entry"
         && matches!(field, "stock_entry_type" | "from_warehouse" | "to_warehouse" | "add_to_transit"
-            | "outgoing_stock_entry" | "apply_putaway_rule" | "cost_center"
+            | "outgoing_stock_entry" | "apply_putaway_rule" | "cost_center" | "purchase_order" | "subcontracting_order"
             | "source_warehouse_address" | "target_warehouse_address")
 }
 
@@ -42,6 +42,33 @@ pub(super) fn apply_header(
     precision: &TransactionPrecision<'_>,
 ) -> Result<(), String> {
     match field {
+        "purchase_order" | "subcontracting_order" => {
+            let other = if field == "purchase_order" { "subcontracting_order" } else { "purchase_order" };
+            let Some(source) = doc[field].as_str().filter(|source| !source.is_empty()).map(str::to_owned) else {
+                return Ok(());
+            };
+            doc[other] = "".into();
+            if doc["items"].as_array().and_then(|items| items.first())
+                .is_some_and(|row| !truthy(&row["item_code"]))
+            {
+                doc["items"].as_array_mut().unwrap().remove(0);
+            }
+            let mut mapped = retry_when_busy(|| client.post_method("frappe.model.mapper.map_docs", &json!({
+                "method":"erpnext.stock.doctype.stock_entry.stock_entry.get_items_from_subcontract_order",
+                "source_names":json!([source.as_str()]).to_string(),
+                "target_doc":doc.to_string(),
+            }))).map_err(|error| friendly_message(error.as_ref()))?;
+            if mapped["doctype"] == doc["doctype"] {
+                for key in ["name", "__islocal", "__onload"] {
+                    if mapped.get(key).is_none() {
+                        if let Some(value) = doc.get(key) { mapped[key] = value.clone(); }
+                    }
+                }
+                *doc = mapped;
+                doc["__unsaved"] = json!(1);
+            }
+            return Ok(());
+        }
         "outgoing_stock_entry" => {
             doc["__unsaved"] = json!(1);
             let response = client.call_document_method(doc, "set_items_for_stock_in", &Value::Null)
@@ -338,4 +365,74 @@ mod tests {
             }}));
         });
     }
+
+    #[test]
+    fn subcontracting_order_links_map_items_into_stock_entry() {
+        const MAP: &str = "POST /api/method/frappe.model.mapper.map_docs";
+        run_ui(|events| {
+            for (field, target, source, other) in [
+                ("purchase_order", "Purchase Order", "PO-1", "subcontracting_order"),
+                ("subcontracting_order", "Subcontracting Order", "SCO-1", "purchase_order"),
+            ] {
+                let server = DeskServer::new(move |request| {
+                    let message = match request.route.as_str() {
+                        "POST /api/method/frappe.client.validate_link_and_fetch" => json!({"name":source}),
+                        MAP => {
+                            let args: Value = serde_json::from_str(&request.body).unwrap();
+                            let mut mapped: Value = serde_json::from_str(args["target_doc"].as_str().unwrap()).unwrap();
+                            mapped.as_object_mut().unwrap().remove("name");
+                            mapped["supplier"] = json!("Vendor");
+                            mapped["items"] = json!([{"item_code":"RM","qty":2,"s_warehouse":"Stores","t_warehouse":"Supplier"}]);
+                            mapped
+                        }
+                        _ => json!({}),
+                    };
+                    DeskReply::json(json!({"message":message}))
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype:"Stock Entry".into(), name:"STE-1".into(),
+                });
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec!["Stock Entry".into()];
+                    state.frappe_current_document = "STE-1".into();
+                    state.frappe_metadata.insert("Stock Entry".into(), json!({"docs":[
+                        {"name":"Stock Entry","fields":[
+                            {"fieldname":"purchase_order","fieldtype":"Link","options":"Purchase Order"},
+                            {"fieldname":"subcontracting_order","fieldtype":"Link","options":"Subcontracting Order"},
+                        ]},
+                    ]}));
+                    let mut doc = json!({
+                        "doctype":"Stock Entry","name":"STE-1","__islocal":1,"docstatus":0,"company":"Co",
+                        "purpose":"Send to Subcontractor","items":[{"qty":1}],
+                    });
+                    doc[field] = Value::Null;
+                    doc[other] = json!("OTHER");
+                    state.frappe_current_document_payload = Some(doc);
+                }
+                desk_writes::choose_form_link(&fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(),
+                    field.into(), target.into(), source.into());
+                events.until("subcontracting items mapped", || !fixture.app.get_frappe_form_busy());
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                assert_eq!(doc["name"], "STE-1");
+                assert_eq!(doc["__islocal"], 1);
+                assert_eq!(doc[field], source);
+                assert_eq!(doc[other], "");
+                assert_eq!(doc["supplier"], "Vendor");
+                assert_eq!(doc["items"][0]["item_code"], "RM");
+                assert!(state.frappe_form_dirty);
+                let requests = server.requests.lock().unwrap();
+                let request = requests.iter().find(|request| request.route == MAP).unwrap();
+                let body: Value = serde_json::from_str(&request.body).unwrap();
+                assert_eq!(body["method"], "erpnext.stock.doctype.stock_entry.stock_entry.get_items_from_subcontract_order");
+                assert_eq!(body["source_names"], json!([source]).to_string());
+                let target_doc: Value = serde_json::from_str(body["target_doc"].as_str().unwrap()).unwrap();
+                assert_eq!(target_doc[field], source);
+                assert_eq!(target_doc[other], "");
+                assert!(target_doc["items"].as_array().unwrap().is_empty());
+            }
+        });
+    }
+
 }
