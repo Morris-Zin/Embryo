@@ -1,5 +1,6 @@
 use super::*;
 use crate::frappe_core::list::{frappe_js_number as number, frappe_js_truthy as truthy};
+use crate::frappe_core::transaction_totals::{round_js, RoundingMethod};
 use serde_json::{json, Value};
 
 pub(in crate::frappe_core) const LABEL: &str = "UnReconcile";
@@ -71,6 +72,66 @@ fn fraction_units(value: Option<&Value>) -> String {
     }
 }
 
+fn grouped_digits(digits: &str, separator: &str, indian: bool) -> String {
+    let len = digits.len();
+    if len <= 3 { return digits.to_owned(); }
+    if indian {
+        let split = len - 3;
+        let last = &digits[split..];
+        let mut end = split;
+        let mut groups = Vec::new();
+        while end > 0 {
+            let start = end.saturating_sub(2);
+            groups.push(&digits[start..end]);
+            end = start;
+        }
+        groups.reverse();
+        let mut output = groups.join(separator);
+        output.push_str(separator);
+        output.push_str(last);
+        output
+    } else {
+        let first = match len % 3 { 0 => 3, remainder => remainder };
+        let mut output = digits[..first].to_owned();
+        let mut index = first;
+        while index < len {
+            output.push_str(separator);
+            output.push_str(&digits[index..index + 3]);
+            index += 3;
+        }
+        output
+    }
+}
+
+fn format_display_number(value: f64, precision: usize, number_format: &str) -> String {
+    if !value.is_finite() { return value.to_string(); }
+    let normalized = if value == 0.0 { 0.0 } else { value };
+    let fixed = format!("{:.*}", precision, normalized);
+    let negative = fixed.starts_with('-');
+    let unsigned = fixed.strip_prefix('-').unwrap_or(&fixed);
+    let (integer, fraction) = unsigned.split_once('.')
+        .map(|(integer, fraction)| (integer, Some(fraction))).unwrap_or((unsigned, None));
+    let (group_separator, decimal_separator, indian) = match number_format.trim() {
+        "#.###,##" => (".", ",", false),
+        "# ###.##" => (" ", ".", false),
+        "# ###,##" => (" ", ",", false),
+        "#'###.##" => ("'", ".", false),
+        "#, ###.##" => (", ", ".", false),
+        "#,##,###.##" => (",", ".", true),
+        "#.###" => (".", "", false),
+        "#,###" => (",", "", false),
+        _ => (",", ".", false),
+    };
+    let mut output = String::new();
+    if negative { output.push('-'); }
+    output.push_str(&grouped_digits(integer, group_separator, indian));
+    if let Some(fraction) = fraction.filter(|fraction| !fraction.is_empty() && !decimal_separator.is_empty()) {
+        output.push_str(decimal_separator);
+        output.push_str(fraction);
+    }
+    output
+}
+
 fn allocation_amount(row: &Value, parent: Option<&Value>, state: &PilotState) -> String {
     if row["allocated_amount"].is_null() { return String::new(); }
     let amount = crate::frappe_report::format::value_as_f64(&row["allocated_amount"]).unwrap_or_default();
@@ -87,7 +148,8 @@ fn allocation_amount(row: &Value, parent: Option<&Value>, state: &PilotState) ->
         .unwrap_or(default_currency);
     let currency_doc = boot.and_then(|boot| boot["docs"].as_array())
         .and_then(|docs| docs.iter().find(|doc| doc["doctype"] == ":Currency" && doc["name"] == currency));
-    let currency_format = default_value("use_number_format_from_currency").is_some_and(|value| number(value) == 1.0)
+    let currency_format = sys.and_then(|defaults| defaults.get("use_number_format_from_currency"))
+        .is_some_and(|value| number(value) == 1.0)
         .then(|| currency_doc.and_then(|doc| nonempty(&doc["number_format"]))).flatten();
     let number_format = currency_format
         .or_else(|| sys.and_then(|defaults| nonempty(&defaults["number_format"])))
@@ -105,7 +167,13 @@ fn allocation_amount(row: &Value, parent: Option<&Value>, state: &PilotState) ->
             if decimals < fraction.len() { precision = fraction.len() - 1; }
         }
     }
-    let formatted = khitmee_erp::sysdefaults::format_number_with_format(amount, precision, number_format);
+    let rounding_method = match sys.and_then(|defaults| defaults["rounding_method"].as_str()) {
+        Some("Banker's Rounding") => RoundingMethod::Bankers,
+        Some("Commercial Rounding") => RoundingMethod::Commercial,
+        _ => RoundingMethod::Legacy,
+    };
+    let rounded = round_js(amount, precision, rounding_method);
+    let formatted = format_display_number(rounded, precision, number_format);
     if matches!(sys.and_then(|defaults| defaults["hide_currency_symbol"].as_str()), Some("1" | "Yes")) {
         return formatted;
     }
@@ -228,6 +296,19 @@ mod tests {
     use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
     #[test]
+    fn unreconcile_amount_formatting_covers_frappe_number_styles() {
+        assert_eq!(format_display_number(1_234_567.5, 2, "#,###.##"), "1,234,567.50");
+        assert_eq!(format_display_number(1_234_567.5, 2, "#.###,##"), "1.234.567,50");
+        assert_eq!(format_display_number(1_234_567.5, 2, "# ###.##"), "1 234 567.50");
+        assert_eq!(format_display_number(1_234_567.5, 2, "# ###,##"), "1 234 567,50");
+        assert_eq!(format_display_number(1_234_567.5, 2, "#'###.##"), "1'234'567.50");
+        assert_eq!(format_display_number(1_234_567.5, 2, "#, ###.##"), "1, 234, 567.50");
+        assert_eq!(format_display_number(12_345_678.0, 0, "#,##,###.##"), "1,23,45,678");
+        assert_eq!(format_display_number(1_234.6, 0, "#,###"), "1,235");
+        assert_eq!(format_display_number(1_234.56, 2, "#,###"), "1,234");
+    }
+
+    #[test]
     fn desktop_accounting_parity_unreconcile_checks_references_and_submits_only_selected_allocations() {
         run_ui(|events| {
             for (doctype, reference, voucher, against) in [
@@ -267,7 +348,7 @@ mod tests {
                     state.frappe_metadata.insert(doctype.into(), json!({"docs": [{"doctype":"DocType", "name":doctype, "fields":[]}]}));
                     state.frappe_boot = Some(json!({
                         "user": {"can_read": [doctype, reference, "DocType"],
-                            "defaults": {"use_number_format_from_currency":"1", "currency_precision":""}},
+                            "defaults": {"use_number_format_from_currency":"0", "currency_precision":""}},
                         "sysdefaults": {"currency":"MMK", "number_format":"#,###.##",
                             "use_number_format_from_currency":"1", "currency_precision":""},
                         "docs": [
