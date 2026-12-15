@@ -929,6 +929,129 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
         with self.assertRaisesRegex(GuardError, "allow-auto-merge.*re-apply"):
             verify_pr_integrity(self.repo, **kwargs)
 
+    def test_publish_recheck_preserves_autoloop_enrollment_latch(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("autoloop", "2026-11-29T13:30:00Z", "unlabeled")]
+
+        class RetractingClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=fresh, pushed_at="2026-11-29T12:00:00Z")
+                self.event_reads = 0
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                self.event_reads += 1
+                if self.event_reads > 1:
+                    self._events = list(retracted)
+                return list(self._events)
+
+        writes: list[str] = []
+
+        class Reporter:
+            def report_success(self) -> None:
+                writes.append("success")
+
+            def report_failure(self) -> None:
+                writes.append("failure")
+
+        client = RetractingClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "enrollment stickiness violation"):
+            verify_pr_integrity(self.repo, publish_status_reporter=Reporter(), **kwargs)
+        self.assertEqual(writes, [])
+
+    def test_publish_recheck_rejects_untrusted_autoloop_reapplication(self) -> None:
+        fresh = self._fresh_events()
+        untrusted_reapplied = fresh + [
+            self._label_event("autoloop", "2026-11-29T13:30:00Z", "unlabeled"),
+            {"event": "labeled", "label": "autoloop", "actor": "attacker", "created_at": "2026-11-29T13:31:00Z"},
+        ]
+
+        class RetractingClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=fresh, pushed_at="2026-11-29T12:00:00Z")
+                self.event_reads = 0
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                self.event_reads += 1
+                if self.event_reads > 1:
+                    self._events = list(untrusted_reapplied)
+                return list(self._events)
+
+        writes: list[str] = []
+
+        class Reporter:
+            def report_success(self) -> None:
+                writes.append("success")
+
+            def report_failure(self) -> None:
+                writes.append("failure")
+
+        client = RetractingClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "enrollment stickiness violation"):
+            verify_pr_integrity(self.repo, publish_status_reporter=Reporter(), **kwargs)
+        self.assertEqual(writes, [])
+
+    def test_post_publish_recheck_retracts_success_when_autoloop_label_is_removed(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("autoloop", "2026-11-29T13:30:00Z", "unlabeled")]
+        post_client = self._client(fresh)
+        post_writes: list[str] = []
+
+        class PostRetractReporter:
+            def report_success(self) -> None:
+                post_writes.append("success")
+                post_client._events = list(retracted)
+
+            def report_failure(self) -> None:
+                post_writes.append("failure")
+
+        post_kwargs = self._prepare_auto_contract_pr(post_client)
+        with self.assertRaisesRegex(GuardError, "enrollment stickiness violation"):
+            verify_pr_integrity(self.repo, publish_status_reporter=PostRetractReporter(), **post_kwargs)
+        self.assertEqual(post_writes, ["success", "failure"])
+
+    def test_publish_recheck_rejects_autoloop_added_after_non_enrolled_scan(self) -> None:
+        _git(self.repo, "checkout", "-b", "feat/non-enrolled-latch")
+        _write_lf(self.repo / "docs/guide.md", "docs update\n")
+        _git(self.repo, "add", "docs/guide.md")
+        _git(self.repo, "commit", "-m", "docs update")
+        head_sha = _git(self.repo, "rev-parse", "HEAD")
+
+        class EnrollingClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=[], pushed_at="2026-11-29T12:00:00Z")
+                self.event_reads = 0
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                self.event_reads += 1
+                if self.event_reads > 1:
+                    self._events = [{"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"}]
+                return list(self._events)
+
+        writes: list[str] = []
+
+        class Reporter:
+            def report_success(self) -> None:
+                writes.append("success")
+
+            def report_failure(self) -> None:
+                writes.append("failure")
+
+        with self.assertRaisesRegex(GuardError, "enrollment recheck failed"):
+            verify_pr_integrity(
+                self.repo,
+                base_sha=self.main_sha,
+                head_sha=head_sha,
+                pr_number=55,
+                pr_author="worker",
+                pr_labels=[],
+                github_client=EnrollingClient(),
+                mode="finalize",
+                publish_status_reporter=Reporter(),
+            )
+        self.assertEqual(writes, [])
+
     def test_publish_recheck_fails_when_live_head_changed(self) -> None:
         client = self._client(self._fresh_events(), live_head_sha="0" * 40)
         kwargs = self._prepare_auto_contract_pr(client)

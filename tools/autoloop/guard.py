@@ -1772,6 +1772,8 @@ def _assert_publish_time_pr_state(
     trusted_owners: set[str],
     review_approval_required: bool = False,
     committers: set[str] | None = None,
+    sticky_autoloop_required: bool = False,
+    enrolled: bool = True,
 ) -> None:
     try:
         pushed_at = github_client.get_head_push_time(pr_number, head_sha)
@@ -1807,6 +1809,21 @@ def _assert_publish_time_pr_state(
             raise _publish_label_error(label_name, "is no longer present on the live PR")
         if not _has_owner_label_event(live_events, label_name, trusted_owners, pushed_at):
             raise _publish_label_error(label_name, "is no longer fresh on the live PR")
+
+    if not enrolled:
+        if "autoloop" in live_labels or _ever_owner_labeled(live_events, "autoloop", trusted_owners):
+            raise GuardError(
+                "publish-time enrollment recheck failed: 'autoloop' label was added after the initial scan"
+            )
+    elif sticky_autoloop_required or _ever_owner_labeled(live_events, "autoloop", trusted_owners):
+        if "autoloop" not in live_labels:
+            raise GuardError("enrollment stickiness violation: owner-applied 'autoloop' label was removed")
+        for event in reversed(live_events):
+            if event.get("label") != "autoloop" or event.get("event") not in {"labeled", "unlabeled"}:
+                continue
+            if event.get("event") != "labeled" or str(event.get("actor") or "") not in trusted_owners:
+                raise GuardError("enrollment stickiness violation: owner-applied 'autoloop' label was removed")
+            break
 
     if review_approval_required:
         if not isinstance(live_reviews, list):
@@ -2476,6 +2493,8 @@ def verify_pr_integrity(
                 trusted_owners=trusted_owners,
                 review_approval_required=review_approval_required,
                 committers=committers,
+                sticky_autoloop_required=ever_owner_autoloop_labeled,
+                enrolled=enrolled,
             )
 
         recheck_live_pr()
