@@ -1527,9 +1527,21 @@ export component FrappeFormView inherits Rectangle {
                 property <bool> changed-value: false;
                 property <string> display-text: cell.text;
                 Rectangle { x: 0px; y: 1px; width: 1px; height: parent.height - 2px; background: Theme.border; }
+                property <color> indicator-color: cell.indicator == "green" ? Theme.indicator-green
+                    : cell.indicator == "blue" || cell.indicator == "light-blue" ? Theme.indicator-blue
+                    : cell.indicator == "red" ? Theme.indicator-red
+                    : cell.indicator == "orange" ? Theme.indicator-orange
+                    : cell.indicator == "yellow" ? Theme.indicator-yellow
+                    : Theme.text-subtle;
+                Rectangle {
+                    visible: cell.indicator != "" && !parent.editing;
+                    x: 8px; y: (parent.height - self.height) / 2; width: 8px; height: 8px;
+                    border-radius: 4px; background: parent.indicator-color;
+                }
                 Text {
                     // Explicit geometry: an unsized Text is centred, which ignores the alignment below.
-                    x: 8px; y: 0px; width: max(0px, parent.width - 16px); height: parent.height;
+                    x: cell.indicator == "" ? 8px : 24px;
+                    y: 0px; width: max(0px, parent.width - (cell.indicator == "" ? 16px : 32px)); height: parent.height;
                     visible: !parent.editing;
                     text: parent.display-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14;
                     font-weight: cell.bold ? Theme.font-weight-semibold : Theme.font-weight-regular;
