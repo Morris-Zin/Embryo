@@ -775,6 +775,7 @@ mod tests {
                 let desk = fixture.desk.borrow();
                 let fields = &desk.write.state.child_row_modal.fields;
                 assert!(fields.iter().any(|field| field.key == "conversion_factor"));
+                assert!(fields.iter().any(|field| field.key == "expense_account"));
                 let transfer = fields.iter().find(|field| field.key == "transfer_qty").unwrap();
                 assert!(!transfer.read_only);
             }
@@ -1616,6 +1617,8 @@ mod tests {
                     {"fieldname":"stock_uom","fieldtype":"Link","options":"UOM","read_only":1},
                     {"fieldname":"conversion_factor","fieldtype":"Float","depends_on":"eval:doc.uom != doc.stock_uom"},
                     {"fieldname":"transfer_qty","fieldtype":"Float","depends_on":"eval:doc.uom != doc.stock_uom","read_only":1},
+                    {"fieldname":"expense_account","fieldtype":"Link","options":"Account",
+                        "depends_on":"eval:cint(erpnext.is_perpetual_inventory_enabled(parent.company))"},
                     {"fieldname":"secondary_item_type","fieldtype":"Select","options":"\nCo-Product\nBy-Product\nScrap\nAdditional Finished Good",
                         "depends_on":"eval:parent.purpose == \"Manufacture\" && doc.t_warehouse && !doc.is_finished_item",
                         "read_only_depends_on":"eval:doc.bom_secondary_item"},

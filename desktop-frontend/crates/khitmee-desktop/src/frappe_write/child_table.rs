@@ -242,7 +242,8 @@ pub fn extract_child_row_fields(
                     let stock_entry_row = doc["doctype"] == "Stock Entry" && row["doctype"] == "Stock Entry Detail";
                     if stock_entry_row && field["depends_on"].as_str().is_some_and(|expression| {
                         let expression = expression.trim();
-                        !expression.is_empty() && !crate::frappe_core::form::frappe_eval_condition_expression_with_parent(
+                        !expression.is_empty() && !expression.contains("erpnext.")
+                            && !crate::frappe_core::form::frappe_eval_condition_expression_with_parent(
                             expression.strip_prefix("eval:").unwrap_or(expression), row, doc,
                         )
                     }) {
