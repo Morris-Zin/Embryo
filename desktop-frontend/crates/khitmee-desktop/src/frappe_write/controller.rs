@@ -209,6 +209,12 @@ impl FrappeWriteController {
         {
             fields.retain(|field| field.key != "quality_inspection");
         }
+        if doc["doctype"] == "Material Request" && table_fieldname == "items" {
+            let label = crate::frappe_core::integration::material_request::warehouse_label(doc);
+            for field in fields.iter_mut().filter(|field| field.key == "warehouse") {
+                field.label = label.into();
+            }
+        }
         self.state.child_row_modal.open = true;
         self.state.child_row_modal.table_fieldname = table_fieldname.to_owned();
         self.state.child_row_modal.table_title = table_title.to_owned();

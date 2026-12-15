@@ -2366,9 +2366,9 @@ fn mapping_picker_imports_a_product_bundle_into_a_saved_material_request() {
             let url = reqwest::Url::parse(&format!("http://localhost/{path}")).unwrap();
             let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
             let row: Value = serde_json::from_str(&args["row"]).unwrap();
-            assert_eq!(row, json!({"item_code": "BUNDLE-1", "quantity": 2.0, "parent": "MR-1", "name": "MR-1",
+            assert_eq!(row, json!({"item_code": "BUNDLE-1", "quantity": 2.0, "parent": "MR-1",
                 "parenttype": "Material Request", "doctype": "Material Request", "company": "Test Co",
-                "transaction_date": "2026-01-02", "material_request_type": "Purchase"}));
+                "transaction_date": "2026-01-02", "price_list": "Standard Buying"}));
             DeskReply::json(json!({"message": [{"item_code": "COMPONENT", "uom": "Nos", "qty": 6}]}))
         });
         let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: "Material Request".into(), name: "MR-1".into() });
@@ -2384,6 +2384,7 @@ fn mapping_picker_imports_a_product_bundle_into_a_saved_material_request() {
             ]}));
             state.frappe_current_document_payload = Some(json!({"doctype": "Material Request", "name": "MR-1",
                 "docstatus": 0, "company": "Test Co", "transaction_date": "2026-01-02", "material_request_type": "Purchase", "schedule_date": "2026-01-09",
+                "buying_price_list": "Standard Buying",
                 "items": [{"item_code": ""}, {"item_code": "EXISTING", "qty": 4, "idx": 2}]}));
         }
         let app = &fixture.app;
