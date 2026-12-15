@@ -358,7 +358,6 @@ impl WorkspaceController {
         let defaults = workspace_currency(client, system_defaults, &boot, &context.default_company);
         let context = &context;
         let defaults = &defaults;
-        let boot = &boot;
         let settings = &settings;
         let metadata = CardMetadata::default();
         let metadata = &metadata;
