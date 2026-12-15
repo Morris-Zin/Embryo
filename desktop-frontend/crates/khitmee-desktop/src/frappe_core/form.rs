@@ -468,6 +468,10 @@ pub(crate) fn frappe_eval_condition_expression_with_parent(
     if expression.is_empty() {
         return false;
     }
+    if expression == "erpnext.stock.is_subcontracting_or_return_transfer(doc)" {
+        return doc["purpose"] == "Send to Subcontractor"
+            || doc["purpose"] == "Material Transfer" && frappe_js_truthy(&doc["is_return"]);
+    }
     let alternatives = frappe_split_top_level(expression, "||");
     if alternatives.len() > 1 {
         return alternatives.iter().any(|part| frappe_eval_condition_expression_with_parent(part, doc, parent));
@@ -1662,7 +1666,10 @@ pub(crate) fn append_frappe_child_table(
                         label: label.clone().into(),
                         value: crate::frappe_write::state::json_value_to_display_string(item.get(fieldname)).into(),
                         editable: *editable && cell_x + 24.0 <= grid_end
-                            && crate::frappe_write::child_table::tax_value_editable(item, fieldname) != Some(false),
+                            && crate::frappe_write::child_table::tax_value_editable(item, fieldname) != Some(false)
+                            && (document["doctype"] != "Stock Entry" || table_fieldname != "items" || fieldname != "basic_rate"
+                                || document["purpose"] == "Material Receipt"
+                                || frappe_truthy(item.get("set_basic_rate_manually"))),
                         link: fieldtype == "Link" && !options.is_empty(),
                         row_index: row_index as i32,
                         x: cell_x,
@@ -2334,6 +2341,7 @@ pub(super) struct FormExtras {
     pub(super) variant_settings_item_meta: Option<serde_json::Value>,
     pub(super) received_sales_order_items: Option<serde_json::Value>,
     pub(super) revaluation_action: Option<super::integration::exchange_rate_revaluation::JournalAction>,
+    pub(super) stock_entry_transfer_qty_editable: bool,
     can_unreconcile: bool,
     pub(super) dimensions: Option<super::integration::accounting_dimensions::Dimensions>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
@@ -3048,6 +3056,14 @@ fn load_form_extras(
             .and_then(|bundle| bundle.doc.get("__onload").cloned())));
         let activity = heatmap.then(|| scope.spawn(|| client.post_method("frappe.desk.notifications.get_open_count",
             &serde_json::json!({"doctype": doctype, "name": name, "items": heatmap_targets})).ok()));
+        let stock_uom_editing = (doctype == "Stock Entry").then(|| scope.spawn(|| {
+            client.post_method(
+                "erpnext.stock.doctype.stock_settings.stock_settings.get_enable_stock_uom_editing",
+                &serde_json::json!({}),
+            ).ok().is_some_and(|settings| {
+                frappe_truthy(settings.get("allow_to_edit_stock_uom_qty_for_stock_entry"))
+            })
+        }));
         let link_titles = scope.spawn(|| {
             let target_meta = concurrent_map(&targets, |target| {
                 client.doctype_metadata(target).ok().and_then(|payload| frappe_root_meta(&payload, target))
@@ -3073,10 +3089,12 @@ fn load_form_extras(
             avatar.map(|handle| handle.join().expect("Desk avatar request")),
             address.map(|handle| handle.join().expect("Desk address onload request")),
             activity.map(|handle| handle.join().expect("Desk open count request")),
+            stock_uom_editing.map(|handle| handle.join().expect("Desk stock UOM settings request")),
         );
         (singles, count_values, currency_symbols.join().expect("Desk currency request"), link_titles.join().expect("Desk link title request"))
     });
-    let (item_price_filters, asset_series, item_onload, received, unreconcile, avatar, address, activity) = singles;
+    let (item_price_filters, asset_series, item_onload, received, unreconcile, avatar, address, activity,
+        stock_uom_editing) = singles;
     if let Some(filters) = item_price_filters {
         extras.item_price_filters = filters;
     }
@@ -3101,6 +3119,9 @@ fn load_form_extras(
     extras.connection_counts.extend(counts.into_iter().zip(count_values));
     if let Some(activity) = activity {
         extras.connection_activity = activity;
+    }
+    if let Some(editable) = stock_uom_editing {
+        extras.stock_entry_transfer_qty_editable = editable;
     }
     extras.link_titles.extend(link_titles.into_iter().flatten());
     (extras, currency_symbols.into_iter().collect())

@@ -145,6 +145,17 @@ pub(super) fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value
             }
         }
     }
+    if doctype == "Stock Entry" && key == "items" {
+        let transfer_qty_editable = state.desk_loads.form_extras.as_ref()
+            .is_some_and(|extras| extras.stock_entry_transfer_qty_editable);
+        for field in child["fields"].as_array_mut().into_iter().flatten() {
+            match field["fieldname"].as_str() {
+                Some("transfer_qty") => field["read_only"] = serde_json::json!(!transfer_qty_editable),
+                Some("valuation_type") => field["options"] = "\nValuation Rate\nManual".into(),
+                _ => {}
+            }
+        }
+    }
     if doctype == "Stock Entry" && key == "additional_costs" {
         if let Some(currency) = state.frappe_current_document_payload.as_ref()
             .and_then(|doc| super::super::boot::frappe_company_currency(state.frappe_boot.as_ref(), doc))
@@ -1917,7 +1928,7 @@ fn apply_edited_header(
         return Ok(None);
     }
     if super::stock_manufacturing::handles(doc, key) {
-        super::stock_manufacturing::edit_header(client, doc, key)?;
+        super::stock_manufacturing::edit_header(client, doc, key, &settings.precision(doc))?;
         return Ok(None);
     }
     if transaction_header && key == "shipping_rule" {
