@@ -38,7 +38,7 @@ pub(super) mod item_stock;
 mod item_stock_tests;
 pub(super) mod journal_entry;
 pub(super) mod journal_actions;
-pub(super) mod exchange_rate_revaluation;
+pub(crate) mod exchange_rate_revaluation;
 pub(crate) mod stock_warehouses;
 mod source_picker;
 pub(super) mod payment_outstanding;
@@ -195,6 +195,11 @@ fn spawn_desk_job<T: Send + 'static>(
     } else {
         crate::runtime::spawn_erp_background(app.as_weak(), job, complete);
     }
+}
+
+pub(in crate::frappe_core) fn before_save_validation_error(doc: &serde_json::Value) -> Option<String> {
+    journal_entry::payment_reference_error(doc)
+        .or_else(|| exchange_rate_revaluation::rounding_loss_error(doc))
 }
 
 #[derive(Debug)]
@@ -2274,6 +2279,7 @@ fn reactive_modal_field<'a>(
     let table = &modal.table_fieldname;
     let reactive = stock_entry::handles(doc, table, key) || journal_entry::handles(doc, table, key)
         || material_request::handles_row(doc, table, key)
+        || exchange_rate_revaluation::handles(doc, table, key)
         || master_fields::handles_child(doc, table, key) || desk_writes::item_uom_cell(doc, table, key)
         || payment_reconciliation::handles_amount(doc, table, key)
         || (doc["doctype"] == "Stock Entry" && table == "items" && matches!(key, "s_warehouse" | "t_warehouse"));
@@ -4925,6 +4931,7 @@ pub fn bind_full_desk_callbacks(
             let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
             if deleted {
+                desk_writes::refresh_revaluation_totals(&mut state_ref, &table);
                 desk_writes::refresh_journal_totals(&mut state_ref, &table);
             }
             if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None)
@@ -5095,6 +5102,14 @@ pub fn bind_full_desk_callbacks(
                         desk.write.state.confirm_dialog.close();
                         sync_write_dialogs_to_ui(&app, &desk);
                         crate::frappe_core::form::show_missing_fields_dialog(&app, &missing);
+                        return;
+                    }
+                    if let Some(message) = before_save_validation_error(document) {
+                        desk.write.state.confirm_dialog.close();
+                        sync_write_dialogs_to_ui(&app, &desk);
+                        app.set_frappe_message_title("Message".into());
+                        app.set_frappe_message_text(message.into());
+                        app.set_frappe_message_open(true);
                         return;
                     }
                 }

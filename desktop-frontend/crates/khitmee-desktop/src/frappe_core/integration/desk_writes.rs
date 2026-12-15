@@ -230,6 +230,7 @@ pub(super) fn bind_grid(
             if changed && !refresh_tax_rows(&app, &mut state, key.as_str(), None)
                 && !refresh_shipping_after_item_removal(&app, &mut state, &desk.borrow(), key.as_str())
             {
+                refresh_revaluation_totals(&mut state, key.as_str());
                 refresh_journal_totals(&mut state, key.as_str());
                 refresh_grid(&app, &mut state);
             }
@@ -542,6 +543,8 @@ fn edit_grid_field(
     let Some(doc) = state.frappe_current_document_payload.as_ref() else { return false; };
     if material_request::handles_row(doc, table_key, field) {
         edit_material_request_row(app, state, desk, row, field);
+    } else if exchange_rate_revaluation::handles(doc, table_key, field) {
+        edit_revaluation_account(app, state, desk, row, field);
     } else if stock_entry::handles(doc, table_key, field) {
         edit_stock_entry_row(app, state, desk, table_key, row, field);
     } else if journal_entry::handles(doc, table_key, field) {
@@ -1121,6 +1124,51 @@ fn edit_stock_entry_row(
     });
 }
 
+fn edit_revaluation_account(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &FullDeskControllers,
+    index: usize,
+    field: &str,
+) {
+    let (Some(client), Some(mut doc)) = (
+        state.erp_client.clone(),
+        state.frappe_current_document_payload.clone()
+            .filter(|doc| doc["doctype"] == "Exchange Rate Revaluation"),
+    ) else { return };
+    let defaults = state.sysdefaults.clone();
+    let boot = state.frappe_boot.clone();
+    let metadata = state.frappe_metadata.get("Exchange Rate Revaluation").cloned();
+    let field = field.to_owned();
+    let original = doc.clone();
+    spawn_form_operation(app, desk, move || -> Result<_, String> {
+        let settings = TransactionSettings {
+            defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
+        };
+        exchange_rate_revaluation::edit_row(&client, &mut doc, index, &field, &settings)?;
+        Ok(doc)
+    }, move |app, state, desk, result| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) {
+            return;
+        }
+        match result {
+            Ok(doc) => show_transaction_item_result(app, state, desk, doc, None, None),
+            Err(error) => exchange_rate_revaluation::show_message(app, &error),
+        }
+    });
+}
+
+pub(super) fn refresh_revaluation_totals(state: &mut PilotState, key: &str) {
+    let Some(doc) = state.frappe_current_document_payload.as_mut()
+        .filter(|doc| key == "accounts" && doc["doctype"] == "Exchange Rate Revaluation")
+    else { return };
+    let settings = TransactionSettings {
+        defaults: &state.sysdefaults, boot: state.frappe_boot.as_ref(),
+        metadata: state.frappe_metadata.get("Exchange Rate Revaluation"),
+    };
+    exchange_rate_revaluation::refresh_total(doc, &settings);
+}
+
 pub(super) fn refresh_journal_totals(state: &mut PilotState, key: &str) {
     let Some(doc) = state.frappe_current_document_payload.as_mut()
         .filter(|doc| key == "accounts" && doc["doctype"] == "Journal Entry")
@@ -1595,6 +1643,8 @@ pub(super) fn choose_child_link(
         .is_some_and(|doc| stock_entry::handles(doc, &modal.table_fieldname, field));
     let journal_account = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| journal_entry::handles(doc, &modal.table_fieldname, field));
+    let revaluation_account = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| exchange_rate_revaluation::handles(doc, &modal.table_fieldname, field));
     let stock_warehouse = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| stock_warehouse_cell(doc, &modal.table_fieldname, field));
     let item_uom = state.frappe_current_document_payload.as_ref()
@@ -1602,7 +1652,7 @@ pub(super) fn choose_child_link(
     let material_item = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| material_request::handles_row(doc, &modal.table_fieldname, field));
     if app.get_frappe_form_busy()
-        && (tax_account || stock_item || journal_account || stock_warehouse || material_item
+        && (tax_account || stock_item || journal_account || revaluation_account || stock_warehouse || material_item
             || item_uom && !app.get_item_uom_lookup_pending())
     {
         return;
@@ -1631,6 +1681,8 @@ pub(super) fn choose_child_link(
         edit_stock_entry_row(app, state, desk, &modal.table_fieldname, modal.row_index, field);
     } else if journal_account {
         edit_journal_account(app, state, desk, modal.row_index, field);
+    } else if revaluation_account {
+        edit_revaluation_account(app, state, desk, modal.row_index, field);
     } else if item_uom {
         project_item_uom_field(app, "uom", value);
         lookup_item_uom_factor(app, state, desk, modal.row_index);
