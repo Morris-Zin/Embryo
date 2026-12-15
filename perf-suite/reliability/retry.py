@@ -5,7 +5,7 @@ from pathlib import Path
 
 from bench import LANE, SALE, Employee, Log, rows
 from intents import intent_key, sale_references
-from ledger import audit, balances, snapshot
+from ledger import audit, balances, invariants, snapshot
 
 
 def count():
@@ -76,6 +76,7 @@ def run(log, source):
     docs = snapshot("edge", refs, True)
     errors = audit("edge", before, {r: docs[r] for r in new_refs if r in docs})
     for ref in existing.values():
+        errors.extend([ref, error] for error in invariants(docs.get(ref, {})))
         if not original.get(ref) or docs.get(ref) != original[ref]:
             errors.append([ref, "existing sale changed during replay"])
     if len(set(refs)) != len(refs) or any(
