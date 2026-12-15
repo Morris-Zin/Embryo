@@ -266,6 +266,7 @@ class RecoveryGitHubClient:
         commit_pull_numbers: tuple[int, ...] = (55,),
         workflow_run_overrides: dict | None = None,
         workflow_overrides: dict | None = None,
+        job_overrides: dict | None = None,
         head_repo_full_name: str = "Morris-Zin/Embryo",
         head_branch: str = "feature",
         head_workflow_blob_sha: str = "d" * 40,
@@ -279,6 +280,7 @@ class RecoveryGitHubClient:
         self.commit_pull_numbers = commit_pull_numbers
         self.workflow_run_overrides = dict(workflow_run_overrides or {})
         self.workflow_overrides = dict(workflow_overrides or {})
+        self.job_overrides = dict(job_overrides or {})
         self.head_repo_full_name = head_repo_full_name
         self.head_branch = head_branch
         self.head_workflow_blob_sha = head_workflow_blob_sha
@@ -321,12 +323,14 @@ class RecoveryGitHubClient:
         return workflow
 
     def get_workflow_run_jobs(self, run_id: int) -> list[dict]:
-        return [{
+        job = {
             "name": "autoloop-integrity",
             "conclusion": self.conclusion,
             "started_at": "2026-01-01T00:09:00Z",
             "completed_at": "2026-01-01T00:10:00Z",
-        }]
+        }
+        job.update(self.job_overrides)
+        return [job]
 
     def get_pulls_for_head(self, owner: str, branch: str, *, state: str = "open") -> list[dict]:
         del owner, branch
@@ -1007,6 +1011,51 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
         self.assertEqual(result["reason"], "integrity-job-not-success")
         self.assertTrue(result["retracted"])
         self.assertEqual(client.writes, [(head_sha, "failure", "autoloop-integrity")])
+
+    def test_recovery_preserves_newer_verified_success_when_older_run_failed(self) -> None:
+        head_sha = "b" * 40
+        cases = (
+            (
+                "older failed run",
+                "failure",
+                {"run_started_at": "2026-01-01T00:01:00Z", "created_at": "2026-01-01T00:01:00Z"},
+                {"started_at": "2026-01-01T00:02:00Z", "completed_at": "2026-01-01T00:03:00Z"},
+            ),
+            (
+                "older run cancelled after newer success",
+                "cancelled",
+                {"run_started_at": "2026-01-01T00:01:00Z", "created_at": "2026-01-01T00:01:00Z"},
+                {"started_at": "2026-01-01T00:02:00Z", "completed_at": "2026-01-01T00:11:00Z"},
+            ),
+            (
+                "older run cancelled before integrity job started",
+                "cancelled",
+                {"run_started_at": "2026-01-01T00:01:00Z", "created_at": "2026-01-01T00:01:00Z"},
+                {"started_at": None, "completed_at": "2026-01-01T00:11:00Z"},
+            ),
+        )
+        for label, conclusion, run_overrides, job_overrides in cases:
+            with self.subTest(case=label):
+                client = RecoveryGitHubClient(
+                    head_sha,
+                    conclusion=conclusion,
+                    workflow_run_overrides=run_overrides,
+                    job_overrides=job_overrides,
+                )
+                client.get_latest_commit_status = (
+                    lambda sha, context: {"context": context, "state": "success", "created_at": "2026-01-01T00:10:00Z"}
+                )
+                result = recover_integrity_status(
+                    client,
+                    run_id=77,
+                    head_sha=head_sha,
+                    context="autoloop-integrity",
+                    trusted_workflow_ref="main",
+                )
+                self.assertFalse(result["published"])
+                self.assertEqual(result["reason"], "integrity-job-not-success")
+                self.assertFalse(result["retracted"])
+                self.assertEqual(client.writes, [])
 
     def test_paginated_failure_latch_is_found_and_finalize_clears_it(self) -> None:
         class PaginatedStatusClient(FakeGitHubClient):

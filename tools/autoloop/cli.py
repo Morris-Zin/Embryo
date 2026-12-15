@@ -343,13 +343,22 @@ def recover_integrity_status(
         latest = github_client.get_latest_commit_status(head_sha, context)
         result["retracted"] = False
         if latest is not None and latest.get("state") == "success":
-            github_client.create_commit_status(
-                head_sha,
-                state="failure",
-                context=context,
-                description="Autoloop integrity no longer matches the live PR head or labels",
+            success_time = _parse_github_timestamp(latest.get("created_at"), "success latch created_at")
+            raw_job_time = (
+                integrity_job.get("started_at")
+                or live_run.get("run_started_at")
+                or live_run.get("created_at")
+                or integrity_job.get("completed_at")
             )
-            result["retracted"] = True
+            job_time = _parse_github_timestamp(raw_job_time, "integrity job started_at")
+            if job_time > success_time:
+                github_client.create_commit_status(
+                    head_sha,
+                    state="failure",
+                    context=context,
+                    description="Autoloop integrity no longer matches the live PR head or labels",
+                )
+                result["retracted"] = True
         return result
     integrity_started = _parse_github_timestamp(integrity_job.get("started_at"), "integrity job started_at")
 
