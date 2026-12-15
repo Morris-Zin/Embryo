@@ -9,7 +9,7 @@ from intents import legacy_usd
 
 MOVEMENTS = """
 SELECT warehouse,item_code,voucher_no,actual_qty,qty_after_transaction,
-    stock_value_difference,stock_value,stock_queue
+    stock_value_difference,stock_value,stock_queue,valuation_rate,incoming_rate,outgoing_rate
 FROM `tabStock Ledger Entry`
 WHERE is_cancelled=0 AND warehouse LIKE 'Shop %'
 ORDER BY warehouse,item_code,posting_date,posting_time,creation,name
@@ -35,11 +35,24 @@ def replay(arm, sources):
     counts = Counter()
     errors = []
     inspected = 0
-    for warehouse, code, ref, change, after, delta, value, raw in rows(arm, MOVEMENTS):
+    for (
+        warehouse,
+        code,
+        ref,
+        change,
+        after,
+        delta,
+        value,
+        raw,
+        rate,
+        incoming,
+        outgoing,
+    ) in rows(arm, MOVEMENTS):
         coordinate = warehouse, code
         if coordinate != previous:
             queue = []
             opening = Decimal(0)
+            previous_rate = Decimal(0)
             active = False
             previous = coordinate
         if ref not in vouchers:
@@ -49,6 +62,7 @@ def replay(arm, sources):
                 )
             queue = json.loads(raw or "[]", parse_float=Decimal)
             opening = Decimal(value)
+            previous_rate = Decimal(rate)
             continue
         active = True
         inspected += 1
@@ -67,6 +81,9 @@ def replay(arm, sources):
         if remaining:
             raise ValueError(f"Insufficient FIFO layers {ref} {coordinate}")
         expected = legacy_usd(opening - cost) if queue else Decimal(0)
+        if not queue:
+            retained_rate = Decimal(incoming) or Decimal(outgoing) or previous_rate
+            queue = [[0, retained_rate]]
         for field, wanted, found in (
             ("queue", queue, json.loads(raw, parse_float=Decimal)),
             ("quantity", sum(layer[0] for layer in queue), Decimal(after)),
@@ -78,6 +95,7 @@ def replay(arm, sources):
                 if counts[field] <= 10:
                     errors.append([ref, coordinate, field, str(wanted), str(found)])
         opening = expected
+        previous_rate = Decimal(rate)
     return {
         "movements": inspected,
         "invoices": len(covered),
