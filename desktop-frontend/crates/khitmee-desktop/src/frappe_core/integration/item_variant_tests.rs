@@ -400,7 +400,7 @@ fn multiple_variant_values_filter_to_fifty_and_report_queued_creation() {
         let visible_choices = || {
             let rows = app.get_quick_entry_fields();
             (0..rows.row_count()).filter(|row| rows.row_data(*row).is_some_and(|field|
-                field.key.contains(":") && !field.key.starts_with("search:"))).count()
+                field.key.as_str().contains(":") && !field.key.as_str().starts_with("search:"))).count()
         };
         assert_eq!(visible_choices(), 50);
         app.invoke_quick_entry_field_edited("search:0".into(), "v54".into());

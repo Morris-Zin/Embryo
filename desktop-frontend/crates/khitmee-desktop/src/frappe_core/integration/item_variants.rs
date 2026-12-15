@@ -237,6 +237,10 @@ fn show(app: &AppWindow, desk: &mut FullDeskControllers, kind: VariantKind, doc:
     desk.write.state.quick_entry = QuickEntryState {
         open: true, doctype: "Item".into(), title: title.into(), draft_doc: draft, fields, ..Default::default()
     };
+    if kind == VariantKind::Multiple {
+        let dialog = desk.item_variant_dialog.as_ref().unwrap();
+        rebuild_multiple_fields(&mut desk.write.state.quick_entry, dialog);
+    }
     edited(desk);
     sync_write_dialogs_to_ui(app, desk);
 }
