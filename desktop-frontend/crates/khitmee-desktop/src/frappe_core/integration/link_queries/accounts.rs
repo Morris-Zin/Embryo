@@ -2,6 +2,7 @@ use super::*;
 
 const PAYMENT: &[&str] = &["Payment Entry"];
 const JOURNAL: &[&str] = &["Journal Entry"];
+const REVALUATION: &[&str] = &["Exchange Rate Revaluation"];
 const PARTIES: &[&str] = &["Customer", "Supplier"];
 const SALES_TAX_FORMS: &[&str] = &[
     "Sales Order", "Delivery Note", "Sales Invoice", "Sales Taxes and Charges Template",
@@ -52,6 +53,11 @@ pub(super) const RULES: &[Rule] = &[
         "erpnext.setup.doctype.party_type.party_type.get_party_type", json!({"account":c.row["account"]}),
     )),
     rule(JOURNAL, "accounts", "reference_name", journal_reference),
+    rule(REVALUATION, "accounts", "party_type", |c| {
+        let types: Vec<_> = c.boot["party_account_types"].as_object().into_iter().flat_map(|obj| obj.keys()).collect();
+        filtered(json!({"name":["in",types]}))
+    }),
+    rule(REVALUATION, "accounts", "account", |c| filtered(json!({"company":c.doc["company"]}))),
     rule(PARTIES, "accounts", "account", party_account),
     rule(PARTIES, "accounts", "advance_account", party_account),
     rule(&["Sales Invoice"], "items", "income_account", |c| custom(

@@ -1,5 +1,5 @@
 use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
-use crate::frappe_core::{form::refresh_frappe_form, Route};
+use crate::frappe_core::{form::{refresh_frappe_form, save_frappe_form}, Route};
 use serde_json::{json, Value};
 use slint::Model;
 use std::collections::HashMap;
@@ -175,4 +175,51 @@ fn revaluation_journal_actions_run_on_the_source_and_link_to_created_drafts() {
             ["check_journal_and_reversal", "make_jv_entries", "check_journal_and_reversal", "make_reverse_journal"]);
         assert!(calls.iter().all(|args| args.len() == 2 && serde_json::from_str::<Value>(&args["docs"]).unwrap() == doc));
     });
+}
+
+#[test]
+fn payment_entry_reference_rows_block_save_and_submit_with_the_web_message() {
+    run_ui(|_| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message":{}})));
+        let doc = json!({"doctype":ENTRY,"name":"JV-1","docstatus":0,"company":"Co","posting_date":"2026-12-09",
+            "accounts":[
+                {"doctype":"Journal Entry Account","idx":1,"account":"Cash","reference_type":"Payment Entry","reference_name":"PE-1"},
+                {"doctype":"Journal Entry Account","idx":2,"account":"Receivables","reference_type":"Sales Invoice","reference_name":"SI-1"},
+                {"doctype":"Journal Entry Account","idx":3,"account":"Bank","reference_type":"Payment Entry","reference_name":"PE-2"}
+            ]});
+        let fixture = fixture(&server, ENTRY, "JV-1", json!([
+            {"doctype":"DocType","name":ENTRY,"fields":[{"fieldname":"accounts","fieldtype":"Table","options":"Journal Entry Account"}]},
+            {"doctype":"DocType","name":"Journal Entry Account","istable":1,"fields":[{"fieldname":"reference_type","fieldtype":"Link"}]}
+        ]), doc);
+        let app = &fixture.app;
+        fixture.state.borrow_mut().frappe_form_dirty = true;
+        let expected = "Rows: #1 and #3 have 'Payment Entry' as reference_type. This should not be set manually.";
+
+        for action in ["Save", "Submit"] {
+            app.set_frappe_primary_action_text(action.into());
+            app.set_frappe_message_open(false);
+            save_frappe_form(app, &mut fixture.state.borrow_mut(), &mut fixture.desk.borrow_mut());
+            assert!(app.get_frappe_message_open());
+            assert_eq!(app.get_frappe_message_text(), expected);
+            assert!(!fixture.desk.borrow().write.state.confirm_dialog.open);
+        }
+        assert!(server.requests.lock().unwrap().iter().all(|request| request.route != "POST /api/method/frappe.desk.form.save.savedocs"));
+    });
+}
+
+#[test]
+fn payment_entry_reference_message_formats_rows_and_respects_web_exceptions() {
+    let doc = json!({"doctype":ENTRY,"docstatus":0,"accounts":[
+        {"idx":1,"reference_type":"Payment Entry"},
+        {"idx":2,"reference_type":"Payment Entry"},
+        {"idx":3,"reference_type":"Payment Entry"}
+    ]});
+    assert_eq!(super::payment_reference_error(&doc).as_deref(),
+        Some("Rows: #1, #2 and #3 have 'Payment Entry' as reference_type. This should not be set manually."));
+    let mut generated = doc.clone();
+    generated["is_system_generated"] = json!(1);
+    assert_eq!(super::payment_reference_error(&generated), None);
+    let mut submitted = doc;
+    submitted["docstatus"] = json!(1);
+    assert_eq!(super::payment_reference_error(&submitted), None);
 }

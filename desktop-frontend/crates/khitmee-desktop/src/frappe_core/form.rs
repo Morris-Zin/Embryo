@@ -2062,6 +2062,16 @@ pub(crate) fn save_frappe_form(
     let doctype = active_frappe_doctype(state).to_owned();
     let name = state.frappe_current_document.clone();
     let action = app.get_frappe_primary_action_text();
+    if let Some(message) = state.frappe_current_document_payload.as_ref()
+        .filter(|doc| form_document_matches(doc, &doctype, &name))
+        .and_then(super::integration::before_save_validation_error)
+    {
+        app.set_frappe_form_save_failed(true);
+        app.set_frappe_message_title("Message".into());
+        app.set_frappe_message_text(message.into());
+        app.set_frappe_message_open(true);
+        return;
+    }
     let (action, confirmation) = match action.as_str() {
         "Submit" => {
             desk.write.request_confirm(ConfirmActionKind::Submit, &doctype, &name);
@@ -2098,6 +2108,9 @@ pub(crate) fn save_frappe_form(
     };
     let current = state.frappe_current_document_payload.clone();
     let new_document = name.is_empty();
+    let save_defaults = state.sysdefaults.clone();
+    let save_boot = state.frappe_boot.clone();
+    let save_metadata = state.frappe_metadata.get(&doctype).cloned();
     crate::frappe_core::integration::spawn_form_write(
         app,
         desk,
@@ -2106,6 +2119,14 @@ pub(crate) fn save_frappe_form(
                 khitmee_erp::views::retry_when_busy(|| client.get_document(&doctype, &name))
                     .map_err(|err| khitmee_erp::friendly_message(err.as_ref()))
             })?;
+            if doctype == "Exchange Rate Revaluation" {
+                let settings = super::transaction_totals::TransactionSettings {
+                    defaults: &save_defaults,
+                    boot: save_boot.as_ref(),
+                    metadata: save_metadata.as_ref(),
+                };
+                super::integration::exchange_rate_revaluation::apply_server_totals(&mut doc, &settings)?;
+            }
             if dirty {
                 if let Some(fields) = doc.as_object_mut() {
                     fields.insert("__unsaved".to_owned(), serde_json::json!(1));
