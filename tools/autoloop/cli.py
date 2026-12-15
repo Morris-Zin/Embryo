@@ -178,11 +178,51 @@ def _add_verification_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--verification-evidence", type=Path, help="Signed coordinator evidence JSON")
 
 
+INTEGRITY_SUCCESS_STATUS_DESCRIPTION = "Autoloop integrity verified on the live PR head"
+INTEGRITY_FAILURE_STATUS_DESCRIPTION = "Autoloop integrity no longer matches the live PR head or labels"
+LABEL_RETRACTION_STATUS_DESCRIPTION = "Autoloop approval label input changed; rerun the gate before merging"
+_STATUS_RUN_ID_RE = re.compile(r"\(run ([1-9][0-9]*)\)")
+_TARGET_URL_RUN_ID_RE = re.compile(r"/actions/runs/([1-9][0-9]*)(?:[/?#]|$)")
+
+
+def _parse_positive_run_id(value: int | str | None) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    text = str(value).strip()
+    if text.isdigit() and int(text) > 0:
+        return int(text)
+    return None
+
+
+def _format_success_status_description(run_id: int | str | None = None) -> str:
+    parsed = _parse_positive_run_id(run_id)
+    if parsed is not None:
+        return f"{INTEGRITY_SUCCESS_STATUS_DESCRIPTION} (run {parsed})"
+    return INTEGRITY_SUCCESS_STATUS_DESCRIPTION
+
+
+def _extract_status_run_id(status: dict[str, Any]) -> int | None:
+    description = status.get("description")
+    if isinstance(description, str):
+        match = _STATUS_RUN_ID_RE.search(description)
+        if match:
+            return int(match.group(1))
+    target_url = status.get("target_url")
+    if isinstance(target_url, str):
+        match = _TARGET_URL_RUN_ID_RE.search(target_url)
+        if match:
+            return int(match.group(1))
+    return None
+
+
 class CommitStatusReporter:
-    def __init__(self, client: Any, *, head_sha: str, context: str) -> None:
+    def __init__(self, client: Any, *, head_sha: str, context: str, run_id: int | str | None = None) -> None:
         self.client = client
         self.head_sha = str(head_sha)
         self.context = str(context)
+        self.run_id = _parse_positive_run_id(run_id)
 
     def report_success(self) -> None:
         latest = self.client.get_latest_commit_status(self.head_sha, self.context)
@@ -192,7 +232,7 @@ class CommitStatusReporter:
             self.head_sha,
             state="success",
             context=self.context,
-            description="Autoloop integrity verified on the live PR head",
+            description=_format_success_status_description(self.run_id),
         )
 
     def report_failure(self) -> None:
@@ -200,7 +240,7 @@ class CommitStatusReporter:
             self.head_sha,
             state="failure",
             context=self.context,
-            description="Autoloop integrity no longer matches the live PR head or labels",
+            description=INTEGRITY_FAILURE_STATUS_DESCRIPTION,
         )
 
 
@@ -343,13 +383,28 @@ def recover_integrity_status(
         latest = github_client.get_latest_commit_status(head_sha, context)
         result["retracted"] = False
         if latest is not None and latest.get("state") == "success":
-            github_client.create_commit_status(
-                head_sha,
-                state="failure",
-                context=context,
-                description="Autoloop integrity no longer matches the live PR head or labels",
+            success_time = _parse_github_timestamp(latest.get("created_at"), "success latch created_at")
+            raw_job_time = (
+                integrity_job.get("started_at")
+                or live_run.get("run_started_at")
+                or live_run.get("created_at")
+                or integrity_job.get("completed_at")
             )
-            result["retracted"] = True
+            job_time = _parse_github_timestamp(raw_job_time, "integrity job started_at")
+            attributed_run_id = _extract_status_run_id(latest)
+            preserved_other_run = (
+                job_time <= success_time
+                and attributed_run_id is not None
+                and attributed_run_id != int(run_id)
+            )
+            if not preserved_other_run:
+                github_client.create_commit_status(
+                    head_sha,
+                    state="failure",
+                    context=context,
+                    description=INTEGRITY_FAILURE_STATUS_DESCRIPTION,
+                )
+                result["retracted"] = True
         return result
     integrity_started = _parse_github_timestamp(integrity_job.get("started_at"), "integrity job started_at")
 
@@ -452,12 +507,21 @@ def recover_integrity_status(
 
     relied_on_approval_labels = candidate_approval_labels.get(pr_number, set())
 
+    unlabeled_events: list[datetime] = []
     for event in github_client.get_pr_events(pr_number):
         if not isinstance(event, dict) or event.get("event") != "unlabeled":
             continue
         event_time = _parse_github_timestamp(event.get("created_at"), "label retraction created_at")
         if event_time >= integrity_started:
             return skipped("label-input-changed-during-integrity-run", pr_number)
+        unlabeled_events.append(event_time)
+
+    def is_correlated_delayed_retraction(status: dict[str, Any]) -> bool:
+        return (
+            status.get("state") == "failure"
+            and status.get("description") == LABEL_RETRACTION_STATUS_DESCRIPTION
+            and bool(unlabeled_events)
+        )
 
     latest = github_client.get_latest_commit_status(head_sha, context)
     if latest is not None:
@@ -468,7 +532,22 @@ def recover_integrity_status(
             return skipped("latest-status-not-recoverable", pr_number)
         latch_time = _parse_github_timestamp(latest.get("created_at"), "failure latch created_at")
         if latch_time >= integrity_started:
-            return skipped("failure-latch-not-before-integrity-run", pr_number)
+            if not is_correlated_delayed_retraction(latest):
+                return skipped("failure-latch-not-before-integrity-run", pr_number)
+            if hasattr(github_client, "get_commit_statuses"):
+                for status in github_client.get_commit_statuses(head_sha, context):
+                    if not isinstance(status, dict):
+                        raise GuardError(f"GitHub API returned malformed commit statuses for {head_sha}")
+                    status_time = _parse_github_timestamp(
+                        status.get("created_at"), "commit status created_at"
+                    )
+                    if status_time < integrity_started:
+                        continue
+                    if (
+                        status.get("state") in {"failure", "error"}
+                        and not is_correlated_delayed_retraction(status)
+                    ):
+                        return skipped("failure-latch-not-before-integrity-run", pr_number)
 
     def recheck_after_publication() -> None:
         try:
@@ -525,7 +604,7 @@ def recover_integrity_status(
         head_sha,
         state="success",
         context=context,
-        description="Autoloop integrity verified on the live PR head",
+        description=_format_success_status_description(run_id),
     )
     try:
         recheck_after_publication()
@@ -535,7 +614,7 @@ def recover_integrity_status(
                 head_sha,
                 state="failure",
                 context=context,
-                description="Autoloop integrity no longer matches the live PR head or labels",
+                description=INTEGRITY_FAILURE_STATUS_DESCRIPTION,
             )
         except Exception as retract_error:
             raise GuardError(
@@ -2241,6 +2320,7 @@ def main(argv: list[str] | None = None) -> int:
                         client,
                         head_sha=str(head_sha),
                         context=str(args.publish_status_context),
+                        run_id=os.environ.get("GITHUB_RUN_ID"),
                     )
 
             result = verify_pr_integrity(
