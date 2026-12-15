@@ -19,17 +19,24 @@ use std::fmt::Write;
 /// - `\x1a` (Ctrl-Z) -> `\Z`
 pub fn push_sql_str(out: &mut String, s: &str) {
     out.push('\'');
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\'' => out.push_str("\\'"),
-            '\0' => out.push_str("\\0"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\x1a' => out.push_str("\\Z"),
-            c => out.push(c),
+    let mut plain_start = 0;
+    for (idx, byte) in s.as_bytes().iter().enumerate() {
+        let escaped = match byte {
+            b'\\' => "\\\\",
+            b'\'' => "\\'",
+            0 => "\\0",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            0x1a => "\\Z",
+            _ => continue,
+        };
+        if idx > plain_start {
+            out.push_str(&s[plain_start..idx]);
         }
+        out.push_str(escaped);
+        plain_start = idx + 1;
     }
+    out.push_str(&s[plain_start..]);
     out.push('\'');
 }
 
@@ -125,6 +132,60 @@ pub fn push_sql_pair_list(out: &mut String, pairs: &[(String, String)]) {
 mod tests {
     use super::*;
     use std::str::FromStr;
+
+    fn legacy_push_sql_str(out: &mut String, s: &str) {
+        out.push('\'');
+        for ch in s.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '\'' => out.push_str("\\'"),
+                '\0' => out.push_str("\\0"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\x1a' => out.push_str("\\Z"),
+                c => out.push(c),
+            }
+        }
+        out.push('\'');
+    }
+
+    fn assert_matches_legacy_escaping(input: &str) {
+        let mut actual = String::new();
+        let mut expected = String::new();
+        push_sql_str(&mut actual, input);
+        legacy_push_sql_str(&mut expected, input);
+        assert_eq!(actual, expected, "input bytes: {:?}", input.as_bytes());
+    }
+
+    #[test]
+    fn byte_run_escaping_matches_legacy_char_escaping_differentially() {
+        for input in [
+            "",
+            "plain ascii without escapes",
+            "\\'\0\n\r\x1a",
+            "start\\middle'end\0\n\r\x1afinish",
+            "ဆိုင် ၁ - KMD",
+            "emoji 😀 and combining a\u{302} plus Myanmar မြန်မာ",
+            "ထquoted ' Myanmar \\ backslash \x1a ctrl-z",
+        ] {
+            assert_matches_legacy_escaping(input);
+        }
+
+        let alphabet = [
+            'a', '9', ' ', '\\', '\'', '\0', '\n', '\r', '\x1a', 'ဆ', 'ိ', '်', '1', '😀',
+        ];
+        let mut state = 0x9e3779b97f4a7c15u64;
+        for len in 0..160usize {
+            let mut input = String::new();
+            for _ in 0..len {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                input.push(alphabet[(state as usize) % alphabet.len()]);
+            }
+            assert_matches_legacy_escaping(&input);
+        }
+    }
 
     #[test]
     fn escapes_sql_injection_quotes_backslashes_nul_and_ctrl_z() {

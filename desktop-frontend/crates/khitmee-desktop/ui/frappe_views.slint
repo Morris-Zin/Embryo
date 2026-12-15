@@ -718,6 +718,8 @@ export component FrappeDashboardView inherits Rectangle {
     in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
+    in property <bool> named-dashboard: false;
+    in property <string> dashboard-title: "";
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
     in property <[FrappeNumberCard]> number-cards;
@@ -739,8 +741,10 @@ export component FrappeDashboardView inherits Rectangle {
         // The app shell draws its sidebar over the first `chrome-inset` pixels.
         padding-left: ViewTokens.chrome-inset;
         PageHead {
-            title: root.doctype-title == "" ? "Dashboard" : root.doctype-title + " Dashboard";
-            ViewSwitcher {
+            title: root.named-dashboard
+                ? (root.dashboard-title == "" ? "Dashboard" : root.dashboard-title)
+                : (root.doctype-title == "" ? "Dashboard" : root.doctype-title + " Dashboard");
+            if !root.named-dashboard: ViewSwitcher {
                 view: "dashboard";
                 view-selected(v) => { root.view-selected(v); }
             }
@@ -755,8 +759,10 @@ export component FrappeDashboardView inherits Rectangle {
                 text: "…";
                 accessible-name: "Menu";
                 accessible-role: button;
-                items: ["Customize Dashboard", "Reset Dashboard Customizations", "List View",
-                    "Settings - " + root.doctype-title, "User Permissions", "Role Permissions Manager"];
+                items: root.named-dashboard
+                    ? ["Edit", "New", "Refresh All"]
+                    : ["Customize Dashboard", "Reset Dashboard Customizations", "List View",
+                        "Settings - " + root.doctype-title, "User Permissions", "Role Permissions Manager"];
                 picked(index) => { root.dashboard-menu-picked(index); }
             }
         }

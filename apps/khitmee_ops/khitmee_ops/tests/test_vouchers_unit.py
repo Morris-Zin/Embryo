@@ -512,6 +512,80 @@ class TestSinglePassVoucherSubmit(unittest.TestCase):
 		self.assertEqual(doc.submit_calls, 0)
 
 
+class TestSalesInvoicePayableTotal(unittest.TestCase):
+	def test_zero_rounded_total_is_payable_when_rounding_adjusted_the_invoice(self):
+		doc = SimpleNamespace(rounded_total=0, rounding_adjustment=-0.4, grand_total=0.4)
+		self.assertEqual(vouchers._sales_invoice_payable_total(doc), 0)
+
+	def test_zero_rounded_total_falls_back_when_rounding_is_disabled(self):
+		doc = SimpleNamespace(rounded_total=0, rounding_adjustment=0, grand_total=0.4)
+		self.assertEqual(vouchers._sales_invoice_payable_total(doc), 0.4)
+
+
+class TestReceiveTransferAllocation(unittest.TestCase):
+	def prepare_receipt(self, rows, requests, *, precision=3, request_factor=1):
+		outgoing = SimpleNamespace(
+			docstatus=1, purpose="Material Transfer", add_to_transit=1,
+			items=[SimpleNamespace(t_warehouse="Transit")],
+		)
+		mapped = SimpleNamespace(items=[SimpleNamespace(**row, as_dict=Mock(return_value=row)) for row in rows])
+		mapped.append = lambda field, row: getattr(mapped, field).append(row)
+		with (
+			patch.object(vouchers, "_validate_warehouse"),
+			patch.object(vouchers.frappe, "get_doc", return_value=outgoing),
+			patch.object(vouchers.frappe, "get_precision", return_value=precision, create=True),
+			patch.object(vouchers, "make_stock_in_entry", return_value=mapped),
+			patch.object(vouchers, "get_conversion_factor", return_value={"conversion_factor": request_factor}),
+		):
+			return vouchers._prepare_receive_transfer("Transit", "Target", "Dispatch", requests)
+
+	def test_fractional_stock_quantities_preserve_dispatch_rows_and_reject_over_receipt(self):
+		cases = (
+			(3, "Kg", 1, 0.8, 0.9, ((0.2, 1, 0.2), (0.6, 1, 0.6))),
+			(4, "Bag", 5, 0.160124, 0.16014, ((0.1, 2, 0.2), (0.2002, 3, 0.6006))),
+		)
+		for precision, request_uom, request_factor, exact_qty, excess_qty, splits in cases:
+			with self.subTest(precision=precision, request_uom=request_uom):
+				rows = []
+				for idx, (qty, factor, _) in enumerate(splits, start=1):
+					row = dict(
+						item_code="RICE", qty=qty, conversion_factor=factor, s_warehouse="Transit",
+						ste_detail=f"dispatch-row-{idx}", against_stock_entry="Dispatch",
+					)
+					rows.append(row)
+				request = {"item_code": "RICE", "uom": request_uom, "qty": excess_qty}
+				with self.assertRaisesRegex(Exception, "Requested qty for RICE exceeds the remaining transfer qty"):
+					self.prepare_receipt(rows, [request], precision=precision, request_factor=request_factor)
+				request["qty"] = exact_qty
+				result = self.prepare_receipt(rows, [request], precision=precision, request_factor=request_factor)
+
+				self.assertEqual(len(result.items), len(splits))
+				for idx, (row, (qty, factor, stock_qty)) in enumerate(zip(result.items, splits), start=1):
+					self.assertEqual(row["ste_detail"], f"dispatch-row-{idx}")
+					self.assertEqual(row["against_stock_entry"], "Dispatch")
+					self.assertEqual(row["s_warehouse"], "Transit")
+					self.assertEqual(row["t_warehouse"], "Target")
+					self.assertEqual(row["conversion_factor"], factor)
+					self.assertEqual(row["transfer_qty"], stock_qty)
+					self.assertAlmostEqual(row["qty"], qty)
+
+	def test_rejects_a_requested_item_that_rounds_to_zero(self):
+		rows = [dict(item_code=item, qty=1, conversion_factor=1, s_warehouse="Transit") for item in ("RICE", "SPICE")]
+		requests = [{"item_code": "RICE", "uom": "Kg", "qty": 1}, {"item_code": "SPICE", "uom": "Kg", "qty": 0.0001}]
+
+		with self.assertRaisesRegex(Exception, "Requested qty for SPICE is below stock quantity precision"):
+			self.prepare_receipt(rows, requests)
+
+	def test_preserves_the_quantity_of_a_fully_allocated_whole_pack(self):
+		rows = [dict(item_code="RICE", qty=1, uom="Box", conversion_factor=0.3333, s_warehouse="Transit")]
+		requests = [{"item_code": "RICE", "uom": "Box", "qty": 1}]
+
+		result = self.prepare_receipt(rows, requests, request_factor=0.3333)
+
+		self.assertEqual(result.items[0]["qty"], 1)
+		self.assertEqual(result.items[0]["transfer_qty"], 0.333)
+
+
 class TestIdempotencyLockCleanup(unittest.TestCase):
 	def setUp(self):
 		if not hasattr(vouchers.frappe.db, "rollback"):
@@ -585,6 +659,52 @@ class TestIdempotencyLockCleanup(unittest.TestCase):
 		self.assertFalse(created)
 		self.assertEqual(lock.release_calls, 1)
 		wait.assert_called_once()
+
+
+class TestCancelledVoucherReplay(unittest.TestCase):
+	def test_immediate_replay_rejects_cancelled_sales_and_transfers(self):
+		for doctype in ("Sales Invoice", "Stock Entry"):
+			with self.subTest(doctype=doctype):
+				existing = AttrDict(
+					reference_doctype=doctype,
+					reference_name=f"{doctype}-CANCELLED",
+					request_fingerprint="fingerprint",
+				)
+				doc = SimpleNamespace(doctype=doctype, name=existing.reference_name, docstatus=2)
+				with patch.object(vouchers, "_load_idempotent_document", return_value=doc):
+					with self.assertRaisesRegex(vouchers.frappe.ValidationError, "was cancelled"):
+						vouchers._load_replay_document(existing, "fingerprint", "key", None, None)
+
+	def test_lock_contention_wait_rejects_a_cancelled_voucher_instead_of_printing_it(self):
+		existing = AttrDict(
+			reference_doctype="Stock Entry",
+			reference_name="STE-CANCELLED",
+			request_fingerprint="fingerprint",
+		)
+		doc = SimpleNamespace(doctype="Stock Entry", name=existing.reference_name, docstatus=2)
+		with (
+			patch.object(vouchers, "_lookup_idempotency", return_value=existing),
+			patch.object(vouchers, "_load_idempotent_document", return_value=doc),
+		):
+			with self.assertRaisesRegex(vouchers.frappe.ValidationError, "was cancelled"):
+				vouchers._wait_for_idempotent_document("key", "fingerprint", attempts=1)
+
+
+class TestIdempotencySchemaCompatibility(unittest.TestCase):
+	def test_durable_reservation_uses_only_the_existing_schema_columns(self):
+		with patch.object(vouchers.frappe.db, "sql", return_value=[]) as sql:
+			self.assertTrue(vouchers._reserve_idempotency_key("key", "fingerprint"))
+
+		statement, params = sql.call_args.args[:2]
+		self.assertNotIn("`printer_type`", statement)
+		self.assertEqual(len(params), 5)
+		self.assertEqual(params[3:], ("key", "fingerprint"))
+
+	def test_idempotency_lookup_does_not_select_a_printer_type_column(self):
+		with patch.object(vouchers.frappe.db, "sql", return_value=[]) as sql:
+			self.assertIsNone(vouchers._lookup_idempotency("key"))
+
+		self.assertNotIn("printer_type", sql.call_args.args[0])
 
 
 class TestPass3IdempotencyAndDeadlockCorrectness(unittest.TestCase):

@@ -32,5 +32,6 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graph
 slint-build.workspace = true
 
 [dev-dependencies]
+tempfile = "3"
 i-slint-backend-testing = "=1.19.1"
 fontique = { version = "=0.12.0", features = ["fontconfig-dlopen"] }

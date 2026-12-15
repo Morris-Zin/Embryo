@@ -1,0 +1,539 @@
+{
+  "blocks": 6,
+  "cases": {
+    "fastgp_invoice_1d_shop1_ret0": {
+      "samples": [
+        {
+          "arm": "wave2",
+          "block": 0,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 44.569,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 0,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 12.626,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 0,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 8.988,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 0,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 46.55,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 1,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 42.284,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 1,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 8.469,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 1,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 7.619,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 1,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 42.142,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 2,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 44.618,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 2,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 9.104,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 2,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 7.851,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 2,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 101.623,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 3,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 64.873,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 3,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 10.028,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 3,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 8.33,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 3,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 43.596,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 4,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 41.565,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 4,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 13.494,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 4,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 9.154,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 4,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 44.754,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 5,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 42.746,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 5,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 8.177,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 5,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 8.61,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 5,
+          "case": "fastgp_invoice_1d_shop1_ret0",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 40.338,
+          "row_count": 71,
+          "status_code": 200
+        }
+      ],
+      "summary": {
+        "candidate": {
+          "failures": 0,
+          "max_ms": 13.494,
+          "mean_ms": 9.371,
+          "min_ms": 7.619,
+          "n": 12,
+          "p50_ms": 8.799,
+          "p95_ms": 13.017,
+          "successes": 12
+        },
+        "wave2": {
+          "failures": 0,
+          "max_ms": 101.623,
+          "mean_ms": 49.971,
+          "min_ms": 40.338,
+          "n": 12,
+          "p50_ms": 44.082,
+          "p95_ms": 81.41,
+          "successes": 12
+        }
+      }
+    },
+    "fastgp_invoice_1d_shop1_ret1": {
+      "samples": [
+        {
+          "arm": "wave2",
+          "block": 0,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 77.904,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 0,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 8.649,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 0,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 8.139,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 0,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 59.823,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 1,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 51.004,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 1,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 7.578,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 1,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 7.243,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 1,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 40.025,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 2,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 39.595,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 2,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 7.175,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 2,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 6.91,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 2,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 40.728,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 3,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 43.299,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 3,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 9.972,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 3,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 7.384,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 3,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 44.828,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 4,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 40.919,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 4,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 7.239,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 4,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 6.816,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 4,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 41.256,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 5,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 46.132,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 5,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 7.332,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "candidate",
+          "block": 5,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "",
+          "handled_by": "rust",
+          "latency_ms": 6.552,
+          "row_count": 71,
+          "status_code": 200
+        },
+        {
+          "arm": "wave2",
+          "block": 5,
+          "case": "fastgp_invoice_1d_shop1_ret1",
+          "fallback_reason": "unsupported_endpoint",
+          "handled_by": "fallback",
+          "latency_ms": 50.913,
+          "row_count": 71,
+          "status_code": 200
+        }
+      ],
+      "summary": {
+        "candidate": {
+          "failures": 0,
+          "max_ms": 9.972,
+          "mean_ms": 7.582,
+          "min_ms": 6.552,
+          "n": 12,
+          "p50_ms": 7.287,
+          "p95_ms": 9.244,
+          "successes": 12
+        },
+        "wave2": {
+          "failures": 0,
+          "max_ms": 77.904,
+          "mean_ms": 48.035,
+          "min_ms": 39.595,
+          "n": 12,
+          "p50_ms": 44.064,
+          "p95_ms": 67.959,
+          "successes": 12
+        }
+      }
+    }
+  },
+  "schema": "edge-wave3-invoice-gp-abba-raw-v1",
+  "sequence": "ABBA"
+}

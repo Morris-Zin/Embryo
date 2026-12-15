@@ -1,0 +1,296 @@
+{
+  "schema": 1,
+  "receipt_date": "2026-12-10",
+  "scope": "backend-rust/crates/khitmee-core",
+  "baseline_source": "ce7cd2c0 (benchmark harness plus pre-optimization SQL builders)",
+  "command_working_directory": "backend-rust",
+  "before_after_command": "cargo run --release -p khitmee-core --example sql_construction_bench -- --lines 200 --iterations 500",
+  "methodology": {
+    "profile": "release",
+    "lines_per_voucher": 200,
+    "iterations": 500,
+    "warmup_iterations": 20,
+    "statistic": "median wall-clock nanoseconds; mean and min retained",
+    "workload": "row-heavy RTT #4 SQL construction for one sale and one transfer using the production append_* batch builders",
+    "inputs": "deterministic synthetic 200-line rows with Myanmar text and FIFO stock_queue strings extracted from sale_pos_200_lines in backend-rust/fixtures/oracle_vectors.json; row construction is outside the timed region",
+    "offline": "no database, network service, shared container, or deployment was used"
+  },
+  "environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor_count": "16",
+    "rustc": "1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "1.100.1 (3acc79c0c 2026-11-05)"
+  },
+  "comparison": {
+    "sale_row_write_batch": {
+      "median_speedup": 2.312,
+      "mean_speedup": 2.364,
+      "median_before_ns": 777000,
+      "median_after_ns": 336000,
+      "identical_len": true,
+      "identical_sha256": true
+    },
+    "sale_items_insert": {
+      "median_speedup": 2.064,
+      "mean_speedup": 2.018,
+      "median_before_ns": 179400,
+      "median_after_ns": 86900,
+      "identical_len": true,
+      "identical_sha256": true
+    },
+    "sale_sle_insert": {
+      "median_speedup": 4.131,
+      "mean_speedup": 4.052,
+      "median_before_ns": 473000,
+      "median_after_ns": 114500,
+      "identical_len": true,
+      "identical_sha256": true
+    },
+    "sale_bin_update": {
+      "median_speedup": 1.173,
+      "mean_speedup": 1.141,
+      "median_before_ns": 30500,
+      "median_after_ns": 26000,
+      "identical_len": true,
+      "identical_sha256": true
+    },
+    "transfer_row_write_batch": {
+      "median_speedup": 2.581,
+      "mean_speedup": 2.59,
+      "median_before_ns": 1212000,
+      "median_after_ns": 469600,
+      "identical_len": true,
+      "identical_sha256": true
+    },
+    "transfer_details_insert": {
+      "median_speedup": 1.429,
+      "mean_speedup": 1.429,
+      "median_before_ns": 98000,
+      "median_after_ns": 68600,
+      "identical_len": true,
+      "identical_sha256": true
+    },
+    "transfer_sle_insert": {
+      "median_speedup": 4.178,
+      "mean_speedup": 3.758,
+      "median_before_ns": 969400,
+      "median_after_ns": 232000,
+      "identical_len": true,
+      "identical_sha256": true
+    },
+    "transfer_bin_update": {
+      "median_speedup": 1.0,
+      "mean_speedup": 1.068,
+      "median_before_ns": 57700,
+      "median_after_ns": 57700,
+      "identical_len": true,
+      "identical_sha256": true
+    }
+  },
+  "all_cases_identical_len": true,
+  "all_cases_identical_sha256": true,
+  "baseline": {
+    "schema": 1,
+    "lines": 200,
+    "iterations": 500,
+    "sale_row_write_batch": {
+      "median_ns": 777000,
+      "mean_ns": 803373,
+      "min_ns": 680600,
+      "len": 278603,
+      "sha256": "16ba13e733c1a8844cbf5b95f7cff70f7124ca6628c39176582d54d2a7373947"
+    },
+    "sale_items_insert": {
+      "median_ns": 179400,
+      "mean_ns": 176324,
+      "min_ns": 142200,
+      "len": 94150,
+      "sha256": "7522101ea1a02b5912e71cbc1f4266f6797d94382e21d9e9a82c431110b2500f"
+    },
+    "sale_sle_insert": {
+      "median_ns": 473000,
+      "mean_ns": 473206,
+      "min_ns": 402300,
+      "len": 172760,
+      "sha256": "e80d6375c77d161cf48c7eb2eb3e3c0f30311948ff4cd61fb999e62716289156"
+    },
+    "sale_bin_update": {
+      "median_ns": 30500,
+      "mean_ns": 30529,
+      "min_ns": 26100,
+      "len": 11693,
+      "sha256": "815d1a4a427accb05bd750dbbbe3f33d73ef3ccd1e29ef999734ff4ec0d88b38"
+    },
+    "transfer_row_write_batch": {
+      "median_ns": 1212000,
+      "mean_ns": 1207487,
+      "min_ns": 955600,
+      "len": 446412,
+      "sha256": "0322e4dffec869550fcff09bb99f148dea84816d9982b294f0eb03c6ef02c04b"
+    },
+    "transfer_details_insert": {
+      "median_ns": 98000,
+      "mean_ns": 98727,
+      "min_ns": 84600,
+      "len": 77906,
+      "sha256": "03b0cbb21e5ce457dc544451cd6b13f60adb9a4214f52a3d9d79c35337350782"
+    },
+    "transfer_sle_insert": {
+      "median_ns": 969400,
+      "mean_ns": 986668,
+      "min_ns": 814700,
+      "len": 344320,
+      "sha256": "7d0a3295e3af6eee8f87376f04bc3b722789550c2e518333ed0f9e1d5568da0f"
+    },
+    "transfer_bin_update": {
+      "median_ns": 57700,
+      "mean_ns": 59669,
+      "min_ns": 53800,
+      "len": 24186,
+      "sha256": "65028692be10065e055d161f21048e4323cbe44618d0c3f81533daa46485c087"
+    }
+  },
+  "after": {
+    "schema": 1,
+    "lines": 200,
+    "iterations": 500,
+    "sale_row_write_batch": {
+      "median_ns": 336000,
+      "mean_ns": 339863,
+      "min_ns": 294800,
+      "len": 278603,
+      "sha256": "16ba13e733c1a8844cbf5b95f7cff70f7124ca6628c39176582d54d2a7373947"
+    },
+    "sale_items_insert": {
+      "median_ns": 86900,
+      "mean_ns": 87391,
+      "min_ns": 77900,
+      "len": 94150,
+      "sha256": "7522101ea1a02b5912e71cbc1f4266f6797d94382e21d9e9a82c431110b2500f"
+    },
+    "sale_sle_insert": {
+      "median_ns": 114500,
+      "mean_ns": 116785,
+      "min_ns": 104700,
+      "len": 172760,
+      "sha256": "e80d6375c77d161cf48c7eb2eb3e3c0f30311948ff4cd61fb999e62716289156"
+    },
+    "sale_bin_update": {
+      "median_ns": 26000,
+      "mean_ns": 26759,
+      "min_ns": 25100,
+      "len": 11693,
+      "sha256": "815d1a4a427accb05bd750dbbbe3f33d73ef3ccd1e29ef999734ff4ec0d88b38"
+    },
+    "transfer_row_write_batch": {
+      "median_ns": 469600,
+      "mean_ns": 466261,
+      "min_ns": 324600,
+      "len": 446412,
+      "sha256": "0322e4dffec869550fcff09bb99f148dea84816d9982b294f0eb03c6ef02c04b"
+    },
+    "transfer_details_insert": {
+      "median_ns": 68600,
+      "mean_ns": 69109,
+      "min_ns": 63100,
+      "len": 77906,
+      "sha256": "03b0cbb21e5ce457dc544451cd6b13f60adb9a4214f52a3d9d79c35337350782"
+    },
+    "transfer_sle_insert": {
+      "median_ns": 232000,
+      "mean_ns": 262536,
+      "min_ns": 207100,
+      "len": 344320,
+      "sha256": "7d0a3295e3af6eee8f87376f04bc3b722789550c2e518333ed0f9e1d5568da0f"
+    },
+    "transfer_bin_update": {
+      "median_ns": 57700,
+      "mean_ns": 55849,
+      "min_ns": 46500,
+      "len": 24186,
+      "sha256": "65028692be10065e055d161f21048e4323cbe44618d0c3f81533daa46485c087"
+    }
+  },
+  "after_repeat": {
+    "schema": 1,
+    "lines": 200,
+    "iterations": 500,
+    "sale_row_write_batch": {
+      "median_ns": 357600,
+      "mean_ns": 357685,
+      "min_ns": 305600,
+      "len": 278603,
+      "sha256": "16ba13e733c1a8844cbf5b95f7cff70f7124ca6628c39176582d54d2a7373947"
+    },
+    "sale_items_insert": {
+      "median_ns": 100100,
+      "mean_ns": 108196,
+      "min_ns": 76700,
+      "len": 94150,
+      "sha256": "7522101ea1a02b5912e71cbc1f4266f6797d94382e21d9e9a82c431110b2500f"
+    },
+    "sale_sle_insert": {
+      "median_ns": 120400,
+      "mean_ns": 121790,
+      "min_ns": 109100,
+      "len": 172760,
+      "sha256": "e80d6375c77d161cf48c7eb2eb3e3c0f30311948ff4cd61fb999e62716289156"
+    },
+    "sale_bin_update": {
+      "median_ns": 27900,
+      "mean_ns": 27940,
+      "min_ns": 27100,
+      "len": 11693,
+      "sha256": "815d1a4a427accb05bd750dbbbe3f33d73ef3ccd1e29ef999734ff4ec0d88b38"
+    },
+    "transfer_row_write_batch": {
+      "median_ns": 485100,
+      "mean_ns": 476455,
+      "min_ns": 322100,
+      "len": 446412,
+      "sha256": "0322e4dffec869550fcff09bb99f148dea84816d9982b294f0eb03c6ef02c04b"
+    },
+    "transfer_details_insert": {
+      "median_ns": 64500,
+      "mean_ns": 65808,
+      "min_ns": 60500,
+      "len": 77906,
+      "sha256": "03b0cbb21e5ce457dc544451cd6b13f60adb9a4214f52a3d9d79c35337350782"
+    },
+    "transfer_sle_insert": {
+      "median_ns": 230000,
+      "mean_ns": 261533,
+      "min_ns": 188100,
+      "len": 344320,
+      "sha256": "7d0a3295e3af6eee8f87376f04bc3b722789550c2e518333ed0f9e1d5568da0f"
+    },
+    "transfer_bin_update": {
+      "median_ns": 48800,
+      "mean_ns": 49761,
+      "min_ns": 44800,
+      "len": 24186,
+      "sha256": "65028692be10065e055d161f21048e4323cbe44618d0c3f81533daa46485c087"
+    }
+  },
+  "validation": [
+    {
+      "command": "cd backend-rust && cargo test -p khitmee-core",
+      "result": "pass: 42 unit tests, 4 oracle-vector integration tests, 0 doc tests"
+    },
+    {
+      "command": "python tools/khitmee_dev.py fast-check",
+      "result": "pass: javascript, ruff_and_dev_deps, bash, zizmor_workflows, compose, knip, autoloop_lint, guardrails, python"
+    },
+    {
+      "command": "cd backend-rust && cargo clippy -p khitmee-core --all-targets -- -D warnings -A clippy::unnecessary-sort-by -A clippy::doc-lazy-continuation -A clippy::assign-op-pattern",
+      "result": "pass"
+    }
+  ],
+  "limitations": [
+    "This is an offline CPU/SQL-construction benchmark, not live MariaDB oracle parity and not end-to-end posting latency.",
+    "The aggregate cases cover the row-heavy Sales Invoice Item/SLE/Bin and Stock Entry Detail/SLE/Bin segments; fixed headers, GL/PLE, idempotency and roundtrips are outside the timed region.",
+    "Unqualified clippy -D warnings still fails on three pre-existing lints in engine.rs, gl_ple.rs and valuation.rs that were not part of this change.",
+    "Windows wall-clock medians vary run to run; the repeat run is retained with the primary after run."
+  ]
+}

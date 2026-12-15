@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
+futures-util.workspace = true
 hex.workspace = true
 khitmee-proto.workspace = true
 lz4_flex.workspace = true

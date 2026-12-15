@@ -1,0 +1,18 @@
+{
+  "binaries": {
+    "khitmee-edge-active": {
+      "bytes": 8215872,
+      "sha256": "77f6e9d7d5728565f3e9164066e53cced384fa15f6713e22e9783d1573c51662"
+    },
+    "khitmee-edge-baseline": {
+      "bytes": 8210440,
+      "sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4"
+    },
+    "khitmee-edge-candidate": {
+      "bytes": 8215872,
+      "sha256": "77f6e9d7d5728565f3e9164066e53cced384fa15f6713e22e9783d1573c51662"
+    }
+  },
+  "captured_at_utc": "2026-12-13T01:08:08.572624Z",
+  "note": "active is the final arm hot-swapped mount; baseline/candidate files are the immutable inputs used by the ABBA harness"
+}

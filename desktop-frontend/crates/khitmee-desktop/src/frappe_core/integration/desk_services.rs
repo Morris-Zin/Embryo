@@ -43,7 +43,8 @@ pub(super) fn record_recent_route(desk: &mut FullDeskControllers, route: Route) 
         Route::Form { doctype, name } if !name.is_empty() => json!(["Form", doctype, name]),
         Route::Tree { doctype } => json!(["Tree", doctype]),
         Route::Report { name } => json!(["query-report", name]),
-        Route::Dashboard { doctype } => json!(["dashboard-view", doctype]),
+        Route::Dashboard { doctype } => json!(["List", doctype, "Dashboard"]),
+        Route::NamedDashboard { name } => json!(["dashboard-view", name]),
         Route::Page { page } => json!([page]),
         _ => return,
     };

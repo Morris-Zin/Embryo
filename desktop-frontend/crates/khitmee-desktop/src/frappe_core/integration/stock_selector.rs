@@ -1,5 +1,5 @@
 use super::*;
-use crate::frappe_core::list::{frappe_js_number as number, frappe_js_truthy as truthy};
+use crate::frappe_core::list::{frappe_js_equal as values_equal, frappe_js_number as number, frappe_js_truthy as truthy};
 use crate::frappe_write::state::{QuickEntryState, json_value_to_display_string};
 use serde_json::{Value, json};
 
@@ -12,6 +12,7 @@ const LEDGERS: &str = "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_
 const ADD: &str = "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.add_serial_batch_ledgers";
 const EXISTS: &str = "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.is_serial_batch_no_exists";
 const SERIAL_BATCH: &str = "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.get_batch_no_from_serial_no";
+const BATCH_QTY: &str = "erpnext.stock.doctype.batch.batch.get_batch_qty";
 
 #[derive(Clone)]
 struct Selection {
@@ -105,6 +106,20 @@ pub(crate) fn row_button(key: &str, doctype: &Value) -> bool {
         "add_serial_batch_for_rejected_qty" => matches!(doctype.as_str(), Some("Purchase Receipt Item" | "Purchase Invoice Item")),
         _ => false,
     }
+}
+
+pub(super) fn disabled(boot: Option<&Value>) -> bool {
+    boot.is_some_and(|boot| truthy(&boot["sysdefaults"]["disable_serial_no_and_batch_selector"]))
+}
+
+// transaction.js: show_batch_dialog_if_required
+pub(super) fn transaction_autopens(doc: &Value, row: &Value, boot: Option<&Value>) -> bool {
+    let show = match doc["doctype"].as_str() {
+        Some("Sales Invoice" | "Purchase Invoice") => truthy(&doc["update_stock"]),
+        Some("Purchase Receipt" | "Delivery Note") => true,
+        _ => false,
+    };
+    show && !truthy(&row["use_serial_batch_fields"]) && !disabled(boot)
 }
 
 pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize, rejected: bool) {
@@ -265,6 +280,10 @@ fn set_entries(prompt: &mut QuickEntryState, entries: Vec<Value>) {
             prompt.fields.push(field(&key, &format!("{label} {}", index + 1), kind, options, &entry[column]));
             prompt.draft_doc[&key] = entry[column].clone();
         }
+        if index < entries.len() {
+            let key = format!("entry_{index}_delete");
+            prompt.fields.push(field(&key, &format!("Delete Row {}", index + 1), "Button", "", &Value::Null));
+        }
     }
     prompt.draft_doc["entries"] = json!(entries);
 }
@@ -293,6 +312,12 @@ pub(super) fn edited(prompt: &mut QuickEntryState, key: &str) {
             _ => {}
         }
     }
+}
+
+fn entry_key(key: &str) -> Option<(usize, &str)> {
+    let rest = key.strip_prefix("entry_")?;
+    let (index, column) = rest.split_once('_')?;
+    Some((index.parse().ok()?, column))
 }
 
 fn entries(prompt: &QuickEntryState) -> Vec<Value> {
@@ -416,6 +441,24 @@ pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
         sync_write_dialogs_to_ui(app, desk);
         return;
     }
+    if let Some((index, column)) = entry_key(key) {
+        let mut rows = entries(prompt);
+        if column == "delete" {
+            if index < rows.len() { rows.remove(index); }
+            set_entries(prompt, rows);
+            sync_write_dialogs_to_ui(app, desk);
+            return;
+        }
+        let edited = rows.get(index).cloned();
+        set_entries(prompt, rows);
+        sync_write_dialogs_to_ui(app, desk);
+        if column == "batch_no" {
+            if let Some(row) = edited.filter(|row| truthy(&row["batch_no"]) && number(&row["qty"]) == 0.0) {
+                fetch_batch_qty(app, state, desk, index, row);
+            }
+        }
+        return;
+    }
     let fetch = matches!(key, "warehouse" | "qty" | "based_on");
     if !(fetch || matches!(key, "scan_serial_no" | "scan_batch_no" | "download_csv" | "attach_serial_batch_csv")) { return; }
     let (Some(selection), Some(client)) = (selection(state, prompt), state.erp_client.clone()) else { return };
@@ -495,6 +538,46 @@ pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
     }
 }
 
+fn fetch_batch_qty(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, index: usize, row: Value) {
+    let prompt = &desk.write.state.quick_entry;
+    let (Some(selection), Some(client)) = (selection(state, prompt), state.erp_client.clone()) else { return };
+    if !selection.outward() { return; }
+    let warehouse = ["s_warehouse", "t_warehouse", "warehouse"].into_iter()
+        .map(|key| &selection.row[key]).find(|value| truthy(value)).cloned().unwrap_or(Value::Null);
+    let batch = row["batch_no"].clone();
+    let mut args = json!({"batch_no": batch.clone(), "warehouse": warehouse, "item_code": selection.row["item_code"]});
+    for key in ["posting_date", "posting_time"] {
+        if let Some(value) = selection.doc.get(key) { args[key] = value.clone(); }
+    }
+    if spawn_form_operation(app, desk, move || {
+        client.post_method(BATCH_QTY, &args).map_err(|error| friendly_message(error.as_ref()))
+    }, move |app, _, desk, result| {
+        let prompt = &mut desk.write.state.quick_entry;
+        if !prompt.open || prompt.doctype != TITLE { return; }
+        prompt.busy = false;
+        match result {
+            Ok(qty) if number(&qty) != 0.0 => {
+                if prompt.draft_doc["entries"].get(index).is_some_and(|entry| entry["batch_no"] == batch) {
+                    prompt.draft_doc["entries"][index]["qty"] = qty.clone();
+                    let key = format!("entry_{index}_qty");
+                    let value = json_value_to_display_string(Some(&qty));
+                    if prompt.fields.iter().any(|field| field.key == key) {
+                        prompt.update_field(&key, &value);
+                    } else {
+                        prompt.draft_doc[&key] = qty;
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(error) => prompt.error_message = error,
+        }
+        sync_write_dialogs_to_ui(app, desk);
+    }) {
+        desk.write.state.quick_entry.busy = true;
+        sync_write_dialogs_to_ui(app, desk);
+    }
+}
+
 fn expand_range(prompt: &mut QuickEntryState) {
     let range = &prompt.draft_doc["serial_no_range"];
     if *range != prompt.draft_doc["expanded_range"] {
@@ -545,6 +628,46 @@ fn pick_csv_file() -> Option<std::path::PathBuf> {
 
 #[cfg(not(windows))]
 fn pick_csv_file() -> Option<std::path::PathBuf> { None }
+
+fn warehouse_bin_details(client: &ErpClient, doc: &mut Value, index: usize) -> Result<(), String> {
+    let row = doc["items"][index].clone();
+    if !truthy(&row["item_code"]) || !truthy(&row["warehouse"]) { return Ok(()); }
+    let response = client.post_method("erpnext.stock.get_item_details.get_bin_details", &json!({
+        "item_code": row["item_code"], "warehouse": row["warehouse"], "company": doc["company"],
+        "include_child_warehouses": true,
+    })).map_err(|error| friendly_message(error.as_ref()))?;
+    if let Some(fields) = response.as_object() {
+        let row = &mut doc["items"][index];
+        for (key, value) in fields { row[key] = value.clone(); }
+    }
+    Ok(())
+}
+
+fn stock_reconciliation_amounts(
+    row: &mut Value,
+    precision: &super::super::transaction_totals::TransactionPrecision<'_>,
+) {
+    let qty = row.get("qty").filter(|value| !value.is_null()).unwrap_or(&row["current_qty"]).clone();
+    let rate = row.get("valuation_rate").filter(|value| !value.is_null())
+        .unwrap_or(&row["current_valuation_rate"]).clone();
+    let amount = super::super::transaction_totals::rounded_field(
+        number(&qty) * number(&rate), "amount", row, precision,
+    );
+    let current_amount = super::super::transaction_totals::rounded_field(
+        number(&row["current_qty"]) * number(&row["current_valuation_rate"]), "current_amount", row, precision,
+    );
+    row["amount"] = json!(amount);
+    row["current_amount"] = json!(current_amount);
+    row["quantity_difference"] = json!(super::super::transaction_totals::rounded_field(
+        number(&qty) - number(&row["current_qty"]), "qty", row, precision,
+    ));
+    row["amount_difference"] = json!(super::super::transaction_totals::rounded_field(
+        amount - current_amount, "amount_difference", row, precision,
+    ));
+    if truthy(&row["use_serial_batch_fields"]) && number(&row["qty"]) == 0.0 && truthy(&row["serial_no"]) {
+        row["serial_no"] = json!("");
+    }
+}
 
 pub(super) fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, confirmed: bool) {
     if desk.write.state.confirm_dialog.open { return; }
@@ -601,6 +724,7 @@ pub(super) fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
         return;
     }
     let original = selection.doc.clone();
+    let original_row = original["items"][selection.index].clone();
     if warehouse != selection.warehouse() || truthy(&prompt.draft_doc["warehouse_changed"]) {
         let key = selection.warehouse_field().to_owned();
         selection.row[&key] = warehouse.clone();
@@ -622,29 +746,65 @@ pub(super) fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
             defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
         };
         let precision = settings.precision(&selection.doc);
-        let row = &mut selection.doc["items"][selection.index];
-        row[&bundle_field] = json!(name);
-        if doctype != "Stock Reconciliation" { row["use_serial_batch_fields"] = json!(0); }
-        let factor = super::super::transaction_totals::rounded_field(
-            if truthy(&row["conversion_factor"]) { number(&row["conversion_factor"]) } else { 1.0 },
-            "conversion_factor", row, &precision,
-        );
-        let quantity = if is_return { -signed_qty } else { signed_qty } / factor;
-        if bundle_field == "rejected_serial_and_batch_bundle" {
-            row["rejected_qty"] = json!(quantity);
-        } else {
-            row["qty"] = json!(if doctype == "Stock Reconciliation" { signed_qty } else { quantity });
-        }
-        if matches!(doctype.as_str(), "Purchase Receipt" | "Purchase Invoice" | "Stock Reconciliation") && truthy(&bundle["warehouse"]) {
-            row[&warehouse_field] = bundle["warehouse"].clone();
+        let basic_rate_changed;
+        let quantity_changed;
+        let warehouse_changed;
+        {
+            let row = &mut selection.doc["items"][selection.index];
+            row[&bundle_field] = json!(name);
+            if doctype != "Stock Reconciliation" { row["use_serial_batch_fields"] = json!(0); }
+            let factor = super::super::transaction_totals::rounded_field(
+                if truthy(&row["conversion_factor"]) { number(&row["conversion_factor"]) } else { 1.0 },
+                "conversion_factor", row, &precision,
+            );
+            let quantity = if is_return { -signed_qty } else { signed_qty } / factor;
+            if bundle_field == "rejected_serial_and_batch_bundle" {
+                row["rejected_qty"] = json!(quantity);
+            } else {
+                row["qty"] = json!(if doctype == "Stock Reconciliation" { signed_qty } else { quantity });
+            }
+            if matches!(doctype.as_str(), "Purchase Receipt" | "Purchase Invoice" | "Stock Reconciliation") && truthy(&bundle["warehouse"]) {
+                row[&warehouse_field] = bundle["warehouse"].clone();
+            }
+            match doctype.as_str() {
+                "Stock Entry" => row["basic_rate"] = bundle["avg_rate"].clone(),
+                "Sales Invoice" | "Delivery Note" => row["incoming_rate"] = bundle["avg_rate"].clone(),
+                _ => {}
+            }
+            basic_rate_changed = !values_equal(&original_row["basic_rate"], &row["basic_rate"]);
+            let quantity_field = if bundle_field == "rejected_serial_and_batch_bundle" { "rejected_qty" } else { "qty" };
+            quantity_changed = !values_equal(&original_row[quantity_field], &row[quantity_field]);
+            warehouse_changed = warehouse_field == "warehouse" && !values_equal(&original_row[&warehouse_field], &row[&warehouse_field]);
         }
         match doctype.as_str() {
             "Stock Entry" => {
-                row["basic_rate"] = bundle["avg_rate"].clone();
-                row["transfer_qty"] = json!(signed_qty);
-                super::stock_entry::edit_row(&client, &mut selection.doc, selection.index, "basic_rate", &precision)?;
+                if basic_rate_changed {
+                    super::stock_entry::edit_row(&client, &mut selection.doc, selection.index, "basic_rate", &precision)?;
+                }
+                if quantity_changed {
+                    super::stock_entry::edit_row(&client, &mut selection.doc, selection.index, "qty", &precision)?;
+                }
             }
-            "Sales Invoice" | "Delivery Note" => row["incoming_rate"] = bundle["avg_rate"].clone(),
+            "Stock Reconciliation" => {
+                if quantity_changed {
+                    stock_reconciliation_amounts(&mut selection.doc["items"][selection.index], &precision);
+                }
+            }
+            "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice"
+            | "Supplier Quotation" | "Purchase Order" | "Purchase Receipt" | "Purchase Invoice" => {
+                let mut row_index = selection.index;
+                if quantity_changed {
+                    let field = if bundle_field == "rejected_serial_and_batch_bundle" { "rejected_qty" } else { "qty" };
+                    let (doc, next_index) = super::super::transaction_triggers::apply_item_trigger_with_row(
+                        Some(&client), &selection.doc, selection.index, field, &settings,
+                    )?;
+                    selection.doc = doc;
+                    row_index = next_index.unwrap_or(selection.index);
+                }
+                if warehouse_changed && matches!(doctype.as_str(), "Purchase Receipt" | "Purchase Invoice") {
+                    warehouse_bin_details(&client, &mut selection.doc, row_index)?;
+                }
+            }
             _ => {}
         }
         Ok(selection.doc)
@@ -706,8 +866,13 @@ mod tests {
             state.frappe_current_document = "DOC".into();
             state.frappe_metadata.insert(doctype.into(), json!({"docs":[
                 {"name":doctype,"fields":[{"fieldname":"items","fieldtype":"Table","options":child}]},
-                {"name":child,"fields":[{"fieldname":button,"fieldtype":"Button","label":"Add Serial / Batch No",
-                    "depends_on":"eval:doc.use_serial_batch_fields === 0 && parent.docstatus == 0"}]}
+                {"name":child,"fields":[
+                    {"fieldname":"item_code","fieldtype":"Link","options":"Item"},
+                    {"fieldname":"qty","fieldtype":"Float"},
+                    {"fieldname":"warehouse","fieldtype":"Link","options":"Warehouse"},
+                    {"fieldname":button,"fieldtype":"Button","label":"Add Serial / Batch No",
+                    "depends_on":"eval:doc.use_serial_batch_fields === 0 && parent.docstatus == 0"}
+                ]}
             ]}));
             state.frappe_current_document_payload = Some(json!({
                 "doctype":doctype,"name":"DOC","docstatus":0,"company":"Co","purpose":"Material Issue",
@@ -740,6 +905,69 @@ mod tests {
         fixture.app.invoke_quick_entry_save_clicked();
         events.until("bundle applied", || !fixture.app.get_quick_entry_open());
         fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["items"][0].clone()
+    }
+
+    #[test]
+    fn stock_selector_opens_automatically_only_when_transaction_requires_it() {
+        run_ui(|events| {
+            const RUN: &str = "POST /api/method/run_doc_method";
+            for (label, doctype, child, button, values, update_stock, disabled, expected) in [
+                ("delivery note", "Delivery Note", "Delivery Note Item", "pick_serial_and_batch", json!({"warehouse":"Stores"}), 1, false, true),
+                ("delivery note legacy fields", "Delivery Note", "Delivery Note Item", "pick_serial_and_batch", json!({"warehouse":"Stores","use_serial_batch_fields":1}), 1, false, false),
+                ("sales order", "Sales Order", "Sales Order Item", "pick_serial_and_batch", json!({"warehouse":"Stores"}), 1, false, false),
+                ("invoice without stock update", "Sales Invoice", "Sales Invoice Item", "pick_serial_and_batch", json!({"warehouse":"Stores"}), 0, false, false),
+                ("disabled selector", "Sales Invoice", "Sales Invoice Item", "pick_serial_and_batch", json!({"warehouse":"Stores"}), 1, true, false),
+                ("purchase receipt", "Purchase Receipt", "Purchase Receipt Item", "add_serial_batch_bundle", json!({"warehouse":"Stores"}), 1, false, true),
+            ] {
+                let server = DeskServer::new(|request| {
+                    match request.route.as_str() {
+                        RUN => {
+                            let url = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+                            let fields: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+                            assert_eq!(fields["method"], "process_item_selection");
+                            assert_eq!(serde_json::from_str::<Value>(&fields["args"]).unwrap(), json!({
+                                "item_idx":1,"reset_item_details":true,"parentfield":"items"
+                            }));
+                            let mut doc: Value = serde_json::from_str(&fields["docs"]).unwrap();
+                            doc["items"][0]["item_name"] = json!("Part");
+                            DeskReply::json(json!({"docs":[doc]}))
+                        }
+                        route if route.starts_with("GET /api/method/frappe.client.get_value?") =>
+                            DeskReply::json(json!({"message":{"has_serial_no":0,"has_batch_no":1}})),
+                        route if route.ends_with(".get_auto_data") =>
+                            DeskReply::json(json!({"message":[{"batch_no":"B1","qty":2}]})),
+                        _ => DeskReply::json(json!({"message":{}})),
+                    }
+                });
+                let fixture = fixture(&server, doctype, child, button, values);
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_current_document_payload.as_mut().unwrap()["update_stock"] = json!(update_stock);
+                    if disabled {
+                        state.frappe_boot = Some(json!({
+                            "user":{"can_read":[doctype]},
+                            "sysdefaults":{"disable_serial_no_and_batch_selector":1}
+                        }));
+                    }
+                }
+                fixture.app.invoke_frappe_grid_edit("items".into(), 0, "item_code".into(), "PART".into());
+                events.until("item selection settled", || !fixture.app.get_frappe_form_busy());
+                assert_eq!(fixture.app.get_quick_entry_open(), expected, "{label}");
+                let value_calls = server.requests.lock().unwrap().iter()
+                    .filter(|request| request.route.starts_with("GET /api/method/frappe.client.get_value?"))
+                    .map(|request| request.route.clone()).collect::<Vec<_>>();
+                assert_eq!(value_calls.len(), usize::from(expected), "{label}");
+                if expected {
+                    let query = value_calls[0].split_once('?').unwrap().1;
+                    let url = reqwest::Url::parse(&format!("http://localhost/?{query}")).unwrap();
+                    let fields: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+                    assert_eq!(fields["doctype"], "Item");
+                    assert_eq!(fields["filters"], "PART");
+                    assert_eq!(fields["fieldname"], r#"["has_batch_no","has_serial_no"]"#);
+                    assert_eq!(requests(&server, AUTO).len(), usize::from(doctype == "Delivery Note"), "{label}");
+                }
+            }
+        });
     }
 
     #[test]
@@ -860,6 +1088,151 @@ mod tests {
                     "child_row":doc["items"][0],"doc":doc,"warehouse":"Stores"
                 }));
             }
+        });
+    }
+
+    #[test]
+    fn stock_selector_entry_grid_edits_adds_deletes_and_fetches_batch_qty() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route.starts_with("GET /api/method/frappe.client.get_value?") {
+                    json!({"has_serial_no":0,"has_batch_no":1})
+                } else if request.route.ends_with(".get_auto_data") {
+                    json!([])
+                } else if request.route.ends_with("batch.batch.get_batch_qty") {
+                    json!(7.5)
+                } else if request.route.ends_with(".add_serial_batch_ledgers") {
+                    json!({"name":"BUNDLE-1","total_qty":-4,"avg_rate":7.25})
+                } else { json!({}) };
+                DeskReply::json(json!({"message":message}))
+            });
+            let button = "add_serial_batch_bundle";
+            let fixture = fixture(&server, "Stock Entry", "Stock Entry Detail", button,
+                json!({"s_warehouse":"Stores","transfer_qty":4,"conversion_factor":1}));
+            open_dialog(&fixture, &events, button);
+
+            edit(&fixture, "entry_0_batch_no", "B1");
+            events.until("batch quantity fetched", || !fixture.app.get_quick_entry_busy());
+            assert_eq!(requests(&server, BATCH_QTY), [json!({
+                "batch_no":"B1","warehouse":"Stores","item_code":"PART",
+                "posting_date":"2026-12-09","posting_time":"09:30:00"
+            })]);
+            assert_eq!(fixture.desk.borrow().write.state.quick_entry.draft_doc["entries"][0]["qty"], 7.5);
+
+            edit(&fixture, "entry_0_qty", "2");
+            assert!(fixture.desk.borrow().write.state.quick_entry.fields.iter()
+                .any(|field| field.key == "entry_1_batch_no"));
+            edit(&fixture, "entry_1_batch_no", "B2");
+            events.until("second batch quantity fetched", || !fixture.app.get_quick_entry_busy());
+            edit(&fixture, "entry_1_qty", "2");
+            fixture.app.invoke_stock_selector_field_committed("entry_0_delete".into());
+            assert!(fixture.desk.borrow().write.state.quick_entry.fields.iter()
+                .all(|field| field.key != "entry_2_batch_no"));
+            assert_eq!(fixture.desk.borrow().write.state.quick_entry.draft_doc["entries"].as_array().unwrap().len(), 1);
+            assert_eq!(fixture.desk.borrow().write.state.quick_entry.draft_doc["entries"][0]["batch_no"], "B2");
+
+            edit(&fixture, "entry_1_batch_no", "B3");
+            events.until("replacement batch quantity fetched", || !fixture.app.get_quick_entry_busy());
+            edit(&fixture, "entry_1_qty", "2");
+            let doc = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+            fixture.app.invoke_quick_entry_save_clicked();
+            events.until("bundle applied", || !fixture.app.get_quick_entry_open());
+            assert_eq!(requests(&server, ADD), [json!({
+                "entries":[{"batch_no":"B2","qty":2.0},{"batch_no":"B3","qty":2.0}],
+                "child_row":doc["items"][0],"doc":doc,"warehouse":"Stores"
+            })]);
+        });
+    }
+
+
+    #[test]
+    fn stock_selector_applies_transaction_qty_and_warehouse_triggers_after_bundle() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route.starts_with("GET /api/method/frappe.client.get_value?") {
+                    json!({"has_serial_no":0,"has_batch_no":1})
+                } else if request.route.ends_with(".add_serial_batch_ledgers") {
+                    json!({"name":"BUNDLE-1","total_qty":3,"avg_rate":7.25,"warehouse":"Bin 2"})
+                } else if request.route.ends_with("get_item_details.apply_price_list") {
+                    json!({"parent":{},"children":[]})
+                } else if request.route.ends_with("pricing_rule.apply_pricing_rule") {
+                    json!([])
+                } else if request.route.ends_with("get_item_details.get_bin_details") {
+                    json!({"actual_qty":8,"projected_qty":8})
+                } else { json!({}) };
+                DeskReply::json(json!({"message":message}))
+            });
+            let button = "add_serial_batch_bundle";
+            let fixture = fixture(&server, "Purchase Receipt", "Purchase Receipt Item", button,
+                json!({"warehouse":"Stores","qty":2,"conversion_factor":1,"rate":90,"price_list_rate":100,"uom":"Nos","stock_uom":"Nos"}));
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["currency"] = json!("MMK");
+                doc["conversion_rate"] = json!(1);
+                doc["buying_price_list"] = json!("Standard Buying");
+                doc["price_list_currency"] = json!("MMK");
+                doc["plc_conversion_rate"] = json!(1);
+            }
+            open_dialog(&fixture, &events, button);
+            edit(&fixture, "warehouse", "Bin 2");
+            edit(&fixture, "entry_0_batch_no", "B1");
+            edit(&fixture, "entry_0_qty", "3");
+            fixture.app.invoke_quick_entry_save_clicked();
+            assert!(fixture.app.get_confirm_dialog_open());
+            fixture.app.invoke_confirm_dialog_confirmed("bundle-quantity".into());
+            events.until("bundle applied", || !fixture.app.get_quick_entry_open());
+
+            let row = fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["items"][0].clone();
+            assert_eq!(row["serial_and_batch_bundle"], "BUNDLE-1");
+            assert_eq!(row["warehouse"], "Bin 2");
+            assert_eq!(row["qty"].as_f64(), Some(3.0));
+            assert_eq!(row["stock_qty"].as_f64(), Some(3.0));
+            assert_eq!(row["amount"].as_f64(), Some(270.0));
+            assert_eq!(row["net_amount"].as_f64(), Some(270.0));
+            assert_eq!(row["actual_qty"].as_f64(), Some(8.0));
+            let price_list = requests(&server, "erpnext.stock.get_item_details.apply_price_list");
+            assert_eq!(price_list.len(), 1);
+            assert_eq!(price_list[0]["ctx"]["items"][0]["qty"].as_f64(), Some(3.0));
+            assert_eq!(price_list[0]["doc"]["items"][0]["warehouse"], "Bin 2");
+            assert_eq!(requests(&server, "erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule").len(), 1);
+            assert_eq!(requests(&server, "erpnext.stock.get_item_details.get_bin_details"), [json!({
+                "item_code":"PART","warehouse":"Bin 2","company":"Co","include_child_warehouses":true
+            })]);
+        });
+    }
+
+    #[test]
+    fn stock_selector_applies_stock_reconciliation_amount_quantity_after_bundle() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route.starts_with("GET /api/method/frappe.client.get_value?") {
+                    json!({"has_serial_no":0,"has_batch_no":1})
+                } else if request.route.ends_with(".add_serial_batch_ledgers") {
+                    json!({"name":"BUNDLE-1","total_qty":4,"avg_rate":7.25,"warehouse":"Stores"})
+                } else { json!({}) };
+                DeskReply::json(json!({"message":message}))
+            });
+            let button = "add_serial_batch_bundle";
+            let fixture = fixture(&server, "Stock Reconciliation", "Stock Reconciliation Item", button,
+                json!({"warehouse":"Stores","qty":2,"valuation_rate":10,"current_qty":5,"current_valuation_rate":8,"use_serial_batch_fields":0}));
+            open_dialog(&fixture, &events, button);
+            edit(&fixture, "entry_0_batch_no", "B1");
+            edit(&fixture, "entry_0_qty", "4");
+            fixture.app.invoke_quick_entry_save_clicked();
+            assert!(fixture.app.get_confirm_dialog_open());
+            fixture.app.invoke_confirm_dialog_confirmed("bundle-quantity".into());
+            events.until("bundle applied", || !fixture.app.get_quick_entry_open());
+
+            let row = fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["items"][0].clone();
+            assert_eq!(row["serial_and_batch_bundle"], "BUNDLE-1");
+            assert_eq!(row["qty"].as_f64(), Some(4.0));
+            assert_eq!(row["use_serial_batch_fields"], 0);
+            assert_eq!(row["amount"].as_f64(), Some(40.0));
+            assert_eq!(row["current_amount"].as_f64(), Some(40.0));
+            assert_eq!(row["quantity_difference"].as_f64(), Some(-1.0));
+            assert_eq!(row["amount_difference"].as_f64(), Some(0.0));
+            assert!(requests(&server, "erpnext.stock.get_item_details.apply_price_list").is_empty());
         });
     }
 

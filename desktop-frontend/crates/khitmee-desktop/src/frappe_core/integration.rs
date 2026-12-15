@@ -19,11 +19,14 @@ mod material_request;
 mod material_request_tests;
 pub(super) mod item_opening;
 #[cfg(test)]
+mod boot_cache_tests;
+#[cfg(test)]
 mod item_opening_tests;
 pub(super) mod item_prices;
 #[cfg(test)]
 mod item_price_tests;
 pub(super) mod stock_entry;
+pub(super) mod stock_entry_actions;
 pub(crate) mod stock_production;
 pub(super) mod stock_manufacturing;
 pub(crate) mod stock_selector;
@@ -35,7 +38,8 @@ pub(super) mod item_stock;
 mod item_stock_tests;
 pub(super) mod journal_entry;
 pub(super) mod journal_actions;
-mod stock_warehouses;
+pub(super) mod exchange_rate_revaluation;
+pub(crate) mod stock_warehouses;
 mod source_picker;
 pub(super) mod payment_outstanding;
 pub(crate) mod payment_reconciliation;
@@ -43,6 +47,8 @@ pub(super) mod party_cards;
 pub(super) mod party_groups;
 #[cfg(test)]
 mod master_group_tests;
+pub(super) mod unreconcile;
+pub(super) mod accounting_dimensions;
 pub(super) mod update_items;
 pub(super) mod procurement;
 #[cfg(test)]
@@ -237,17 +243,73 @@ pub(crate) struct AuthenticatedSession {
     client: ErpClient,
     session: SessionInfo,
     boot: Option<serde_json::Value>,
+    cached_boot: bool,
 }
 
 impl AuthenticatedSession {
     pub(crate) fn load(client: ErpClient, session: SessionInfo, defer_defaults: bool) -> Self {
-        let boot = khitmee_erp::views::retry_when_busy(|| client.app_html()).ok()
-            .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
+        Self::load_with_cache(client, session, defer_defaults, super::route_cache::boot_path)
+    }
+
+    fn load_with_cache(
+        client: ErpClient,
+        session: SessionInfo,
+        defer_defaults: bool,
+        boot_path: impl Fn(&ErpClient) -> Option<std::path::PathBuf>,
+    ) -> Self {
+        let cached = super::route_cache::cached_boot(&client, boot_path(&client));
+        let cached_boot = cached.is_some();
+        let boot = cached.or_else(|| super::route_cache::fetch_boot(&client, boot_path(&client)));
         if !defer_defaults {
             client.system_defaults();
         }
-        Self { client, session, boot }
+        Self { client, session, boot, cached_boot }
     }
+}
+
+fn without_form_overlay(boot: &serde_json::Value) -> serde_json::Value {
+    let mut boot = boot.clone();
+    if let Some(sysdefaults) = boot.get_mut("sysdefaults").and_then(serde_json::Value::as_object_mut) {
+        sysdefaults.remove("round_row_wise_tax");
+    }
+    boot
+}
+
+fn boot_matches_ignoring_form_overlay(current: &serde_json::Value, stale: &serde_json::Value) -> bool {
+    current == stale || without_form_overlay(current) == without_form_overlay(stale)
+}
+
+fn carry_form_overlay(current: &serde_json::Value, mut fresh: serde_json::Value) -> serde_json::Value {
+    let Some(overlay) = current.get("sysdefaults").and_then(|sysdefaults| sysdefaults.get("round_row_wise_tax")).cloned() else {
+        return fresh;
+    };
+    if let Some(sysdefaults) = fresh.get_mut("sysdefaults").and_then(serde_json::Value::as_object_mut) {
+        sysdefaults.entry("round_row_wise_tax").or_insert(overlay);
+    }
+    fresh
+}
+
+fn revalidate_boot(app: &AppWindow, client: ErpClient, stale: serde_json::Value) {
+    crate::runtime::spawn_erp_background(app.as_weak(), move || {
+        let fresh = super::route_cache::fetch_boot(&client, super::route_cache::boot_path(&client));
+        (client, fresh)
+    }, move |app, (client, fresh)| {
+        let Some(fresh) = fresh.filter(|fresh| *fresh != stale) else { return };
+        let Some((state, desk)) = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone()) else { return };
+        {
+            let mut state = state.borrow_mut();
+            let same_session = state.erp_client.as_ref().is_some_and(|current| {
+                current.base_url() == client.base_url() && current.username() == client.username()
+            });
+            let Some(current) = state.frappe_boot.as_ref() else { return };
+            if !same_session || !boot_matches_ignoring_form_overlay(current, &stale) {
+                return;
+            }
+            let fresh = carry_form_overlay(current, fresh);
+            state.frappe_boot = Some(fresh);
+        }
+        let _ = start_sidebar_async(&app, &desk);
+    });
 }
 
 pub(crate) const DEFAULT_FRAPPE_DOCTYPE: &str = "Sales Invoice";
@@ -359,7 +421,12 @@ pub(crate) fn route_doctype(route: &Route) -> Option<&str> {
         | Route::Calendar { doctype }
         | Route::ListReport { doctype, .. }
         | Route::Print { doctype, .. } => Some(doctype.as_str()),
-        Route::Home { .. } | Route::Report { .. } | Route::Page { .. } | Route::Counter(_) | Route::Login => None,
+        Route::Home { .. }
+        | Route::Report { .. }
+        | Route::NamedDashboard { .. }
+        | Route::Page { .. }
+        | Route::Counter(_)
+        | Route::Login => None,
     }
 }
 
@@ -444,9 +511,18 @@ pub(crate) fn route_for_screen(
         10 => Route::Report {
             name: report_route_name(&desk.report.state().report_name),
         },
-        11 => Route::Dashboard {
-            doctype: active_doctype(),
-        },
+        11 => {
+            if desk.views.dashboard.named_dashboard && !desk.views.dashboard.dashboard_name.is_empty()
+            {
+                Route::NamedDashboard {
+                    name: desk.views.dashboard.dashboard_name.clone(),
+                }
+            } else {
+                Route::Dashboard {
+                    doctype: active_doctype(),
+                }
+            }
+        }
         12 => Route::Kanban {
             doctype: active_doctype(),
             board: desk.views.kanban.active_board_name.clone(),
@@ -493,6 +569,9 @@ fn normalize_route(route: Route, state: &PilotState, desk: &FullDeskControllers)
         },
         Route::Dashboard { doctype } => Route::Dashboard {
             doctype: contextual_route_doctype(11, &doctype, state),
+        },
+        Route::NamedDashboard { name } => Route::NamedDashboard {
+            name: name.trim().to_owned(),
         },
         Route::Kanban { doctype, board } => Route::Kanban {
             doctype: contextual_route_doctype(12, &doctype, state),
@@ -616,6 +695,9 @@ pub(crate) fn navigate_route(
             None
         }
     });
+    if matches!(route, Route::NewForm { .. }) {
+        if let Some(extras) = state.desk_loads.form_extras.as_mut() { extras.dimensions = None; }
+    }
     let changed = desk.router.current() != &route || desk.router.current_shell() != shell.as_deref();
     if changed || matches!(route, Route::Form { .. } | Route::NewForm { .. }) {
         reset_form_view(app, state, desk);
@@ -766,7 +848,11 @@ fn restore_route_context(
                 sync_report_to_ui(app, desk);
             }
         }
-        Route::Dashboard { .. } | Route::Kanban { .. } | Route::Calendar { .. } | Route::Print { .. } => {
+        Route::Dashboard { .. }
+        | Route::NamedDashboard { .. }
+        | Route::Kanban { .. }
+        | Route::Calendar { .. }
+        | Route::Print { .. } => {
             load_view_route(app, state, desk, route);
         }
         Route::Counter(_) | Route::Page { .. } | Route::Login => {}
@@ -1092,7 +1178,25 @@ fn set_active_view_loading(views: &mut FrappeViewsController, loading: bool) {
     }
 }
 
+fn adopt_named_dashboard_identity(views: &mut FrappeViewsController, name: &str) {
+    if !views.dashboard.named_dashboard || views.dashboard.dashboard_name != name {
+        views.dashboard.chart_choices.clear();
+    }
+    views.dashboard.named_dashboard = true;
+    views.dashboard.dashboard_name = name.to_owned();
+}
+
 fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, route: &Route) {
+    if let Route::NamedDashboard { name } = route {
+        let name = name.clone();
+        desk.views.active_view = FrappeViewMode::Dashboard;
+        adopt_named_dashboard_identity(&mut desk.views, &name);
+        desk.views.error_dialog.clear();
+        queue_view_work(app, state, desk, move |views, client| {
+            let _ = views.open_named_dashboard(&name, Some(client));
+        });
+        return;
+    }
     let (doctype, mode) = match route {
         Route::Dashboard { doctype } => (doctype, FrappeViewMode::Dashboard),
         Route::Kanban { doctype, board } => {
@@ -1503,7 +1607,8 @@ fn start_login_async(
 pub(crate) fn attach_restored_session(app: &AppWindow, authenticated: AuthenticatedSession) {
     let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
     if let Some((state, desk)) = context {
-        let AuthenticatedSession { client, session, boot } = authenticated;
+        let AuthenticatedSession { client, session, boot, cached_boot } = authenticated;
+        let stale = boot.clone().filter(|_| cached_boot).map(|boot| (client.clone(), boot));
         state.borrow_mut().frappe_boot = boot;
         {
             let mut desk_ref = desk.borrow_mut();
@@ -1512,6 +1617,9 @@ pub(crate) fn attach_restored_session(app: &AppWindow, authenticated: Authentica
             sync_login_to_ui(app, &desk_ref);
         }
         finish_authenticated_navigation(app, &state, &desk);
+        if let Some((client, boot)) = stale {
+            revalidate_boot(app, client, boot);
+        }
     }
 }
 
@@ -1806,7 +1914,11 @@ fn handle_workspace_async_message(
                 if !desk_ref.login_generation.is_current(generation) {
                     return;
                 }
+                let mut stale = None;
                 let result = result.map(|authenticated| {
+                    if authenticated.cached_boot {
+                        stale = authenticated.boot.clone().map(|boot| (authenticated.client.clone(), boot));
+                    }
                     state.borrow_mut().frappe_boot = authenticated.boot;
                     (authenticated.client, authenticated.session)
                 });
@@ -1814,11 +1926,14 @@ fn handle_workspace_async_message(
                     .workspace
                     .finish_login(result, &username, remember_server);
                 sync_login_to_ui(app, &desk_ref);
-                outcome
+                outcome.map(|_| stale)
             };
             app.set_startup_connecting(false);
-            if outcome.is_ok() {
+            if let Ok(stale) = outcome {
                 finish_authenticated_navigation(app, state, desk);
+                if let Some((client, boot)) = stale {
+                    revalidate_boot(app, client, boot);
+                }
             } else {
                 app.set_current_screen(8);
             }
@@ -2144,6 +2259,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
     app.set_payment_outstanding_action("".into());
+    unreconcile::close(app);
     update_items::close(app, desk);
     source_picker::close(app, desk);
     app.set_link_popup_open(false);
@@ -2699,7 +2815,8 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_link_popup_query(ws.link_popup.query.clone().into());
     app.set_link_popup_selected_index(ws.link_popup.selected_index as i32);
     app.set_link_popup_loading(ws.link_popup.loading);
-    app.set_link_popup_allow_clear(ws.link_popup.grid_cell.is_some());
+    app.set_link_popup_allow_clear(ws.link_popup.grid_cell.is_some()
+        || stock_entry_actions::can_clear(&ws.quick_entry, &ws.link_popup.field_key));
     app.set_link_popup_options(slint_model(
         ws.link_popup
             .options
@@ -2805,6 +2922,8 @@ pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     let v = &desk.views;
     app.set_frappe_doctype_title(v.active_doctype.clone().into());
     app.set_frappe_active_view(v.active_view.as_str().into());
+    app.set_dashboard_is_named(v.dashboard.named_dashboard);
+    app.set_dashboard_title(v.dashboard.display_title().into());
     app.set_dashboard_status_message(v.dashboard.status_message.clone().into());
     app.set_dashboard_loading(v.dashboard.loading);
     app.set_dashboard_number_cards(slint_model(
@@ -3054,7 +3173,14 @@ pub fn dispatch_navigation_target(
             navigate_and_load(app, state, desk, Route::Report { name: report_name });
         }
         WorkspaceNavigationTarget::Dashboard { dashboard_name } => {
-            navigate_view_route(app, state, desk, Route::Dashboard { doctype: dashboard_name });
+            navigate_view_route(
+                app,
+                state,
+                desk,
+                Route::NamedDashboard {
+                    name: dashboard_name,
+                },
+            );
         }
         WorkspaceNavigationTarget::Page { page_name } => {
             let route = Route::parse(&page_name)
@@ -3667,6 +3793,9 @@ pub fn bind_full_desk_callbacks(
             if let Err(error) = crate::app_state::delete_stored_session(desk_ref.session_store.as_ref()) {
                 app.set_status_text(error.into());
             }
+            if let Some(client) = desk_ref.workspace.client() {
+                super::route_cache::forget_boot(client);
+            }
             let _ = desk_ref.workspace.logout();
             desk_ref.sidebar_pending = false;
             desk_ref.sidebar_generation.bump();
@@ -4117,6 +4246,7 @@ pub fn bind_full_desk_callbacks(
             let state_ref = state.borrow();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.set_filter_value(key.as_str(), val.to_string());
+            apply_report_filters(&app, desk_ref.report.project_filters());
             run_report_async(&app, &state_ref, &mut desk_ref, true);
         }
     });
@@ -4263,6 +4393,7 @@ pub fn bind_full_desk_callbacks(
 
     // --- Shard 3: Write Path Dialogs & Collaboration ---
     desk_writes::bind_grid(app, state, desk);
+    unreconcile::bind(app);
     update_items::bind(app, state, desk);
     app.on_frappe_link_search({
         let app = app.as_weak();
@@ -4334,8 +4465,11 @@ pub fn bind_full_desk_callbacks(
                 } else if desk_ref.write.state.child_row_modal.open {
                     let mut state = state.borrow_mut();
                     desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);
-                } else if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "warehouse" {
+                } else if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE
+                    && (key == "warehouse" || key.starts_with("entry_"))
+                {
                     stock_selector::action(&app, &state.borrow(), &mut desk_ref, &key);
+                } else if stock_entry_actions::link_selected(&app, &state.borrow(), &mut desk_ref, &key, &chosen) {
                 } else if item_variants::is_attribute_search(&desk_ref, &key, &target) {
                     item_variants::edited(&mut desk_ref);
                 } else if !desk_ref.write.state.quick_entry.open {
@@ -4453,10 +4587,12 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let label = desk_ref.write.state.quick_entry.fields.iter()
+                    .find(|field| field.key == key.as_str()).map_or_else(|| key.to_string(), |field| field.label.clone());
                 desk_writes::start_link_search(
                     &app, &mut desk_ref, client,
                     key.as_str(),
-                    key.as_str(),
+                    &label,
                     target_dt.as_str(),
                     "",
                     &state_ref,
@@ -4476,6 +4612,9 @@ pub fn bind_full_desk_callbacks(
                 return;
             }
             if stock_production::submit(&app, &mut state.borrow_mut(), &mut desk) {
+                return;
+            }
+            if stock_entry_actions::submit(&app, &state.borrow(), &mut desk) {
                 return;
             }
             if stock_manufacturing::submit(&app, &mut state.borrow_mut(), &mut desk) {
@@ -4739,60 +4878,40 @@ pub fn bind_full_desk_callbacks(
             }
         }
     });
-    app.on_child_modal_add_row_clicked({
-        let app = app.as_weak();
+    for duplicate in [false, true] {
+        let weak = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+        let add = move || {
+            let app = weak.unwrap();
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            let meta = desk_writes::grid_fields(&state, &desk.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
-            let legacy_tracking = stock_entry::legacy_tracking_preferred(state_ref.frappe_boot.as_ref());
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                if let Some(index) = desk_ref.write.add_child_row_in_modal(doc, meta.as_ref()) {
-                    let table = desk_ref.write.state.child_row_modal.table_fieldname.clone();
+            let legacy_tracking = stock_entry::legacy_tracking_preferred(state.frappe_boot.as_ref());
+            let PilotState { frappe_current_document_payload, desk_loads, .. } = &mut *state;
+            if let Some(doc) = frappe_current_document_payload.as_mut() {
+                let index = if duplicate { desk.write.duplicate_child_row_in_modal(doc, meta.as_ref()) }
+                    else { desk.write.add_child_row_in_modal(doc, meta.as_ref()) };
+                if let Some(index) = index {
+                    let table = desk.write.state.child_row_modal.table_fieldname.clone();
                     material_request::initialize_row(doc, &table, index);
                     if doc["doctype"] == "Stock Entry" && table == "items" {
-                        stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
+                        stock_entry::inherit_tracking_preference(&mut doc[table.as_str()][index], legacy_tracking);
                     }
-                    if material_request::handles_row(doc, &table, "schedule_date")
-                        || doc["doctype"] == "Stock Entry" && table == "items"
-                    {
-                        desk_ref.write.state.child_row_modal.fields =
-                            crate::frappe_write::child_table::extract_child_row_fields(&doc, &doc[table.as_str()][index], meta.as_ref());
+                    if let Some(meta) = meta.as_ref() {
+                        accounting_dimensions::copy_first_row(desk_loads.form_extras.as_ref(), doc, &table, index, meta);
                     }
+                    desk.write.state.child_row_modal.fields =
+                        crate::frappe_write::child_table::extract_child_row_fields(doc, &doc[table.as_str()][index], meta.as_ref());
                 }
-                desk_writes::refresh_grid(&app, &mut state_ref);
+                desk_writes::refresh_grid(&app, &mut state);
             }
-            sync_write_dialogs_to_ui(&app, &desk_ref);
-        }
-    });
-    app.on_child_modal_duplicate_row_clicked({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
-                .map(|(_, meta)| meta);
-            let legacy_tracking = stock_entry::legacy_tracking_preferred(state_ref.frappe_boot.as_ref());
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                if let Some(index) = desk_ref.write.duplicate_child_row_in_modal(doc, meta.as_ref())
-                    .filter(|_| doc["doctype"] == "Stock Entry" && desk_ref.write.state.child_row_modal.table_fieldname == "items")
-                {
-                    stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
-                    desk_ref.write.state.child_row_modal.fields =
-                        crate::frappe_write::child_table::extract_child_row_fields(&doc, &doc["items"][index], meta.as_ref());
-                }
-                desk_writes::refresh_grid(&app, &mut state_ref);
-            }
-            sync_write_dialogs_to_ui(&app, &desk_ref);
-        }
-    });
+            sync_write_dialogs_to_ui(&app, &desk);
+        };
+        if duplicate { app.on_child_modal_duplicate_row_clicked(add); }
+        else { app.on_child_modal_add_row_clicked(add); }
+    }
     app.on_child_modal_delete_row_clicked({
         let app = app.as_weak();
         let state = state.clone();
@@ -5149,6 +5268,36 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if desk.views.dashboard.named_dashboard {
+                let name = desk.views.dashboard.dashboard_name.clone();
+                match index {
+                    0 if !name.is_empty() => load_desk_route(
+                        &app,
+                        &mut state,
+                        &mut desk,
+                        Route::Form {
+                            doctype: "Dashboard".into(),
+                            name,
+                        },
+                        true,
+                    ),
+                    1 => load_desk_route(
+                        &app,
+                        &mut state,
+                        &mut desk,
+                        Route::NewForm {
+                            doctype: "Dashboard".into(),
+                        },
+                        true,
+                    ),
+                    2 if !name.is_empty() => {
+                        desk.views.dashboard.chart_choices.clear();
+                        load_view_route(&app, &mut state, &mut desk, &Route::NamedDashboard { name });
+                    }
+                    _ => {}
+                }
+                return;
+            }
             let doctype = desk.views.active_doctype.clone();
             match index {
                 0 => open_filtered_list(&app, &mut state, &mut desk, "Dashboard Chart",
@@ -5537,11 +5686,18 @@ mod workspace_chart_filters;
 mod desktop_test_support;
 mod report_charts;
 #[cfg(test)]
+#[path = "report_filter_tests.rs"]
+mod report_filter_tests;
+#[cfg(test)]
 #[path = "report_group_tests.rs"]
 mod report_group_tests;
 #[cfg(test)]
 #[path = "form_actions_tests.rs"]
 mod form_actions_tests;
+
+#[cfg(test)]
+#[path = "form_layout_tests.rs"]
+mod form_layout_tests;
 
 #[cfg(test)]
 #[path = "tax_rows_tests.rs"]
@@ -6025,3 +6181,7 @@ mod tests {
         assert!(!should_open_report_route("Report", false, ""));
     }
 }
+
+#[cfg(test)]
+#[path = "render_cpu_tests.rs"]
+mod render_cpu_tests;

@@ -26,7 +26,11 @@ type ErasedTask = Box<dyn FnOnce() + Send>;
 struct Queues {
     foreground: VecDeque<ErasedTask>,
     background: VecDeque<ErasedTask>,
+    running_background: usize,
 }
+
+const ERP_WORKERS: usize = 4;
+const BACKGROUND_WORKERS: usize = 1;
 
 #[derive(Default)]
 struct WorkerPool {
@@ -37,34 +41,47 @@ struct WorkerPool {
 impl WorkerPool {
     fn global() -> &'static Arc<Self> {
         static POOL: OnceLock<Arc<WorkerPool>> = OnceLock::new();
-        POOL.get_or_init(|| {
-            let pool = Arc::new(WorkerPool::default());
-            for _ in 0..2 {
-                let pool = pool.clone();
-                thread::spawn(move || loop {
-                    let queues = pool.queues.lock().expect("ERP worker queue lock");
-                    let mut queues = pool.ready.wait_while(queues, |queues| {
-                        queues.foreground.is_empty() && queues.background.is_empty()
-                    }).expect("ERP worker queue lock");
-                    let job = queues.foreground.pop_front().or_else(|| queues.background.pop_front())
-                        .expect("ERP worker was woken for a queued job");
-                    drop(queues);
-                    job();
-                });
-            }
-            pool
-        })
+        POOL.get_or_init(|| Self::start(ERP_WORKERS))
+    }
+
+    fn start(workers: usize) -> Arc<Self> {
+        let pool = Arc::new(WorkerPool::default());
+        for _ in 0..workers {
+            let pool = pool.clone();
+            thread::spawn(move || loop {
+                let queues = pool.queues.lock().expect("ERP worker queue lock");
+                let mut queues = pool.ready.wait_while(queues, |queues| {
+                    queues.foreground.is_empty()
+                        && (queues.background.is_empty() || queues.running_background >= BACKGROUND_WORKERS)
+                }).expect("ERP worker queue lock");
+                let (job, background) = match queues.foreground.pop_front() {
+                    Some(job) => (job, false),
+                    None => (queues.background.pop_front().expect("ERP worker was woken for a queued job"), true),
+                };
+                queues.running_background += usize::from(background);
+                drop(queues);
+                job();
+                if background {
+                    pool.queues.lock().expect("ERP worker queue lock").running_background -= 1;
+                    pool.ready.notify_all();
+                }
+            });
+        }
+        pool
     }
 
     fn enqueue(job: ErasedTask, foreground: bool) {
-        let pool = Self::global();
-        let mut queues = pool.queues.lock().expect("ERP worker queue lock");
+        Self::global().push(job, foreground);
+    }
+
+    fn push(&self, job: ErasedTask, foreground: bool) {
+        let mut queues = self.queues.lock().expect("ERP worker queue lock");
         if foreground {
             queues.foreground.push_back(job);
         } else {
             queues.background.push_back(job);
         }
-        pool.ready.notify_one();
+        self.ready.notify_one();
     }
 }
 
@@ -134,6 +151,10 @@ impl RouteGeneration {
         self.current() == token
     }
 }
+
+#[cfg(test)]
+#[path = "worker_pool_tests.rs"]
+mod worker_pool_tests;
 
 #[cfg(test)]
 mod tests {

@@ -3,6 +3,7 @@ from frappe.utils import get_file_timestamp
 
 COUNTER_ASSETS = (
 	"css/counter.css",
+	"css/invoice.css",
 	"js/counter_core.js",
 	"js/print_bridge.js",
 	"js/sales_counter.js",

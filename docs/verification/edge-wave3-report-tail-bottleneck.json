@@ -1,0 +1,877 @@
+{
+  "schema": "edge-wave3-report-tail-bottleneck-v1",
+  "created_utc": "2026-12-12T19:07:59.337208+00:00",
+  "branch": "t3/w3-report-tail",
+  "baseline_commit": "5eec314f",
+  "evidence_commit": "9a8866be",
+  "objective_metric": "end-to-end latency of manager query-report requests through Khitmee Edge on the 2 vCPU / 2 GiB perf stack with exact ERPNext parity",
+  "measurement_environment": {
+    "edge": "private khitmee-w3-tail-edge-rw on shared khitmee-perf network, 127.0.0.1:18288, KHITMEE_DB_POOL_MAX=2, 128 MiB memory limit",
+    "edge_binary_sha256": "681636dc7de9a91fd35f2725353444eebbdb7e161a86a9e5247d9196d165108f",
+    "edge_binary_commit": "5eec314f",
+    "database": "shared khitmee-perf MariaDB 11.8.9, read-only report traffic only",
+    "database_memory_limit_bytes": 402653184,
+    "site_database": "_a540a3a0df36f60d",
+    "probe_tool": "tools/report_tail_probe.py",
+    "samples": "warehouse Stock Balance shapes: 1 warmup + 2 samples; Gross Profit shapes: 1 warmup + 2 samples; failure-only shapes: single-shot observations",
+    "noise_caveat": "the W3-4 cashier worker held /tmp/khitmee-wave2-heavy.lock during ranking; these are ranking/attribution measurements, not paired ABBA timing gates"
+  },
+  "ranked_completed_shapes": [
+    {
+      "workload": "sb_30d_shop1_ignore_closing",
+      "report_name": "Stock Balance",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "ignore_closing_balance": 1,
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 14201.674,
+      "median_ttfb_ms": 14181.802,
+      "median_edge_handler_ms": 14163.819,
+      "transfer_after_first_byte_ms": 19.872,
+      "rows": [
+        11074
+      ],
+      "payload_bytes": 3837081.0
+    },
+    {
+      "workload": "sb_1d_shop1_ignore_closing",
+      "report_name": "Stock Balance",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "ignore_closing_balance": 1,
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 13886.662,
+      "median_ttfb_ms": 13879.13,
+      "median_edge_handler_ms": 13876.21,
+      "transfer_after_first_byte_ms": 7.531,
+      "rows": [
+        11074
+      ],
+      "payload_bytes": 3826402.0
+    },
+    {
+      "workload": "gp_item_30d_shop1_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "group_by": "Item Code",
+        "include_returned_invoices": 1,
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "fallback",
+      "edge_log_handler": "oracle-proxy",
+      "fallback_reason": "unsupported_endpoint",
+      "median_total_ms": 12207.642,
+      "median_ttfb_ms": 12205.853,
+      "median_edge_handler_ms": 12205.071,
+      "transfer_after_first_byte_ms": 1.789,
+      "rows": [
+        3060
+      ],
+      "payload_bytes": 899805.0
+    },
+    {
+      "workload": "gp_item_30d_shop1_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "group_by": "Item Code",
+        "include_returned_invoices": 0,
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "fallback",
+      "edge_log_handler": "oracle-proxy",
+      "fallback_reason": "unsupported_endpoint",
+      "median_total_ms": 11947.9,
+      "median_ttfb_ms": 11946.002,
+      "median_edge_handler_ms": 11945.276,
+      "transfer_after_first_byte_ms": 1.898,
+      "rows": [
+        3022
+      ],
+      "payload_bytes": 888573.0
+    },
+    {
+      "workload": "sb_30d_shop1_closing",
+      "report_name": "Stock Balance",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 2631.425,
+      "median_ttfb_ms": 2623.357,
+      "median_edge_handler_ms": 2621.279,
+      "transfer_after_first_byte_ms": 8.068,
+      "rows": [
+        11074
+      ],
+      "payload_bytes": 3837082.5
+    },
+    {
+      "workload": "sb_1d_shop1_closing",
+      "report_name": "Stock Balance",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 1339.206,
+      "median_ttfb_ms": 1329.676,
+      "median_edge_handler_ms": 1326.53,
+      "transfer_after_first_byte_ms": 9.53,
+      "rows": [
+        11074
+      ],
+      "payload_bytes": 3826399.5
+    },
+    {
+      "workload": "gp_warehouse_1y_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-27",
+        "group_by": "Warehouse",
+        "include_returned_invoices": 1,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 1199.507,
+      "median_ttfb_ms": 1199.499,
+      "median_edge_handler_ms": 1198.987,
+      "transfer_after_first_byte_ms": 0.008,
+      "rows": [
+        7
+      ],
+      "payload_bytes": 2628.5
+    },
+    {
+      "workload": "gp_monthly_1y_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-27",
+        "group_by": "Monthly",
+        "include_returned_invoices": 1,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 880.334,
+      "median_ttfb_ms": 880.323,
+      "median_edge_handler_ms": 879.753,
+      "transfer_after_first_byte_ms": 0.011,
+      "rows": [
+        14
+      ],
+      "payload_bytes": 4008.0
+    },
+    {
+      "workload": "gp_invoice_start_2m_page1_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-26",
+        "group_by": "Invoice",
+        "include_returned_invoices": 0,
+        "invoice_page": 1,
+        "to_date": "2025-12-31"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 715.435,
+      "median_ttfb_ms": 715.386,
+      "median_edge_handler_ms": 714.793,
+      "transfer_after_first_byte_ms": 0.049,
+      "rows": [
+        50
+      ],
+      "payload_bytes": 29008.0
+    },
+    {
+      "workload": "gp_invoice_start_2m_page1_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-26",
+        "group_by": "Invoice",
+        "include_returned_invoices": 1,
+        "invoice_page": 1,
+        "to_date": "2025-12-31"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 585.661,
+      "median_ttfb_ms": 585.621,
+      "median_edge_handler_ms": 584.949,
+      "transfer_after_first_byte_ms": 0.04,
+      "rows": [
+        50
+      ],
+      "payload_bytes": 29008.0
+    },
+    {
+      "workload": "gp_warehouse_start_2m_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-26",
+        "group_by": "Warehouse",
+        "include_returned_invoices": 1,
+        "to_date": "2025-12-31"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 230.892,
+      "median_ttfb_ms": 230.883,
+      "median_edge_handler_ms": 230.258,
+      "transfer_after_first_byte_ms": 0.01,
+      "rows": [
+        7
+      ],
+      "payload_bytes": 2599.0
+    },
+    {
+      "workload": "gp_item_1d_shop1_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "group_by": "Item Code",
+        "include_returned_invoices": 0,
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "fallback",
+      "edge_log_handler": "oracle-proxy",
+      "fallback_reason": "unsupported_endpoint",
+      "median_total_ms": 162.14,
+      "median_ttfb_ms": 162.132,
+      "median_edge_handler_ms": 161.49,
+      "transfer_after_first_byte_ms": 0.008,
+      "rows": [
+        3
+      ],
+      "payload_bytes": 2200.0
+    },
+    {
+      "workload": "gp_warehouse_30d_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "group_by": "Warehouse",
+        "include_returned_invoices": 1,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 109.618,
+      "median_ttfb_ms": 109.61,
+      "median_edge_handler_ms": 109.017,
+      "transfer_after_first_byte_ms": 0.008,
+      "rows": [
+        7
+      ],
+      "payload_bytes": 2588.0
+    },
+    {
+      "workload": "gp_warehouse_1y_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-27",
+        "group_by": "Warehouse",
+        "include_returned_invoices": 0,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 79.372,
+      "median_ttfb_ms": 79.362,
+      "median_edge_handler_ms": 78.723,
+      "transfer_after_first_byte_ms": 0.01,
+      "rows": [
+        7
+      ],
+      "payload_bytes": 2620.0
+    },
+    {
+      "workload": "gp_warehouse_30d_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "group_by": "Warehouse",
+        "include_returned_invoices": 0,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 54.861,
+      "median_ttfb_ms": 54.849,
+      "median_edge_handler_ms": 54.233,
+      "transfer_after_first_byte_ms": 0.012,
+      "rows": [
+        7
+      ],
+      "payload_bytes": 2597.5
+    },
+    {
+      "workload": "gp_monthly_1y_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-27",
+        "group_by": "Monthly",
+        "include_returned_invoices": 0,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 49.981,
+      "median_ttfb_ms": 49.972,
+      "median_edge_handler_ms": 49.484,
+      "transfer_after_first_byte_ms": 0.009,
+      "rows": [
+        14
+      ],
+      "payload_bytes": 4008.0
+    },
+    {
+      "workload": "gp_item_1d_shop1_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "group_by": "Item Code",
+        "include_returned_invoices": 1,
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "fallback",
+      "edge_log_handler": "oracle-proxy",
+      "fallback_reason": "unsupported_endpoint",
+      "median_total_ms": 49.792,
+      "median_ttfb_ms": 49.785,
+      "median_edge_handler_ms": 49.174,
+      "transfer_after_first_byte_ms": 0.007,
+      "rows": [
+        3
+      ],
+      "payload_bytes": 2200.0
+    },
+    {
+      "workload": "gp_monthly_start_2m_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-26",
+        "group_by": "Monthly",
+        "include_returned_invoices": 1,
+        "to_date": "2025-12-31"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 42.228,
+      "median_ttfb_ms": 42.222,
+      "median_edge_handler_ms": 41.6,
+      "transfer_after_first_byte_ms": 0.005,
+      "rows": [
+        3
+      ],
+      "payload_bytes": 1704.0
+    },
+    {
+      "workload": "gp_monthly_30d_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "group_by": "Monthly",
+        "include_returned_invoices": 1,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 20.942,
+      "median_ttfb_ms": 20.934,
+      "median_edge_handler_ms": 20.337,
+      "transfer_after_first_byte_ms": 0.008,
+      "rows": [
+        3
+      ],
+      "payload_bytes": 1698.0
+    },
+    {
+      "workload": "gp_invoice_30d_page1_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "group_by": "Invoice",
+        "include_returned_invoices": 0,
+        "invoice_page": 1,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 19.887,
+      "median_ttfb_ms": 19.85,
+      "median_edge_handler_ms": 19.318,
+      "transfer_after_first_byte_ms": 0.038,
+      "rows": [
+        50
+      ],
+      "payload_bytes": 27921.0
+    },
+    {
+      "workload": "gp_monthly_start_2m_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-26",
+        "group_by": "Monthly",
+        "include_returned_invoices": 0,
+        "to_date": "2025-12-31"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 16.997,
+      "median_ttfb_ms": 16.991,
+      "median_edge_handler_ms": 16.246,
+      "transfer_after_first_byte_ms": 0.007,
+      "rows": [
+        3
+      ],
+      "payload_bytes": 1702.5
+    },
+    {
+      "workload": "gp_warehouse_start_2m_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-26",
+        "group_by": "Warehouse",
+        "include_returned_invoices": 0,
+        "to_date": "2025-12-31"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 14.333,
+      "median_ttfb_ms": 14.325,
+      "median_edge_handler_ms": 13.667,
+      "transfer_after_first_byte_ms": 0.009,
+      "rows": [
+        7
+      ],
+      "payload_bytes": 2595.5
+    },
+    {
+      "workload": "gp_invoice_1y_page1_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-27",
+        "group_by": "Invoice",
+        "include_returned_invoices": 0,
+        "invoice_page": 1,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 13.793,
+      "median_ttfb_ms": 13.749,
+      "median_edge_handler_ms": 13.087,
+      "transfer_after_first_byte_ms": 0.044,
+      "rows": [
+        50
+      ],
+      "payload_bytes": 27921.0
+    },
+    {
+      "workload": "gp_invoice_30d_page1_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "group_by": "Invoice",
+        "include_returned_invoices": 1,
+        "invoice_page": 1,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 12.169,
+      "median_ttfb_ms": 12.131,
+      "median_edge_handler_ms": 11.5,
+      "transfer_after_first_byte_ms": 0.038,
+      "rows": [
+        50
+      ],
+      "payload_bytes": 27921.0
+    },
+    {
+      "workload": "gp_invoice_1d_shop1_full_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "group_by": "Invoice",
+        "include_returned_invoices": 0,
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 11.118,
+      "median_ttfb_ms": 11.054,
+      "median_edge_handler_ms": 10.352,
+      "transfer_after_first_byte_ms": 0.063,
+      "rows": [
+        71
+      ],
+      "payload_bytes": 38423.0
+    },
+    {
+      "workload": "gp_invoice_1d_shop1_full_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "group_by": "Invoice",
+        "include_returned_invoices": 1,
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 9.584,
+      "median_ttfb_ms": 9.514,
+      "median_edge_handler_ms": 8.974,
+      "transfer_after_first_byte_ms": 0.069,
+      "rows": [
+        71
+      ],
+      "payload_bytes": 38423.0
+    },
+    {
+      "workload": "gp_monthly_30d_ret0",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "group_by": "Monthly",
+        "include_returned_invoices": 0,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 8.755,
+      "median_ttfb_ms": 8.749,
+      "median_edge_handler_ms": 8.102,
+      "transfer_after_first_byte_ms": 0.006,
+      "rows": [
+        3
+      ],
+      "payload_bytes": 1704.5
+    },
+    {
+      "workload": "gp_invoice_1y_page1_ret1",
+      "report_name": "Fast Gross Profit",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2025-11-27",
+        "group_by": "Invoice",
+        "include_returned_invoices": 1,
+        "invoice_page": 1,
+        "to_date": "2026-11-26"
+      },
+      "samples": 2,
+      "statuses": [
+        200
+      ],
+      "edge_handler": "rust",
+      "edge_log_handler": "khitmee-edge",
+      "fallback_reason": null,
+      "median_total_ms": 7.459,
+      "median_ttfb_ms": 7.413,
+      "median_edge_handler_ms": 6.815,
+      "transfer_after_first_byte_ms": 0.045,
+      "rows": [
+        50
+      ],
+      "payload_bytes": 27921.0
+    }
+  ],
+  "noncompleting_or_error_shapes": [
+    {
+      "workload": "sb_ytd_all_ignore_closing",
+      "report_name": "Stock Balance",
+      "status": 500,
+      "edge_handler": "rust",
+      "single_request_total_ms": 230650.75,
+      "rows": null,
+      "scan_evidence": "the SLE scan returned 1,207,912 rows after 230.476s under concurrent load; the request then failed with MariaDB 1390 Prepared statement contains too many placeholders",
+      "placeholder_evidence": "the unfiltered company shape has 64,826 distinct item/warehouse balance keys, so load_reserved_stock would bind 129,652 placeholders",
+      "interpretation": "not a latency candidate: it is a correctness/robustness failure on an uncertified all-warehouse shape"
+    },
+    {
+      "workload": "sb_ytd_all_closing",
+      "report_name": "Stock Balance",
+      "status": "client_timeout_after_120s",
+      "edge_handler": "rust",
+      "evidence": "MariaDB processlist showed the SLE scan still sending data after 78s; no Stock Closing Entry completes before from_date=2026-01-01, so this shape also scans full history and would hit the same reserved-stock placeholder cap",
+      "interpretation": "not a latency candidate: same all-warehouse correctness/robustness failure class"
+    },
+    {
+      "workload": "gp_invoice_30d_shop1_full_ret0/ret1",
+      "report_name": "Fast Gross Profit",
+      "status": "edge_oom_before_response",
+      "edge_handler": "rust",
+      "evidence": "the 128 MiB private Edge was OOM-killed while rendering the unpaginated 30d invoice-grouped shape; its first batched preflight/count statement alone took 23.787s during the failed run",
+      "oracle_comparison": "the prior Python-cost receipt for ret1 completed in 9.21s with 24,554 rows / 16.1 MB JSON but reached 196-264 MiB Python memory; materializing the same response in the 128 MiB Edge is not memory-fit",
+      "interpretation": "a separate streaming-response/memory architecture problem, not selected because paired latency ABBA against a completing baseline is impossible"
+    }
+  ],
+  "top_shape_attribution": {
+    "workload": "sb_30d_shop1_ignore_closing",
+    "median_total_ms": 14201.674,
+    "median_ttfb_ms": 14181.802,
+    "transfer_after_first_byte_ms": 19.872,
+    "payload_bytes": 3837081,
+    "rows_out": 11074,
+    "sql_rows_examined": 241336,
+    "sqlx_slow_statement_seconds_observed": [
+      11.796,
+      12.124,
+      12.318,
+      12.654,
+      13.566,
+      13.714
+    ],
+    "sql_share_of_edge_median": "about 83-97% using the observed sqlx scan elapsed range and 14.164s median Edge handler time",
+    "rust_compute_serialization_and_proxy_remainder_ms": "about 450-2368ms by subtraction; transfer after first byte is only 19.872ms",
+    "analyze_cold": {
+      "total_ms": 18644.364,
+      "sle_table_ms": 16518.516,
+      "sle_pages_read_count": 51218,
+      "sle_pages_read_time_ms": 15615.641,
+      "item_join_ms": 1135.484,
+      "filesort_ms": 68.685,
+      "rows": 241336
+    },
+    "analyze_warm": {
+      "total_ms": 9345.27,
+      "sle_table_ms": 8135.943,
+      "sle_pages_read_count": 50292,
+      "sle_pages_read_time_ms": 7524.655,
+      "item_join_ms": 538.968,
+      "filesort_ms": 58.103,
+      "rows": 241336
+    },
+    "current_plan": {
+      "warehouse_rows": 12,
+      "sle_key": "khitmee_sle_company_cancelled_date_wh",
+      "sle_used_key_parts": [
+        "company",
+        "is_cancelled",
+        "warehouse"
+      ],
+      "sle_index_rows": 241336,
+      "ordering": "Using temporary; Using filesort for posting_datetime,creation",
+      "item_access": "eq_ref PRIMARY once per streamed SLE row"
+    },
+    "physical_interpretation": "50k physical 16KiB page reads is roughly 800MiB, close to the whole 726.6MiB clustered SLE data table: target-warehouse rows are interleaved with the other five warehouses, so the scan must touch nearly every row page even though it returns only 241,336 of 1,207,912 company rows. Filesort is not the bottleneck."
+  },
+  "negative_fix_experiments": [
+    {
+      "candidate": "force khitmee_sle_company_posting_creation to stream in final order and avoid filesort",
+      "result": "negative",
+      "evidence": "1,207,912 rows examined, 98,499 page reads, 35,541.955ms total versus 18,644.364ms cold and 9,345.270ms warm for the current warehouse-filtered plan; avoiding a 58-89ms filesort does not pay for scanning five times the rows"
+    },
+    {
+      "candidate": "use item_code_warehouse_posting_datetime_creation_index directly",
+      "result": "negative",
+      "evidence": "45,712.309ms serial ANALYZE and 203,233 page reads; item-first access is much worse than the existing company/is_cancelled/warehouse plan"
+    },
+    {
+      "candidate": "split the scan into two concurrent item ranges and merge ordered streams",
+      "result": "negative",
+      "evidence": "two concurrent half-range ANALYZE queries finished in 43,553ms wall time; item-code volume was skewed (230,217 rows in the low half versus 11,119 in the high half), and concurrent random-page reads contended rather than reducing total I/O"
+    },
+    {
+      "candidate": "enable MariaDB MRR/BKA for the scan (mrr=on, mrr_cost_based=off, mrr_sort_keys=on, join_cache_level=6, 4MiB join/MRR buffers)",
+      "result": "negative",
+      "evidence": "the plan did use BKA with Key-ordered Rowid-ordered scan, but still read 50,579 SLE pages and took 10,923.043ms versus 9,345.270ms for the warm control; physical bytes, not seek ordering, dominate"
+    },
+    {
+      "candidate": "preload item metadata and remove the per-row tabItem join",
+      "result": "not material",
+      "evidence": "the warm tabItem join attribution is 538.968ms, only 5.8% of the 9,345.270ms warm ANALYZE even if reduced to zero; the no-join control measured 10,656.089ms under the same unpaired noisy conditions, so there is no evidence for a >=10% end-to-end gain"
+    }
+  ],
+  "materiality_decision": {
+    "target_share_gate": "pass: the Stock Balance SLE scan is far above 15% of end-to-end latency",
+    "fix_projection_gate": "fail: every measured query-shape/index/parallelism/MRR candidate is neutral or worse, and the only smaller positive component is below the 10% projection threshold",
+    "decision": "clean_negative_no_phase2_code_change",
+    "why_no_covering_index": "a covering index would have to include the wide voucher/item/batch/serial processing fields used by exact Stock Balance semantics; that is not a supported narrow index. A shadow summary table or cache would introduce invalidation and exact-parity risk far beyond the evidence-backed fix budget."
+  },
+  "commands": [
+    "python3 tools/report_tail_probe.py --base-url http://127.0.0.1:18288 --edge-container khitmee-w3-tail-edge-rw --samples 2 --warmups 1 ...",
+    "bash tools/khitmee-dev.sh explain|analyze - < perf-suite/results/report-tail-sle-*.sql",
+    "docker exec -i ... khitmee-perf-backend-1 python - < perf-suite/results/report-tail-mrr-probe.py"
+  ]
+}

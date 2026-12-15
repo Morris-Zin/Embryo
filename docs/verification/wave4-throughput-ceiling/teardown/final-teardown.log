@@ -1,0 +1,83 @@
+teardown_start 2026-12-13T07:18:18Z
+containers_before
+khitmee-w4-throughput-frontend-1 Up 23 minutes
+khitmee-w4-throughput-khitmee-scheduler-1 Up 23 minutes
+khitmee-w4-throughput-khitmee-edge-1 Up 22 minutes
+khitmee-w4-throughput-backend-1 Up 22 minutes
+khitmee-w4-throughput-configurator-1 Exited (0) 23 minutes ago
+khitmee-w4-throughput-redis-cache-1 Up 23 minutes
+khitmee-w4-throughput-redis-queue-1 Up 23 minutes
+khitmee-w4-throughput-db-1 Up 23 minutes (healthy)
+volumes_before
+edge-w4-throughput-rust-target
+khitmee-w4-throughput_w4t-db-sock
+khitmee-w4-throughput_w4t-edge-sock
+khitmee-w4t_perf-db-sock
+khitmee-w4t_perf-edge-sock
+w4t-db-data
+w4t-redis-queue-data
+w4t-sites
+ Container khitmee-w4-throughput-khitmee-scheduler-1  Stopping
+ Container khitmee-w4-throughput-frontend-1  Stopping
+ Container khitmee-w4-throughput-khitmee-scheduler-1  Stopped
+ Container khitmee-w4-throughput-khitmee-scheduler-1  Removing
+ Container khitmee-w4-throughput-khitmee-scheduler-1  Removed
+ Container khitmee-w4-throughput-frontend-1  Stopped
+ Container khitmee-w4-throughput-frontend-1  Removing
+ Container khitmee-w4-throughput-frontend-1  Removed
+ Container khitmee-w4-throughput-khitmee-edge-1  Stopping
+ Container khitmee-w4-throughput-khitmee-edge-1  Stopped
+ Container khitmee-w4-throughput-khitmee-edge-1  Removing
+ Container khitmee-w4-throughput-khitmee-edge-1  Removed
+ Container khitmee-w4-throughput-backend-1  Stopping
+ Container khitmee-w4-throughput-backend-1  Stopped
+ Container khitmee-w4-throughput-backend-1  Removing
+ Container khitmee-w4-throughput-backend-1  Removed
+ Container khitmee-w4-throughput-configurator-1  Stopping
+ Container khitmee-w4-throughput-configurator-1  Stopped
+ Container khitmee-w4-throughput-configurator-1  Removing
+ Container khitmee-w4-throughput-configurator-1  Removed
+ Container khitmee-w4-throughput-redis-queue-1  Stopping
+ Container khitmee-w4-throughput-db-1  Stopping
+ Container khitmee-w4-throughput-redis-cache-1  Stopping
+ Container khitmee-w4-throughput-redis-cache-1  Stopped
+ Container khitmee-w4-throughput-redis-cache-1  Removing
+ Container khitmee-w4-throughput-redis-cache-1  Removed
+ Container khitmee-w4-throughput-redis-queue-1  Stopped
+ Container khitmee-w4-throughput-redis-queue-1  Removing
+ Container khitmee-w4-throughput-redis-queue-1  Removed
+ Container khitmee-w4-throughput-db-1  Stopped
+ Container khitmee-w4-throughput-db-1  Removing
+ Container khitmee-w4-throughput-db-1  Removed
+ Network khitmee-w4-throughput_default  Removing
+ Network khitmee-w4-throughput_default  Removed
+containers_after
+volumes_after
+slice_after
+○ khitmeew4throughput.slice - Slice /khitmeew4throughput
+     Loaded: loaded
+    Drop-In: /etc/systemd/system.control/khitmeew4throughput.slice.d
+             └─50-AllowedCPUs.conf, 50-CPUQuota.conf, 50-MemoryMax.conf, 50-MemorySwapMax.conf
+     Active: inactive (dead)
+teardown_end 2026-12-13T07:18:33Z
+wave4 private stack and volumes removed
+
+slice_cleanup_rerun
+teardown_start 2026-12-13T07:19:15Z
+containers_before
+volumes_before
+containers_after
+volumes_after
+slice_after
+○ khitmeew4throughput.slice - Slice /khitmeew4throughput
+     Loaded: loaded
+     Active: inactive (dead)
+
+Dec 13 04:09:50 DESKTOP-AD0DNFS systemd[1]: Created slice khitmeew4throughput.slice - Khitmee wave3 cashier-throughput private 2 vCPU / 2 GiB boundary.
+teardown_end 2026-12-13T07:19:16Z
+wave4 private stack and volumes removed
+final_slice_verification
+slice_cgroup_present=no
+ActiveState=inactive
+FragmentPath=
+DropInPaths=

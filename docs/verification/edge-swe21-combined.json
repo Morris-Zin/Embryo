@@ -1,0 +1,320 @@
+{
+  "baseline": "bd7e2e73af35c05648dedf0a9369871f02e6a828",
+  "runtime_commit": "36d5ab37bb8a31b35ea544936c8312dae755b478",
+  "runtime_tree": "82db555eff51c18ad18c75cd807b08942761affc",
+  "edge_linux_binary_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+  "environment": "Isolated khitmee-perf. Candidate and baseline ran as private release services. The main Edge differential used a fallback service built from the baseline application. The separate required database suite exercised the installed Python application against stock ERPNext.",
+  "mechanical": {
+    "command": "python tools/khitmee_dev.py fast-check",
+    "passed_checks": 9,
+    "seconds": 23.25
+  },
+  "release_workspace": {
+    "command": "cargo test --offline --locked --release --workspace",
+    "passed": 152,
+    "failed": 0,
+    "ignored": 7
+  },
+  "required_database": {
+    "command": "python tools/perf_parity.py --require-db",
+    "sections": {
+      "partial": false,
+      "persisted_writes": 0,
+      "sections": [
+        "gp",
+        "sb",
+        "search",
+        "voucher"
+      ],
+      "site": "bench-loadtest.localhost"
+    },
+    "accounting": {
+      "executed_cases": 42,
+      "failed_cases": 0,
+      "ok": true,
+      "skipped_cases": 0
+    },
+    "section_timings": {
+      "sections": {
+        "gp": 9643.351,
+        "sb": 42.759,
+        "search": 0.998,
+        "voucher": 1.855
+      },
+      "total_seconds": 9691.249
+    },
+    "gross_profit": {
+      "executed_cases": 39,
+      "explain_offenses": 0,
+      "failed_cases": 0,
+      "fixture_not_ready_cases": 0,
+      "gated_cases": 0,
+      "mismatch_cases": 0,
+      "mismatches": 0,
+      "skipped_cases": 0
+    },
+    "stock_balance": {
+      "mismatches": 0
+    },
+    "search": {
+      "mismatches": 0,
+      "terms": 10
+    },
+    "vouchers": {
+      "commits": 0,
+      "differences": 0
+    }
+  },
+  "edge_http": {
+    "vouchers_and_items": {
+      "counts": {
+        "native_match": 24
+      },
+      "mode": "rollback",
+      "watched_table_deltas": {
+        "tabSales Invoice": 0,
+        "tabStock Entry": 0,
+        "tabKhitmee Idempotency Log": 0,
+        "tabGL Entry": 0,
+        "tabStock Ledger Entry": 0,
+        "tabUser": 0,
+        "tabUser Permission": 0
+      }
+    },
+    "reports_stock_and_permissions": {
+      "counts": {
+        "oracle_fallback": 7,
+        "native_match": 1,
+        "boundary_check": 2
+      },
+      "mode": "rollback",
+      "watched_table_deltas": {
+        "tabSales Invoice": 0,
+        "tabStock Entry": 0,
+        "tabKhitmee Idempotency Log": 0,
+        "tabGL Entry": 0,
+        "tabStock Ledger Entry": 0,
+        "tabUser": 0,
+        "tabUser Permission": 0
+      }
+    }
+  },
+  "crossover": {
+    "measured_at": "1ae66107",
+    "method": "Baseline then candidate medians in milliseconds. Four warmups and 40 measured pairs per case with alternating arm order. Every ordered result compared with ERPNext. Customer wildcard went through the Python fallback.",
+    "medians_ms": {
+      "customer_first": {
+        "base_ms": 1.449,
+        "candidate_ms": 1.472
+      },
+      "customer_next": {
+        "base_ms": 1.479,
+        "candidate_ms": 1.477
+      },
+      "customer_pattern": {
+        "base_ms": 4.815,
+        "candidate_ms": 4.886
+      },
+      "item_category": {
+        "base_ms": 2.138,
+        "candidate_ms": 2.054
+      },
+      "item_distinct_hit": {
+        "base_ms": 2.787,
+        "candidate_ms": 1.925
+      },
+      "item_exact": {
+        "base_ms": 1.809,
+        "candidate_ms": 1.821
+      },
+      "item_new_miss": {
+        "base_ms": 2.482,
+        "candidate_ms": 1.616
+      }
+    }
+  },
+  "clean_profit": {
+    "measured_at": "1ae66107",
+    "method": "Baseline then candidate medians in nanoseconds. Four warmups and 24 measured pairs per case with alternating order. All four cases used the native route. Columns and ordered rows agreed with stock Gross Profit using bench precision.",
+    "cases": [
+      {
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-12-07",
+          "to_date": "2025-12-07",
+          "group_by": "Warehouse",
+          "include_returned_invoices": 0
+        },
+        "rows": 7,
+        "canonical_sha256": "c7b5724406c53f97b8c74d960511cbfea94f58acbace0847b0084fbeebb35a8b",
+        "median_ns": [
+          3212356.0,
+          3117168.5
+        ]
+      },
+      {
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-12-07",
+          "to_date": "2025-12-07",
+          "group_by": "Warehouse",
+          "include_returned_invoices": 1
+        },
+        "rows": 7,
+        "canonical_sha256": "f899dac06126647586f6c0ffcf0d48de36e05c528c42f38c65f934dae9fe9ccc",
+        "median_ns": [
+          3653750.0,
+          3630044.5
+        ]
+      },
+      {
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-12-07",
+          "to_date": "2025-12-07",
+          "group_by": "Monthly",
+          "include_returned_invoices": 0
+        },
+        "rows": 2,
+        "canonical_sha256": "43f7e27546f3560060fa1ecda230f67f42c4a8ca8be28613a206ac94581979bf",
+        "median_ns": [
+          3326175.0,
+          3297680.0
+        ]
+      },
+      {
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-12-07",
+          "to_date": "2025-12-07",
+          "group_by": "Monthly",
+          "include_returned_invoices": 1
+        },
+        "rows": 2,
+        "canonical_sha256": "4231f9a3762213d99f428114cd85a9c55801055f77ce4e5dc6814cb83729fd65",
+        "median_ns": [
+          3290777.5,
+          3290897.5
+        ]
+      }
+    ]
+  },
+  "transfer_adjustment": {
+    "before_fix": [
+      {
+        "path": "tabGL Entry[2].against",
+        "kind": "exact",
+        "rust": "Stock - Dist Hub 1 - KMD",
+        "oracle": "Stock - Shop 2 - KMD"
+      }
+    ],
+    "observations": {
+      "oracle_seed": 42,
+      "independent_rollback_gl_counterparts": [
+        "Stock - Dist Hub 1 - KMD",
+        "Stock - Dist Hub 1 - KMD",
+        "Stock - Shop 2 - KMD",
+        "Stock - Shop 2 - KMD"
+      ],
+      "lines_per_transfer": 200,
+      "seed_range_inclusive": [
+        42,
+        141
+      ],
+      "observed_fallbacks": 100,
+      "persisted_writes": 0
+    },
+    "resolution": "For distinct warehouse accounts, ERPNext preserves the first adjustment counterpart from an unordered stock-ledger query. The private service rolls back its reservation and delegates a transfer with an ambiguous adjustment to ERPNext before allocating a voucher number. Identical warehouse accounts have one possible counterpart.",
+    "native_timings_scope": "Branch medians for eligible vouchers only. The original 200-line transfer selects the fallback and has no native posting speedup."
+  },
+  "voucher_rollback": {
+    "method": "Baseline then candidate medians in nanoseconds. Two warmups and eight measured pairs per case. Ledger and response checked against ERPNext before rollback. Host and fixture shared other verification load.",
+    "cases": {
+      "rustdiff-pos_cash_10L-52": {
+        "lines": 10,
+        "median_ns": [
+          12766003.5,
+          11865504.5
+        ]
+      },
+      "rustdiff-pos_cash_50L-53": {
+        "lines": 50,
+        "median_ns": [
+          24429135.5,
+          23594475.5
+        ]
+      },
+      "rustdiff-pos_cash_200L-54": {
+        "lines": 200,
+        "median_ns": [
+          65980906.5,
+          63992297.5
+        ]
+      },
+      "rustdiff-price_override_rounding_4L-142": {
+        "lines": 4,
+        "median_ns": [
+          8886460.0,
+          9314420.5
+        ]
+      },
+      "rustdiff-credit_sale_3L-143": {
+        "lines": 3,
+        "median_ns": [
+          8604521.0,
+          8334093.0
+        ]
+      },
+      "rustdiff-transfer-42": {
+        "lines": 3,
+        "median_ns": [
+          7216083.5,
+          7160304.0
+        ]
+      }
+    },
+    "gate": {
+      "counts": {
+        "native_match": 6
+      },
+      "mode": "rollback",
+      "watched_table_deltas": {
+        "tabSales Invoice": 0,
+        "tabStock Entry": 0,
+        "tabKhitmee Idempotency Log": 0,
+        "tabGL Entry": 0,
+        "tabStock Ledger Entry": 0,
+        "tabUser": 0,
+        "tabUser Permission": 0
+      }
+    }
+  },
+  "export": {
+    "measured_at": "1ae66107",
+    "oracle": {
+      "file_bytes": 211340076,
+      "rows": 1346850,
+      "pinned_python_sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70"
+    },
+    "cold": {
+      "arm": "cold",
+      "rows": 1346850,
+      "stream_ns": 481567035748
+    },
+    "warm": {
+      "arm": "warm",
+      "rows": 1346850,
+      "stream_ns": 1406871023
+    },
+    "both_files_byte_compared_to_baseline": true,
+    "both_files_sha256_verified": true
+  },
+  "component_receipts": [
+    "edge-swe21-item-search.json",
+    "edge-swe21-customer.json",
+    "edge-swe21-summary.json",
+    "edge-swe21-voucher.json",
+    "edge-swe21-export.json",
+    "edge-swe21-routing.json"
+  ]
+}

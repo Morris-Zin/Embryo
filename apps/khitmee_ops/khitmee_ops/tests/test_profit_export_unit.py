@@ -246,6 +246,10 @@ def install_fake_frappe(export_dir):
 	utils_module.cint = lambda value: int(value or 0)
 	utils_module.nowdate = lambda: state.now.date().isoformat()
 
+	background_jobs = types.ModuleType("frappe.utils.background_jobs")
+	background_jobs.get_queue = Mock(return_value=object())
+	background_jobs.get_workers = Mock(return_value=[object()])
+
 	desk_module = types.ModuleType("frappe.desk")
 	desk_module.__path__ = []
 	reportview_module = types.ModuleType("frappe.desk.reportview")
@@ -258,6 +262,7 @@ def install_fake_frappe(export_dir):
 		"frappe": frappe_module,
 		"frappe.permissions": permissions_module,
 		"frappe.utils": utils_module,
+		"frappe.utils.background_jobs": background_jobs,
 		"frappe.desk": desk_module,
 		"frappe.desk.reportview": reportview_module,
 		"frappe.commands": commands_module,
@@ -415,6 +420,25 @@ class ExportServiceTestCase(unittest.TestCase):
 
 
 class TestEnqueueAndWorker(ExportServiceTestCase):
+	def test_ui_export_requires_a_long_queue_worker_before_creating_a_log(self):
+		jobs = self.installed_modules["frappe.utils.background_jobs"]
+		jobs.get_workers.return_value = []
+		self.fake._ = str
+		self.fake.throw = Mock(side_effect=export_service.ProfitExportUnavailableError)
+		with self.assertRaises(export_service.ProfitExportUnavailableError) as error:
+			export_service.enqueue_profit_csv_export({"company": "Company"})
+
+		self.assertEqual(error.exception.http_status_code, 503)
+		message, exception = self.fake.throw.call_args.args
+		self.assertIn("not queued", message)
+		self.assertIs(exception, export_service.ProfitExportUnavailableError)
+		jobs.get_queue.assert_called_once_with("long")
+		jobs.get_workers.assert_called_once_with(jobs.get_queue.return_value)
+		self.fake.db.rollback()
+		self.assertEqual(self.fake.docs, {})
+		self.assertEqual(self.fake.enqueued, [])
+		self.assertEqual(self.fake.db.admission_locks, 0)
+
 	def test_enqueue_binds_session_user_and_schedules_rq_only_after_commit(self):
 		result = export_service.enqueue_profit_csv_export({"company": "Company", "from_date": "2026-01-01"})
 
@@ -814,7 +838,10 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		self.assertNotEqual(second["export_log_name"], first["export_log_name"])
 
 	def test_cli_inline_claim_does_not_dispatch_a_second_copy(self):
+		jobs = self.installed_modules["frappe.utils.background_jobs"]
+		jobs.get_workers.return_value = []
 		result = export_service.enqueue_profit_csv_export_for_user({"company": "Company"}, "owner")
+		jobs.get_workers.assert_not_called()
 		with patch.object(export_service, "write_profit_csv", side_effect=OSError("stop before publish")), self.assertRaises(OSError):
 			export_service.run_profit_csv_export(result["export_log_name"])
 		self.assertEqual(self.fake.enqueued, [])
@@ -857,6 +884,23 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		self.assertEqual(row_count, 4)
 		self.assertEqual([row[0] for row in written], ["Invoice", "SI-MAIN-2", "SI-MAIN-1", "SI-UNABSORBED-RETURN", "Total"])
 		self.assertEqual(written[-1], ["Total", "95.0"])
+
+	def test_invoice_csv_total_uses_python_float_scientific_notation(self):
+		columns = [
+			{"fieldname": "sales_invoice", "label": "Invoice"},
+			{"fieldname": "selling_amount", "label": "Selling"},
+		]
+		rows = [{"sales_invoice": "SI-1", "selling_amount": 1e16, "indent": 1}]
+		path = os.path.join(self.tempdir, "profit-scientific.csv")
+		with patch.object(invoice_batches, "iter_invoice_detail_batches", return_value=[(columns, rows)]), patch.object(
+			fast_gross_profit, "invoice_total_row",
+			side_effect=lambda filters, selling, buying: {"sales_invoice": "Total", "selling_amount": selling},
+		):
+			export_service.write_profit_csv({"group_by": "Invoice", "currency": "MMK"}, path)
+
+		with open(path, newline="", encoding="utf-8") as csv_file:
+			written = list(csv.reader(csv_file))
+		self.assertEqual(written[-1], ["Total", "1e+16"])
 
 	def test_queued_invoice_direct_projection_preserves_bytes_and_falls_back(self):
 		class Row(dict):

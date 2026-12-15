@@ -1,0 +1,184 @@
+{
+  "baseline": "2916f634743f47be077ba761adeff90382e14a2d",
+  "candidate": "1ae66107f93ffeb406eb676273d1a85942671a21",
+  "harness": "fad7d39cfb0a8c91578e4d1a7df75b3dbe6d115e",
+  "method": "Separate release targets from git archives with identical test harness and the baseline sale parser visible to the harness. Allocation counts and decoding fixtures were measured in isolated processes. A Linux CPU ran the TCP fixture in baseline, candidate, candidate, baseline order with 1,000 iterations per case per block and a mock upstream.",
+  "commands": [
+    "cargo test --locked --release -p khitmee-edge router_bench::parameter_parser_allocation_receipt -- --exact --ignored --nocapture",
+    "cargo test --locked --release -p khitmee-edge router_bench::parameter_parser_semantics_receipt -- --exact --ignored --nocapture",
+    "cargo test --locked --release -p khitmee-edge router_bench::direct_proxy_tcp_latency_receipt -- --exact --ignored --nocapture"
+  ],
+  "arms": {
+    "1ae66107": {
+      "test_executable_sha256": "7d6c779906b7f9631f9b27182ff2bb78f63d5a945a83b62d3991216e1c994715",
+      "allocations": {
+        "form_submit_sale": {
+          "extract_allocated_bytes_per_iteration": 913.0,
+          "extract_allocations_per_iteration": 15.0,
+          "full_parse_allocated_bytes_per_iteration": 2641.0,
+          "full_parse_allocations_per_iteration": 39.0
+        },
+        "iterations": 1000,
+        "json_submit_sale": {
+          "extract_allocated_bytes_per_iteration": 2842.0,
+          "extract_allocations_per_iteration": 26.0,
+          "full_parse_allocated_bytes_per_iteration": 3132.0,
+          "full_parse_allocations_per_iteration": 39.0
+        }
+      },
+      "loopback": [
+        {
+          "get_resource_item": {
+            "max_ms": 0.394421,
+            "mean_ms": 0.05339227100000004,
+            "min_ms": 0.036477,
+            "p50_ms": 0.048934000000000005,
+            "p95_ms": 0.07228699999999999
+          },
+          "iterations": 1000,
+          "os": "linux",
+          "post_large_json": {
+            "body_bytes": 65655,
+            "client_chunk_bytes": 8192,
+            "latency": {
+              "max_ms": 0.445482,
+              "mean_ms": 0.10654604399999998,
+              "min_ms": 0.064731,
+              "p50_ms": 0.100442,
+              "p95_ms": 0.147682
+            }
+          },
+          "post_small_json": {
+            "max_ms": 0.487502,
+            "mean_ms": 0.05843318399999999,
+            "min_ms": 0.040989,
+            "p50_ms": 0.053971000000000005,
+            "p95_ms": 0.080542
+          },
+          "transport": "tcp-loopback"
+        },
+        {
+          "get_resource_item": {
+            "max_ms": 0.29609800000000003,
+            "mean_ms": 0.05030935600000004,
+            "min_ms": 0.037239,
+            "p50_ms": 0.046717,
+            "p95_ms": 0.067218
+          },
+          "iterations": 1000,
+          "os": "linux",
+          "post_large_json": {
+            "body_bytes": 65655,
+            "client_chunk_bytes": 8192,
+            "latency": {
+              "max_ms": 0.443114,
+              "mean_ms": 0.10981326,
+              "min_ms": 0.063618,
+              "p50_ms": 0.10261400000000001,
+              "p95_ms": 0.161266
+            }
+          },
+          "post_small_json": {
+            "max_ms": 0.531022,
+            "mean_ms": 0.058409551999999997,
+            "min_ms": 0.037121,
+            "p50_ms": 0.052187,
+            "p95_ms": 0.087051
+          },
+          "transport": "tcp-loopback"
+        }
+      ]
+    },
+    "2916f634": {
+      "test_executable_sha256": "3cdb54523af5462cc79fa0a37bac1524831725d79d17c55e56d2f68d93daaf75",
+      "allocations": {
+        "form_submit_sale": {
+          "extract_allocated_bytes_per_iteration": 1933.0,
+          "extract_allocations_per_iteration": 33.0,
+          "full_parse_allocated_bytes_per_iteration": 3719.0,
+          "full_parse_allocations_per_iteration": 62.0
+        },
+        "iterations": 1000,
+        "json_submit_sale": {
+          "extract_allocated_bytes_per_iteration": 3071.0,
+          "extract_allocations_per_iteration": 30.0,
+          "full_parse_allocated_bytes_per_iteration": 4793.0,
+          "full_parse_allocations_per_iteration": 59.0
+        }
+      },
+      "loopback": [
+        {
+          "get_resource_item": {
+            "max_ms": 0.384835,
+            "mean_ms": 0.05458739900000005,
+            "min_ms": 0.034186,
+            "p50_ms": 0.050408,
+            "p95_ms": 0.078341
+          },
+          "iterations": 1000,
+          "os": "linux",
+          "post_large_json": {
+            "body_bytes": 65655,
+            "client_chunk_bytes": 8192,
+            "latency": {
+              "max_ms": 0.460404,
+              "mean_ms": 0.10469211999999994,
+              "min_ms": 0.06259500000000001,
+              "p50_ms": 0.095963,
+              "p95_ms": 0.168229
+            }
+          },
+          "post_small_json": {
+            "max_ms": 0.299989,
+            "mean_ms": 0.05921306999999993,
+            "min_ms": 0.039974,
+            "p50_ms": 0.055116,
+            "p95_ms": 0.081957
+          },
+          "transport": "tcp-loopback"
+        },
+        {
+          "get_resource_item": {
+            "max_ms": 0.529038,
+            "mean_ms": 0.05487291600000005,
+            "min_ms": 0.034724000000000005,
+            "p50_ms": 0.05039,
+            "p95_ms": 0.078786
+          },
+          "iterations": 1000,
+          "os": "linux",
+          "post_large_json": {
+            "body_bytes": 65655,
+            "client_chunk_bytes": 8192,
+            "latency": {
+              "max_ms": 0.46845,
+              "mean_ms": 0.110599974,
+              "min_ms": 0.065737,
+              "p50_ms": 0.10438700000000001,
+              "p95_ms": 0.16148
+            }
+          },
+          "post_small_json": {
+            "max_ms": 3.006962,
+            "mean_ms": 0.06091978200000004,
+            "min_ms": 0.042065,
+            "p50_ms": 0.055220000000000005,
+            "p95_ms": 0.07891899999999999
+          },
+          "transport": "tcp-loopback"
+        }
+      ]
+    }
+  },
+  "matching_decode_cases": [
+    "empty_content_type_form",
+    "form_decoding",
+    "heuristic_json_without_content_type",
+    "invalid_json",
+    "invalid_utf8_form",
+    "json_body",
+    "query_decoding",
+    "uppercase_content_type"
+  ],
+  "limits": "Loopback timings exclude ERPNext and vary with host load. The direct proxy keeps bounded buffered bodies for replayable requests."
+}

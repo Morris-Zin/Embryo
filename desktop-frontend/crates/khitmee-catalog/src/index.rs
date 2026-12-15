@@ -5,7 +5,6 @@ use std::collections::HashMap;
 #[derive(Clone, Debug)]
 struct IndexedItem {
     row: CatalogItem,
-    folded_barcode_text: String,
     prefix_fields: String,
     search_text: String,
 }
@@ -34,7 +33,6 @@ impl IndexedItem {
         .join("\u{1f}");
         Self {
             row,
-            folded_barcode_text,
             prefix_fields,
             search_text,
         }
@@ -67,14 +65,23 @@ impl CatalogIndex {
         let mut exact_barcode = HashMap::new();
         let items: Vec<IndexedItem> = rows.into_iter().map(IndexedItem::new).collect();
         for (position, item) in items.iter().enumerate() {
-            if let Some(barcode) = item.row.barcode.as_deref() {
+            let mut barcodes: Vec<&str> = item
+                .row
+                .barcodes
+                .iter()
+                .map(String::as_str)
+                .filter(|barcode| !barcode.is_empty())
+                .collect();
+            if let Some(primary) = item.row.barcode.as_deref().filter(|barcode| !barcode.is_empty()) {
+                if !barcodes.contains(&primary) {
+                    barcodes.insert(0, primary);
+                }
+            }
+            for barcode in barcodes {
                 let folded = fold(barcode);
                 if !folded.is_empty() {
                     exact_barcode.entry(folded).or_insert(position);
                 }
-            }
-            for barcode in item.folded_barcode_text.split_whitespace() {
-                exact_barcode.entry(barcode.to_string()).or_insert(position);
             }
         }
         Self {
@@ -94,8 +101,6 @@ impl CatalogIndex {
         }
         let limit = limit.min(25);
         if let Some(position) = self.exact_barcode.get(&folded_term) {
-            // A complete barcode identifies one sellable unit. Returning immediately avoids
-            // scanning the whole catalog on the dominant cashier path.
             return vec![self.items[*position].row.clone()];
         }
 
@@ -135,6 +140,7 @@ mod tests {
             brand: Some("House".to_string()),
             barcode: barcode_text.split_whitespace().next().map(str::to_string),
             barcode_text: Some(barcode_text.to_string()),
+            barcodes: barcode_text.split_whitespace().map(str::to_string).collect(),
             rate: 1.0,
             actual_qty: 2.0,
             modified: None,
@@ -156,6 +162,36 @@ mod tests {
         let hits = index.search("ham", 10);
         let codes: Vec<&str> = hits.iter().map(|row| row.item_code.as_str()).collect();
         assert_eq!(codes, vec!["A-PREFIX"]);
+    }
+
+    #[test]
+    fn barcode_containing_a_space_does_not_steal_another_items_exact_match() {
+        let mut pad = row("A-PAD", "Pad", "111 222");
+        pad.barcode = Some("111 222".to_string());
+        pad.barcodes = vec!["111 222".to_string()];
+        let mut pen = row("Z-PEN", "Pen", "222");
+        pen.barcodes = vec!["222".to_string()];
+
+        let index = CatalogIndex::rebuild(vec![pad, pen]);
+        let hits = index.search("222", 10);
+
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].item_code, "Z-PEN");
+    }
+
+    #[test]
+    fn legacy_rows_do_not_split_a_barcode_at_spaces() {
+        let mut pad = row("A-PAD", "Pad", "111 222");
+        pad.barcode = Some("111 222".to_string());
+        pad.barcodes.clear();
+        let mut pen = row("Z-PEN", "Pen", "222");
+        pen.barcodes.clear();
+
+        let index = CatalogIndex::rebuild(vec![pad, pen]);
+        let hits = index.search("222", 10);
+
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].item_code, "Z-PEN");
     }
 
     #[test]

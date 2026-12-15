@@ -1,0 +1,238 @@
+{
+ "receipt": "edge-wave3-sb-robust",
+ "scope": "Stock Balance wave-3 robustness: bounded reserved-stock query, preflight resource fallback, streamed spool responses",
+ "fixture": {
+  "sle_rows": 1207912,
+  "distinct_item_warehouse_keys": 64826,
+  "edge_mem_limit_mib": 128,
+  "edge_db_pool": 2,
+  "note": "recreates the failure fingerprint of docs/verification/edge-wave3-report-tail-bottleneck.json on perf/edge-wave3"
+ },
+ "memory": {
+  "before": {
+   "note": "in-memory serialization (rows tree + envelope copy + body), consecutive large reports",
+   "peak_mib": 128.0,
+   "behavior": "cumulative retention across requests; edge OOM-restarted on 2nd-3rd consecutive large report"
+  },
+  "after": {
+   "note": "spool-streamed serialization, two rounds x 4 consecutive alternating 1d/30d native reports",
+   "round1_peak_mib": 21.2,
+   "round2_peak_mib": 24.5,
+   "cgroup_peak_mib": 27.0,
+   "idle_current_mib": 22.0,
+   "restarts": 0,
+   "behavior": "bounded and stable across rounds; no cross-request accumulation"
+  },
+  "shape_check": {
+   "30d_warehouse_native": {
+    "status": 200,
+    "rows": 11074,
+    "handler": "rust",
+    "edge_peak_mib": 24.9
+   },
+   "company_wide_1d_fallback": {
+    "http_status": 502,
+    "edge_decision": "fallback",
+    "reason": "unknown_edge_case",
+    "elapsed_s": 1.84,
+    "edge_peak_mib": 20.9,
+    "note": "fallback classified in ~2s before scanning; outer 502 is the constrained oracle upstream, which itself takes ~171s for this shape"
+   }
+  }
+ },
+ "byte_parity": {
+  "shapes": [
+   {
+    "label": "1d-Shop_1-closing",
+    "oracle_status": 200,
+    "edge_status": 200,
+    "edge_handler": "rust",
+    "edge_fallback_reason": null,
+    "oracle_bytes": 3826397,
+    "edge_bytes": 3826400,
+    "byte_identical": true
+   },
+   {
+    "label": "30d-Shop_1-closing",
+    "oracle_status": 200,
+    "edge_status": 200,
+    "edge_handler": "rust",
+    "edge_fallback_reason": null,
+    "oracle_bytes": 3837076,
+    "edge_bytes": 3837079,
+    "byte_identical": true
+   }
+  ],
+  "passed": true
+ },
+ "rollback_diff": {
+  "passed": true,
+  "persisted_write_check_ok": true,
+  "persisted_writes": 0,
+  "execution_claim_counts": {
+   "oracle_fallback": 5,
+   "native_match": 7,
+   "boundary_check": 2
+  },
+  "cases": [
+   {
+    "section": "gp",
+    "case": "1d-Warehouse-ret0",
+    "handled_by": "fallback",
+    "fallback_reason": "missing_or_dirty_profit_days",
+    "elapsed_ms": 5627.8,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "oracle_fallback"
+   },
+   {
+    "section": "gp",
+    "case": "1d-Warehouse-ret1",
+    "handled_by": "fallback",
+    "fallback_reason": "missing_or_dirty_profit_days",
+    "elapsed_ms": 5096.2,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "oracle_fallback"
+   },
+   {
+    "section": "gp",
+    "case": "1d-Monthly-ret0",
+    "handled_by": "fallback",
+    "fallback_reason": "missing_or_dirty_profit_days",
+    "elapsed_ms": 5107.1,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "oracle_fallback"
+   },
+   {
+    "section": "gp",
+    "case": "1d-Monthly-ret1",
+    "handled_by": "fallback",
+    "fallback_reason": "missing_or_dirty_profit_days",
+    "elapsed_ms": 5073.1,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "oracle_fallback"
+   },
+   {
+    "section": "gp",
+    "case": "1d-Shop_1-Invoice-ret0",
+    "handled_by": "rust",
+    "fallback_reason": null,
+    "elapsed_ms": 5184.1,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "native_match"
+   },
+   {
+    "section": "gp",
+    "case": "1d-Shop_1-Invoice-ret0-page1",
+    "handled_by": "rust",
+    "fallback_reason": null,
+    "elapsed_ms": 5110.0,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "native_match"
+   },
+   {
+    "section": "gp",
+    "case": "1d-Shop_1-Invoice-ret1",
+    "handled_by": "rust",
+    "fallback_reason": null,
+    "elapsed_ms": 4990.3,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "native_match"
+   },
+   {
+    "section": "gp",
+    "case": "30d-Shop_1-Invoice-ret0",
+    "handled_by": "rust",
+    "fallback_reason": null,
+    "elapsed_ms": 84681.8,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "native_match"
+   },
+   {
+    "section": "gp",
+    "case": "30d-Shop_1-Invoice-ret1",
+    "handled_by": "rust",
+    "fallback_reason": null,
+    "elapsed_ms": 80991.4,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "native_match"
+   },
+   {
+    "section": "gp",
+    "case": "scoped-Shop_1-Invoice-multiline-ret0",
+    "handled_by": "rust",
+    "fallback_reason": null,
+    "elapsed_ms": 1053.6,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "native_match"
+   },
+   {
+    "section": "sb",
+    "case": "1d-Shop_1-Stock_Balance",
+    "handled_by": "rust",
+    "fallback_reason": null,
+    "elapsed_ms": 3270.8,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "native_match"
+   },
+   {
+    "section": "sb",
+    "case": "1d-company-wide-Stock_Balance",
+    "handled_by": "fallback",
+    "fallback_reason": "unknown_edge_case",
+    "elapsed_ms": 171180.7,
+    "passed": true,
+    "diff_count": 1,
+    "diffs": [
+     {
+      "path": "http.status_code",
+      "kind": "exact",
+      "rust": 502,
+      "oracle": 200
+     }
+    ],
+    "execution_claim": "oracle_fallback"
+   },
+   {
+    "section": "permissions",
+    "case": "guest_denied",
+    "elapsed_ms": 997.1,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "boundary_check"
+   },
+   {
+    "section": "permissions",
+    "case": "bad_csrf_rejected",
+    "elapsed_ms": 573.7,
+    "passed": true,
+    "diff_count": 0,
+    "diffs": [],
+    "execution_claim": "boundary_check"
+   }
+  ]
+ },
+ "root_cause": "large report responses materialized the row tree, an envelope copy, and the serialized body concurrently; memory was live during serialization and fragmented/retained across requests. Streaming rows to a temp-file spool (invoice-detail pattern) removed all three copies; the allocator was not the root cause."
+}

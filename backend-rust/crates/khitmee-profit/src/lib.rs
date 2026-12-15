@@ -9,12 +9,16 @@
 
 pub mod authz;
 pub mod export;
+pub mod financial_statements;
 pub mod invoice_detail;
 mod python_json;
+pub mod report_spool;
 pub mod rounding;
 pub mod scheduler;
 pub mod segment_store;
 pub mod sql_batch;
+pub mod stock_balance;
+pub mod stock_snapshot;
 pub mod summary;
 
 use std::path::PathBuf;
@@ -25,7 +29,7 @@ use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason, ProfitEngine,
     wire::{
         EnqueueExportRequest, EnqueueExportResponse, ExportDownloadMeta, QueryReportRequest,
-        QueryReportResponse,
+        QueryReportResponse, QueryReportSpool,
     },
 };
 use sqlx::MySqlPool;
@@ -48,6 +52,7 @@ pub struct ProfitConfig {
     pub sale_posting_hook_url: Option<String>,
     pub export_dir_override: Option<PathBuf>,
     pub segment_dir_override: Option<PathBuf>,
+    pub stock_snapshot_dir_override: Option<PathBuf>,
 }
 
 impl Default for ProfitConfig {
@@ -82,6 +87,10 @@ impl ProfitConfig {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from);
+        let stock_snapshot_dir_override = std::env::var("KHITMEE_STOCK_SNAPSHOT_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
         Self {
             sites_dir,
             site_name,
@@ -91,6 +100,7 @@ impl ProfitConfig {
             sale_posting_hook_url,
             export_dir_override,
             segment_dir_override,
+            stock_snapshot_dir_override,
         }
     }
 }
@@ -136,6 +146,12 @@ impl ProfitEngine for DirectProfitEngine {
         auth: &AuthContext,
         req: &QueryReportRequest,
     ) -> EngineResult<QueryReportResponse> {
+        if req.report_name == stock_balance::STOCK_BALANCE_REPORT_NAME {
+            return stock_balance::run_stock_balance_report(&self.pool, &self.config, auth, req).await;
+        }
+        if financial_statements::is_financial_statement_report(&req.report_name) {
+            return financial_statements::run_financial_statement_report(&self.pool, auth, req).await;
+        }
         if req.report_name != authz::PROFIT_REPORT_NAME {
             return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
         }
@@ -148,10 +164,47 @@ impl ProfitEngine for DirectProfitEngine {
                 summary::run_summary_report(&self.pool, auth, req, &filter_map).await
             }
             "Invoice" => {
-                invoice_detail::run_invoice_detail_page(&self.pool, auth, req, &filter_map).await
+                if invoice_detail::parse_invoice_page(filter_map.get("invoice_page"))?.is_none() {
+                    invoice_detail::run_invoice_detail_full(&self.pool, auth, req, &filter_map)
+                        .await
+                } else {
+                    invoice_detail::run_invoice_detail_page(&self.pool, auth, req, &filter_map)
+                        .await
+                }
             }
             _ => Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint)),
         }
+    }
+
+    async fn run_query_report_spooled(
+        &self,
+        auth: &AuthContext,
+        req: &QueryReportRequest,
+    ) -> EngineResult<Option<QueryReportSpool>> {
+        if req.report_name == stock_balance::STOCK_BALANCE_REPORT_NAME {
+            return stock_balance::run_stock_balance_report_spooled(&self.pool, &self.config, auth, req)
+                .await
+                .map(|outcome| match outcome {
+                    EngineOutcome::Handled(spool) => EngineOutcome::handled(Some(spool)),
+                    EngineOutcome::Fallback(reason) => EngineOutcome::fallback(reason),
+                });
+        }
+        if req.report_name != authz::PROFIT_REPORT_NAME {
+            return Ok(EngineOutcome::handled(None));
+        }
+        let filter_map = normalize_filter_map(&req.filters)?;
+        if get_filter_str(&filter_map, "group_by").as_deref() != Some("Invoice") {
+            return Ok(EngineOutcome::handled(None));
+        }
+        if invoice_detail::parse_invoice_page(filter_map.get("invoice_page"))?.is_some() {
+            return Ok(EngineOutcome::handled(None));
+        }
+        invoice_detail::run_invoice_detail_full_spooled(&self.pool, auth, &filter_map)
+            .await
+            .map(|outcome| match outcome {
+                EngineOutcome::Handled(spool) => EngineOutcome::handled(Some(spool)),
+                EngineOutcome::Fallback(reason) => EngineOutcome::fallback(reason),
+            })
     }
 
     async fn enqueue_export(

@@ -526,6 +526,18 @@ def lock_stock_voucher_before_submit(doc, method=None):
 	return lock_stock_coordinates(pairs, item_codes=item_codes)
 
 
+def lock_stock_voucher_before_cancel(doc, method=None):
+	"""Acquire the same ordered stock-coordinate locks before cancellation reversal posting."""
+	doctype = str(
+		(doc.get("doctype") if hasattr(doc, "get") else getattr(doc, "doctype", "")) or ""
+	)
+	if doctype == "Purchase Receipt":
+		return lock_purchase_receipt_stock(doc, method)
+	if doctype == "Purchase Invoice":
+		return lock_purchase_invoice_stock(doc, method)
+	return lock_stock_voucher_before_submit(doc, method)
+
+
 def lock_purchase_receipt_stock(doc, method=None):
 	"""before_submit hook for Purchase Receipt: lock sorted Items then existing Bins."""
 	item_codes = document_item_codes(doc)

@@ -107,7 +107,7 @@ impl ChartFilterDialog {
     }
 }
 
-pub(super) fn fetch_filtered_chart(client: &ErpClient, doc: &Value, config: &Value, filters: &Value, refresh: bool) -> ErpResult<Value> {
+pub(crate) fn fetch_filtered_chart(client: &ErpClient, doc: &Value, config: &Value, filters: &Value, refresh: bool) -> ErpResult<Value> {
     if doc["chart_type"] == "Report" {
         let report_name = doc["report_name"].as_str().unwrap_or_default();
         let result = client.post_method("frappe.desk.query_report.run", &json!({

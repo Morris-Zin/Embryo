@@ -1,0 +1,1340 @@
+{
+  "schema_version": 1,
+  "status": "complete_phase1_bottleneck_attribution",
+  "updated_at_utc": "2026-12-11T06:42:21Z",
+  "objective": {
+    "slug": "cashier-throughput",
+    "metric": "highest steady scheduled-arrival voucher rate (vouchers/min) sustained for at least ten measured minutes on the cgroup-limited 2 vCPU / 2 GiB private stack",
+    "primary_acceptance_gates_from_task": [
+      "all scheduled vouchers complete exactly once; zero missing, duplicate, rejected or unresolved vouchers",
+      "bounded backlog and no growth trend during the measured window",
+      "zero unexpected failures, OOM kills or container restarts",
+      "10-line sale submit-to-committed-confirmation p95 <= 1500 ms",
+      "search p95 < 300 ms"
+    ],
+    "recorded_but_not_primary_for_this_objective": "per-class transfer/purchase and scheduled-arrival latency remain in artifacts; the seasonal evaluator also scores those stricter gates"
+  },
+  "workload": {
+    "generator": "perf-suite/k6 seasonal constant-arrival-rate open model; SEASONAL_BASELINE_ONLY=1; SEASONAL_PREAUTHENTICATE_ACTORS=1; managers/export disabled for this cashier-throughput isolation",
+    "seed": "w2-cashier-throughput-v1",
+    "target_rate_composition_per_100_vouchers": {
+      "sale_10_lines": 60,
+      "sale_50_lines": 16,
+      "sale_200_lines": 4,
+      "transfer_50_lines": 10,
+      "purchase_receipt_50_lines": 5,
+      "purchase_invoice_50_lines": 5,
+      "note": "54/16/4/9/5 purchase-cycle regular entries plus one seven-request contention burst (six concurrent 10-line sales and one 50-line transfer)"
+    },
+    "searches_per_100_voucher_target": "80 searches/minute, scaled with rate",
+    "contention": "each contention burst concurrently sells the same hot item at all six warehouses and transfers it between distribution hubs; KM-00001 is a frequently selected hot item",
+    "retry_evidence": "first baseline minute sequence-zero sale, transfer, purchase receipt and purchase invoice intentionally simulate lost acknowledgement/retry overlap"
+  },
+  "fixture": {
+    "fixture_sha256": "0e9188bff3dbbfca937ae88451e2738c8da4d8780308e657cf58eb9c8af8e3dd",
+    "manifest_sha256": "e154e1c898e681956e42bd459387d4484bfbf2a079d6a3c89a7f10dc843b7831",
+    "site": "bench-loadtest.localhost",
+    "company": "Khit Me Distribution",
+    "mariadb_version": "11.8.9 fixture image",
+    "restore": "cold named-volume tar restored to private pristine volumes before measurement runs"
+  },
+  "topology": {
+    "compose_project": "khitmee-w2-throughput",
+    "cgroup_parent": "khitmeew2throughput.slice; 2 CPUs / 2 GiB envelope",
+    "container_memory_limits_mib": {
+      "db": 384,
+      "backend": 256,
+      "edge": 128,
+      "frontend": 16,
+      "redis_cache": 40,
+      "redis_queue": 24
+    },
+    "backend": "one unmodified ERPNext Gunicorn worker, two gthreads, no preload",
+    "edge": "baseline consolidated Rust binary /srv/khitmee-w2-throughput/bin/khitmee-edge-eaca07fc",
+    "edge_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+    "mariadb": "96 MiB InnoDB buffer pool; max_connections=18; innodb_flush_log_at_trx_commit=1; O_DIRECT; performance_schema=OFF",
+    "stock_lock_protocol": "legacy",
+    "write_admission": "nginx Edge write cap 24/read cap 32, Oracle savedocs cap 3; no admission rejection observed in these probes"
+  },
+  "commands": {
+    "reset": "/srv/khitmee-w2-throughput/reset_pristine.sh",
+    "probe": "/srv/khitmee-w2-throughput/run_one.sh RATE LABEL DURATION",
+    "analysis": "python3 /srv/khitmee-w2-throughput/analyze_w2_run.py RUN_ID",
+    "example": "flock-held private stack; /srv/khitmee-w2-throughput/run_one.sh 125 p125 2m"
+  },
+  "runs": [
+    {
+      "run_id": "w2t-p70-r70-20261211T045518Z",
+      "target_vouchers_per_minute": 70,
+      "duration_seconds": 120,
+      "started": 145,
+      "completed": 145,
+      "rejected": 0,
+      "unknown": 0,
+      "dropped_iterations": 0,
+      "max_observed_backlog": 7,
+      "sale10_submit_to_confirmation_ms": {
+        "max": 1372.0,
+        "mean": 150.148,
+        "n": 88,
+        "p50": 75.0,
+        "p95": 668.0
+      },
+      "sale50_submit_to_confirmation_ms": {
+        "max": 909.0,
+        "mean": 218.818,
+        "n": 22,
+        "p50": 114.5,
+        "p95": 681.0
+      },
+      "sale200_submit_to_confirmation_ms": {
+        "max": 1217.0,
+        "mean": 529.167,
+        "n": 6,
+        "p50": 303.5,
+        "p95": 1217.0
+      },
+      "transfer50_submit_to_confirmation_ms": {
+        "max": 2962.0,
+        "mean": 1638.533,
+        "n": 15,
+        "p50": 1614.0,
+        "p95": 2962.0
+      },
+      "purchase_receipt50_submit_to_confirmation_ms": {
+        "max": 2272.0,
+        "mean": 1816.571,
+        "n": 7,
+        "p50": 1816.0,
+        "p95": 2272.0
+      },
+      "purchase_invoice50_submit_to_confirmation_ms": {
+        "max": 1867.0,
+        "mean": 1020.143,
+        "n": 7,
+        "p50": 868.0,
+        "p95": 1867.0
+      },
+      "search_ms": {
+        "max": 583.0,
+        "mean": 60.027,
+        "n": 113,
+        "p50": 55.0,
+        "p95": 59.0
+      },
+      "avg_cpu_cores": {
+        "total": 0.4311,
+        "backend": 0.1864,
+        "db": 0.231,
+        "edge": 0.004
+      },
+      "memory_peak_mib": {
+        "backend": 165.879,
+        "db": 334.348,
+        "edge": 29.855
+      },
+      "host_cpu_share": {
+        "idle": 0.9082,
+        "iowait": 0.00238,
+        "irq": 0.0,
+        "nice": 0.00187,
+        "softirq": 0.02455,
+        "steal": 0.0,
+        "system": 0.02496,
+        "user": 0.03803
+      },
+      "db_counters": {
+        "Queries": 75337.0,
+        "Com_commit": 149.0,
+        "Innodb_row_lock_time": 13979.0,
+        "Innodb_row_lock_waits": 37.0,
+        "Innodb_data_fsyncs": 1090.0,
+        "Innodb_log_writes": 281.0,
+        "Innodb_buffer_pool_reads": 22431.0,
+        "Innodb_buffer_pool_read_requests": 1735099.0
+      },
+      "row_lock_wait_ms_per_wall_second": 116.617,
+      "row_lock_wait_ms_per_completed_voucher": 96.407,
+      "edge_counters": {
+        "direct_proxy_total": 0,
+        "errors_total": 0,
+        "fallback_proxy_total": 14,
+        "handled_fastpath_total": 238,
+        "requests_total": 252,
+        "scheduler_ticks_total": 2
+      },
+      "edge_fallback_reasons": {
+        "transfer_adjustment_account_order": 14
+      },
+      "dominant_lock_groups": [
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+          10
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabKhitmee Idempotency Log` idempotency_key X 'cashier@seasonal.invalid:transfer:K6S-9c3c98a977-baseline-transfer-m0-s0'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00598'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-01035'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB96A6D500874B, '6fe01ceddf'",
+          2
+        ]
+      ],
+      "lock_wait_samples": 11,
+      "max_waiting_lock_pairs": 2,
+      "notes": "two-minute saturation probe; not a ten-minute qualification"
+    },
+    {
+      "run_id": "w2t-p50-r50-20261211T050218Z",
+      "target_vouchers_per_minute": 50,
+      "duration_seconds": 120,
+      "started": 109,
+      "completed": 109,
+      "rejected": 0,
+      "unknown": 0,
+      "dropped_iterations": 0,
+      "max_observed_backlog": 8,
+      "sale10_submit_to_confirmation_ms": {
+        "max": 209.0,
+        "mean": 81.727,
+        "n": 66,
+        "p50": 70.5,
+        "p95": 135.0
+      },
+      "sale50_submit_to_confirmation_ms": {
+        "max": 177.0,
+        "mean": 107.062,
+        "n": 16,
+        "p50": 103.5,
+        "p95": 177.0
+      },
+      "sale200_submit_to_confirmation_ms": {
+        "max": 211.0,
+        "mean": 186.25,
+        "n": 4,
+        "p50": 186.5,
+        "p95": 211.0
+      },
+      "transfer50_submit_to_confirmation_ms": {
+        "max": 1552.0,
+        "mean": 241.636,
+        "n": 11,
+        "p50": 109.0,
+        "p95": 1552.0
+      },
+      "purchase_receipt50_submit_to_confirmation_ms": {
+        "max": 2577.0,
+        "mean": 1661.167,
+        "n": 6,
+        "p50": 1510.0,
+        "p95": 2577.0
+      },
+      "purchase_invoice50_submit_to_confirmation_ms": {
+        "max": 1206.0,
+        "mean": 789.667,
+        "n": 6,
+        "p50": 736.5,
+        "p95": 1206.0
+      },
+      "search_ms": {
+        "max": 62.0,
+        "mean": 55.543,
+        "n": 81,
+        "p50": 55.0,
+        "p95": 60.0
+      },
+      "avg_cpu_cores": {
+        "total": 0.2437,
+        "backend": 0.0645,
+        "db": 0.1709,
+        "edge": 0.0029
+      },
+      "memory_peak_mib": {
+        "backend": 168.852,
+        "db": 343.129,
+        "edge": 30.09
+      },
+      "host_cpu_share": {
+        "idle": 0.9279,
+        "iowait": 0.00103,
+        "irq": 0.0,
+        "nice": 0.0008,
+        "softirq": 0.02164,
+        "steal": 0.0,
+        "system": 0.02233,
+        "user": 0.0263
+      },
+      "db_counters": {
+        "Queries": 37204.0,
+        "Com_commit": 212.0,
+        "Innodb_row_lock_time": 1963.0,
+        "Innodb_row_lock_waits": 20.0,
+        "Innodb_data_fsyncs": 939.0,
+        "Innodb_log_writes": 315.0,
+        "Innodb_buffer_pool_reads": 11113.0,
+        "Innodb_buffer_pool_read_requests": 922474.0
+      },
+      "row_lock_wait_ms_per_wall_second": 15.908,
+      "row_lock_wait_ms_per_completed_voucher": 18.009,
+      "edge_counters": {
+        "direct_proxy_total": 0,
+        "errors_total": 0,
+        "fallback_proxy_total": 1,
+        "handled_fastpath_total": 185,
+        "requests_total": 186,
+        "scheduler_ticks_total": 2
+      },
+      "edge_fallback_reasons": {
+        "transfer_adjustment_account_order": 1
+      },
+      "dominant_lock_groups": [
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabKhitmee Idempotency Log` idempotency_key S 'cashier@seasonal.invalid:transfer:K6S-a6b7e286c4-baseline-transfer-m0-s0'",
+          1
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabKhitmee Idempotency Log` idempotency_key X 'cashier@seasonal.invalid:transfer:K6S-a6b7e286c4-baseline-transfer-m0-s0'",
+          1
+        ]
+      ],
+      "lock_wait_samples": 1,
+      "max_waiting_lock_pairs": 1,
+      "notes": "two-minute saturation probe; not a ten-minute qualification"
+    },
+    {
+      "run_id": "w2t-p125-r125-20261211T050632Z",
+      "target_vouchers_per_minute": 125,
+      "duration_seconds": 120,
+      "started": 254,
+      "completed": 252,
+      "rejected": 1,
+      "unknown": 1,
+      "dropped_iterations": 0,
+      "max_observed_backlog": 11,
+      "sale10_submit_to_confirmation_ms": {
+        "max": 3515.0,
+        "mean": 469.13,
+        "n": 154,
+        "p50": 100.0,
+        "p95": 2201.0
+      },
+      "sale50_submit_to_confirmation_ms": {
+        "max": 7109.0,
+        "mean": 1078.175,
+        "n": 40,
+        "p50": 162.5,
+        "p95": 4524.0
+      },
+      "sale200_submit_to_confirmation_ms": {
+        "max": 4271.0,
+        "mean": 1091.5,
+        "n": 10,
+        "p50": 385.0,
+        "p95": 4271.0
+      },
+      "transfer50_submit_to_confirmation_ms": {
+        "max": 13403.0,
+        "mean": 4041.808,
+        "n": 26,
+        "p50": 1988.0,
+        "p95": 9886.0
+      },
+      "purchase_receipt50_submit_to_confirmation_ms": {
+        "max": 9968.0,
+        "mean": 3895.455,
+        "n": 11,
+        "p50": 2872.0,
+        "p95": 9968.0
+      },
+      "purchase_invoice50_submit_to_confirmation_ms": {
+        "max": 11298.0,
+        "mean": 3163.364,
+        "n": 11,
+        "p50": 1170.0,
+        "p95": 11298.0
+      },
+      "search_ms": {
+        "max": 528.0,
+        "mean": 57.98,
+        "n": 202,
+        "p50": 55.0,
+        "p95": 62.0
+      },
+      "avg_cpu_cores": {
+        "total": 0.7204,
+        "backend": 0.3812,
+        "db": 0.3158,
+        "edge": 0.0062
+      },
+      "memory_peak_mib": {
+        "backend": 162.707,
+        "db": 328.266,
+        "edge": 25.082
+      },
+      "host_cpu_share": {
+        "idle": 0.84775,
+        "iowait": 0.00408,
+        "irq": 0.0,
+        "nice": 0.00174,
+        "softirq": 0.0288,
+        "steal": 0.0,
+        "system": 0.03589,
+        "user": 0.08174
+      },
+      "db_counters": {
+        "Queries": 133346.0,
+        "Com_commit": 256.0,
+        "Innodb_row_lock_time": 138322.0,
+        "Innodb_row_lock_waits": 162.0,
+        "Innodb_data_fsyncs": 2074.0,
+        "Innodb_log_writes": 459.0,
+        "Innodb_buffer_pool_reads": 39045.0,
+        "Innodb_buffer_pool_read_requests": 3097823.0
+      },
+      "row_lock_wait_ms_per_wall_second": 1148.015,
+      "row_lock_wait_ms_per_completed_voucher": 548.897,
+      "edge_counters": {
+        "direct_proxy_total": 0,
+        "errors_total": 0,
+        "fallback_proxy_total": 27,
+        "handled_fastpath_total": 416,
+        "requests_total": 443,
+        "scheduler_ticks_total": 2
+      },
+      "edge_fallback_reasons": {
+        "transfer_adjustment_account_order": 22,
+        "unknown_edge_case": 5
+      },
+      "dominant_lock_groups": [
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+          45
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00534'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB96A92D0D52FA, 'e9fdf31213'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB96A92E0EAB87, '6407e2d06c'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB96A93405EB18, '53beebeab9'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00022'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00008'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB96A957083866, '8fb7b71530'",
+          2
+        ]
+      ],
+      "lock_wait_samples": 23,
+      "max_waiting_lock_pairs": 10,
+      "notes": "two-minute saturation probe; not a ten-minute qualification"
+    },
+    {
+      "run_id": "w2t-final-r100-20261211T060056Z",
+      "target_vouchers_per_minute": 100,
+      "duration_seconds": 600,
+      "started": 1004,
+      "completed": 1002,
+      "rejected": 2,
+      "unknown": 0,
+      "dropped_iterations": 4,
+      "max_observed_backlog": 19,
+      "sale10_submit_to_confirmation_ms": {
+        "max": 13250.0,
+        "mean": 684.502,
+        "n": 603,
+        "p50": 112.0,
+        "p95": 3129.0
+      },
+      "sale50_submit_to_confirmation_ms": {
+        "max": 14583.0,
+        "mean": 1093.654,
+        "n": 159,
+        "p50": 190.0,
+        "p95": 4460.0
+      },
+      "sale200_submit_to_confirmation_ms": {
+        "max": 16072.0,
+        "mean": 1519.675,
+        "n": 40,
+        "p50": 358.0,
+        "p95": 4874.0
+      },
+      "transfer50_submit_to_confirmation_ms": {
+        "max": 17246.0,
+        "mean": 2644.13,
+        "n": 100,
+        "p50": 2125.5,
+        "p95": 7049.0
+      },
+      "purchase_receipt50_submit_to_confirmation_ms": {
+        "max": 13674.0,
+        "mean": 3219.78,
+        "n": 50,
+        "p50": 2331.5,
+        "p95": 10032.0
+      },
+      "purchase_invoice50_submit_to_confirmation_ms": {
+        "max": 15111.0,
+        "mean": 2181.5,
+        "n": 50,
+        "p50": 1130.5,
+        "p95": 5179.0
+      },
+      "search_ms": {
+        "max": 4308.0,
+        "mean": 76.62,
+        "n": 801,
+        "p50": 56.0,
+        "p95": 71.0
+      },
+      "avg_cpu_cores": {
+        "total": 0.6751,
+        "backend": 0.3358,
+        "db": 0.3155,
+        "edge": 0.0068
+      },
+      "memory_peak_mib": {
+        "backend": 211.32,
+        "db": 325.246,
+        "edge": 30.48,
+        "redis_cache": 40.0
+      },
+      "host_cpu_share": {
+        "idle": 0.80606,
+        "iowait": 0.00634,
+        "irq": 0.0,
+        "nice": 0.00102,
+        "softirq": 0.02988,
+        "steal": 0.0,
+        "system": 0.03615,
+        "user": 0.12055
+      },
+      "db_counters": {
+        "Queries": 450472.0,
+        "Com_commit": 1108.0,
+        "Innodb_row_lock_time": 662703.0,
+        "Innodb_row_lock_waits": 531.0,
+        "Innodb_data_fsyncs": 8886.0,
+        "Innodb_log_writes": 1894.0,
+        "Innodb_buffer_pool_reads": 149784.0,
+        "Innodb_buffer_pool_read_requests": 10909064.0
+      },
+      "row_lock_wait_ms_per_wall_second": 1092.841,
+      "row_lock_wait_ms_per_completed_voucher": 661.38,
+      "edge_counters": {
+        "direct_proxy_total": 0,
+        "errors_total": 0,
+        "fallback_proxy_total": 73,
+        "handled_fastpath_total": 1644,
+        "requests_total": 1717,
+        "scheduler_ticks_total": 10
+      },
+      "edge_fallback_reasons": {
+        "negative_stock_or_zero_balance": 6,
+        "transfer_adjustment_account_order": 53,
+        "unknown_edge_case": 14
+      },
+      "dominant_lock_groups": [
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+          158
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+          20
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00010'",
+          6
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00004'",
+          4
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-01338'",
+          4
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+          4
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'MAT-STE-2026-'",
+          4
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB96B7C90362A8, '0bfc1b9eb3'",
+          2
+        ]
+      ],
+      "minute_breakdown": [
+        {
+          "completed_for_minute": 100,
+          "minute": 0,
+          "sale10_duration_ms": {
+            "max": 2309.0,
+            "mean": 352.433,
+            "n": 60,
+            "p50": 77.5,
+            "p95": 1166.0
+          },
+          "started": 100
+        },
+        {
+          "completed_for_minute": 100,
+          "minute": 1,
+          "sale10_duration_ms": {
+            "max": 4220.0,
+            "mean": 558.25,
+            "n": 60,
+            "p50": 115.0,
+            "p95": 2385.0
+          },
+          "started": 100
+        },
+        {
+          "completed_for_minute": 100,
+          "minute": 2,
+          "sale10_duration_ms": {
+            "max": 13250.0,
+            "mean": 2849.817,
+            "n": 60,
+            "p50": 1418.0,
+            "p95": 11309.0
+          },
+          "started": 100
+        },
+        {
+          "completed_for_minute": 100,
+          "minute": 3,
+          "sale10_duration_ms": {
+            "max": 3295.0,
+            "mean": 577.017,
+            "n": 60,
+            "p50": 94.0,
+            "p95": 1754.0
+          },
+          "started": 100
+        },
+        {
+          "completed_for_minute": 100,
+          "minute": 4,
+          "sale10_duration_ms": {
+            "max": 6356.0,
+            "mean": 666.383,
+            "n": 60,
+            "p50": 125.0,
+            "p95": 3297.0
+          },
+          "started": 100
+        },
+        {
+          "completed_for_minute": 100,
+          "minute": 5,
+          "sale10_duration_ms": {
+            "max": 3958.0,
+            "mean": 544.05,
+            "n": 60,
+            "p50": 145.0,
+            "p95": 2468.0
+          },
+          "started": 100
+        },
+        {
+          "completed_for_minute": 100,
+          "minute": 6,
+          "sale10_duration_ms": {
+            "max": 2360.0,
+            "mean": 332.75,
+            "n": 60,
+            "p50": 82.5,
+            "p95": 1402.0
+          },
+          "started": 100
+        },
+        {
+          "completed_for_minute": 100,
+          "minute": 7,
+          "sale10_duration_ms": {
+            "max": 1628.0,
+            "mean": 393.967,
+            "n": 60,
+            "p50": 87.0,
+            "p95": 1585.0
+          },
+          "started": 100
+        },
+        {
+          "completed_for_minute": 100,
+          "minute": 8,
+          "sale10_duration_ms": {
+            "max": 1219.0,
+            "mean": 202.15,
+            "n": 60,
+            "p50": 81.0,
+            "p95": 595.0
+          },
+          "started": 100
+        },
+        {
+          "completed_for_minute": 95,
+          "minute": 9,
+          "sale10_duration_ms": {
+            "max": 3868.0,
+            "mean": 384.123,
+            "n": 57,
+            "p50": 92.0,
+            "p95": 2496.0
+          },
+          "started": 97
+        },
+        {
+          "completed_for_minute": 7,
+          "minute": 10,
+          "sale10_duration_ms": {
+            "max": 476.0,
+            "mean": 375.167,
+            "n": 6,
+            "p50": 369.5,
+            "p95": 476.0
+          },
+          "started": 7
+        }
+      ],
+      "primary_gate_result": {
+        "sale10_p95_le_1500": false,
+        "search_p95_lt_300": true,
+        "zero_dropped_iterations": false,
+        "zero_rejected_or_unknown": false,
+        "result": "fail"
+      },
+      "notes": "clean reset ten-minute sustained run; fails the primary small-sale latency gate and has four dropped generator iterations plus two terminal HTTP-417 voucher rejections in minute 9"
+    },
+    {
+      "run_id": "w2t-final-r70-20261211T061505Z",
+      "target_vouchers_per_minute": 70,
+      "duration_seconds": 600,
+      "started": 707,
+      "completed": 707,
+      "rejected": 0,
+      "unknown": 0,
+      "dropped_iterations": 0,
+      "max_observed_backlog": 8,
+      "sale10_submit_to_confirmation_ms": {
+        "max": 1687.0,
+        "mean": 186.477,
+        "n": 426,
+        "p50": 75.0,
+        "p95": 987.0
+      },
+      "sale50_submit_to_confirmation_ms": {
+        "max": 5036.0,
+        "mean": 310.821,
+        "n": 112,
+        "p50": 121.5,
+        "p95": 1009.0
+      },
+      "sale200_submit_to_confirmation_ms": {
+        "max": 3817.0,
+        "mean": 456.929,
+        "n": 28,
+        "p50": 241.0,
+        "p95": 1017.0
+      },
+      "transfer50_submit_to_confirmation_ms": {
+        "max": 4484.0,
+        "mean": 1420.549,
+        "n": 71,
+        "p50": 1664.0,
+        "p95": 3209.0
+      },
+      "purchase_receipt50_submit_to_confirmation_ms": {
+        "max": 5913.0,
+        "mean": 2169.743,
+        "n": 35,
+        "p50": 1950.0,
+        "p95": 4118.0
+      },
+      "purchase_invoice50_submit_to_confirmation_ms": {
+        "max": 2619.0,
+        "mean": 1222.857,
+        "n": 35,
+        "p50": 1043.0,
+        "p95": 2548.0
+      },
+      "search_ms": {
+        "max": 596.0,
+        "mean": 58.423,
+        "n": 562,
+        "p50": 55.0,
+        "p95": 60.0
+      },
+      "avg_cpu_cores": {
+        "total": 0.4494,
+        "backend": 0.1932,
+        "db": 0.242,
+        "edge": 0.0039
+      },
+      "memory_peak_mib": {
+        "backend": 162.91,
+        "db": 305.805,
+        "edge": 28.055,
+        "redis_cache": 28.039
+      },
+      "host_cpu_share": {
+        "idle": 0.86927,
+        "iowait": 0.02833,
+        "irq": 0.0,
+        "nice": 0.00202,
+        "softirq": 0.02884,
+        "steal": 0.0,
+        "system": 0.02684,
+        "user": 0.04471
+      },
+      "db_counters": {
+        "Queries": 307760.0,
+        "Com_commit": 811.0,
+        "Innodb_row_lock_time": 84686.0,
+        "Innodb_row_lock_waits": 169.0,
+        "Innodb_data_fsyncs": 5860.0,
+        "Innodb_log_writes": 1361.0,
+        "Innodb_buffer_pool_reads": 96249.0,
+        "Innodb_buffer_pool_read_requests": 7432135.0
+      },
+      "row_lock_wait_ms_per_wall_second": 140.973,
+      "row_lock_wait_ms_per_completed_voucher": 119.782,
+      "edge_counters": {
+        "direct_proxy_total": 0,
+        "errors_total": 0,
+        "fallback_proxy_total": 47,
+        "handled_fastpath_total": 1160,
+        "requests_total": 1207,
+        "scheduler_ticks_total": 10
+      },
+      "edge_fallback_reasons": {
+        "transfer_adjustment_account_order": 46,
+        "unknown_edge_case": 1
+      },
+      "dominant_lock_groups": [
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+          34
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabKhitmee Idempotency Log` idempotency_key X 'cashier@seasonal.invalid:transfer:K6S-ce462e02da-baseline-transfer-m0-s0'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB96BB8A0B1878, 'e2bb31d29c'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB96BB9B060CF8, '69dc8e3d5f'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00640'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB96BBAA0D6DDA, '3a15913056'",
+          2
+        ]
+      ],
+      "minute_breakdown": [
+        {
+          "completed_for_minute": 64,
+          "minute": 0,
+          "sale10_duration_ms": {
+            "max": 1516.0,
+            "mean": 203.026,
+            "n": 38,
+            "p50": 74.0,
+            "p95": 1386.0
+          },
+          "started": 64
+        },
+        {
+          "completed_for_minute": 73,
+          "minute": 1,
+          "sale10_duration_ms": {
+            "max": 1426.0,
+            "mean": 258.837,
+            "n": 43,
+            "p50": 77.0,
+            "p95": 1104.0
+          },
+          "started": 73
+        },
+        {
+          "completed_for_minute": 71,
+          "minute": 2,
+          "sale10_duration_ms": {
+            "max": 1047.0,
+            "mean": 213.545,
+            "n": 44,
+            "p50": 77.0,
+            "p95": 926.0
+          },
+          "started": 71
+        },
+        {
+          "completed_for_minute": 66,
+          "minute": 3,
+          "sale10_duration_ms": {
+            "max": 587.0,
+            "mean": 131.289,
+            "n": 38,
+            "p50": 72.0,
+            "p95": 568.0
+          },
+          "started": 66
+        },
+        {
+          "completed_for_minute": 73,
+          "minute": 4,
+          "sale10_duration_ms": {
+            "max": 1687.0,
+            "mean": 214.977,
+            "n": 44,
+            "p50": 72.5,
+            "p95": 1036.0
+          },
+          "started": 73
+        },
+        {
+          "completed_for_minute": 71,
+          "minute": 5,
+          "sale10_duration_ms": {
+            "max": 1534.0,
+            "mean": 254.386,
+            "n": 44,
+            "p50": 77.0,
+            "p95": 1512.0
+          },
+          "started": 71
+        },
+        {
+          "completed_for_minute": 65,
+          "minute": 6,
+          "sale10_duration_ms": {
+            "max": 1158.0,
+            "mean": 212.737,
+            "n": 38,
+            "p50": 77.0,
+            "p95": 1124.0
+          },
+          "started": 65
+        },
+        {
+          "completed_for_minute": 72,
+          "minute": 7,
+          "sale10_duration_ms": {
+            "max": 1136.0,
+            "mean": 144.442,
+            "n": 43,
+            "p50": 75.0,
+            "p95": 833.0
+          },
+          "started": 72
+        },
+        {
+          "completed_for_minute": 72,
+          "minute": 8,
+          "sale10_duration_ms": {
+            "max": 971.0,
+            "mean": 125.114,
+            "n": 44,
+            "p50": 77.0,
+            "p95": 198.0
+          },
+          "started": 72
+        },
+        {
+          "completed_for_minute": 73,
+          "minute": 9,
+          "sale10_duration_ms": {
+            "max": 1171.0,
+            "mean": 115.659,
+            "n": 44,
+            "p50": 75.5,
+            "p95": 240.0
+          },
+          "started": 73
+        },
+        {
+          "completed_for_minute": 7,
+          "minute": 11,
+          "sale10_duration_ms": {
+            "max": 136.0,
+            "mean": 111.333,
+            "n": 6,
+            "p50": 112.0,
+            "p95": 136.0
+          },
+          "started": 7
+        }
+      ],
+      "primary_gate_result": {
+        "sale10_p95_le_1500": true,
+        "search_p95_lt_300": true,
+        "zero_dropped_iterations": true,
+        "zero_rejected_or_unknown": true,
+        "completed_equals_started": true,
+        "result": "pass"
+      },
+      "notes": "clean reset ten-minute sustained run; independent verifier confirmed every voucher exactly once, including all four intentional retry witnesses and two reconciliation completions"
+    },
+    {
+      "run_id": "w2t-final-r85-20261211T062802Z",
+      "target_vouchers_per_minute": 85,
+      "duration_seconds": 600,
+      "started": 459,
+      "completed": 459,
+      "rejected": 0,
+      "unknown": 0,
+      "dropped_iterations": 0,
+      "max_observed_backlog": 13,
+      "sale10_submit_to_confirmation_ms": {
+        "max": 8294.0,
+        "mean": 891.569,
+        "n": 283,
+        "p50": 124.0,
+        "p95": 4414.0
+      },
+      "sale50_submit_to_confirmation_ms": {
+        "max": 9406.0,
+        "mean": 1732.971,
+        "n": 70,
+        "p50": 731.5,
+        "p95": 8135.0
+      },
+      "sale200_submit_to_confirmation_ms": {
+        "max": 12993.0,
+        "mean": 2701.947,
+        "n": 19,
+        "p50": 1332.0,
+        "p95": 12993.0
+      },
+      "transfer50_submit_to_confirmation_ms": {
+        "max": 21096.0,
+        "mean": 4838.558,
+        "n": 43,
+        "p50": 2753.0,
+        "p95": 16654.0
+      },
+      "purchase_receipt50_submit_to_confirmation_ms": {
+        "max": 23372.0,
+        "mean": 6055.773,
+        "n": 22,
+        "p50": 2639.5,
+        "p95": 19579.0
+      },
+      "purchase_invoice50_submit_to_confirmation_ms": {
+        "max": 14295.0,
+        "mean": 4331.864,
+        "n": 22,
+        "p50": 3007.0,
+        "p95": 10283.0
+      },
+      "search_ms": {
+        "max": 1828.0,
+        "mean": 71.97,
+        "n": 367,
+        "p50": 56.0,
+        "p95": 71.0
+      },
+      "avg_cpu_cores": {
+        "total": 0.6658,
+        "backend": 0.3426,
+        "db": 0.301,
+        "edge": 0.0056
+      },
+      "memory_peak_mib": {
+        "backend": 183.203,
+        "db": 334.395,
+        "edge": 27.504,
+        "redis_cache": 32.867
+      },
+      "host_cpu_share": {
+        "idle": 0.82092,
+        "iowait": 0.0408,
+        "irq": 0.0,
+        "nice": 0.00242,
+        "softirq": 0.03238,
+        "steal": 0.0,
+        "system": 0.03434,
+        "user": 0.06914
+      },
+      "db_counters": {
+        "Queries": 231408.0,
+        "Com_commit": 463.0,
+        "Innodb_row_lock_time": 427200.0,
+        "Innodb_row_lock_waits": 311.0,
+        "Innodb_data_fsyncs": 3858.0,
+        "Innodb_log_writes": 890.0
+      },
+      "row_lock_wait_ms_per_wall_second": 1326.852,
+      "row_lock_wait_ms_per_completed_voucher": 930.719,
+      "edge_counters": {
+        "direct_proxy_total": 0,
+        "errors_total": 0,
+        "fallback_proxy_total": 41,
+        "handled_fastpath_total": 749,
+        "requests_total": 790,
+        "scheduler_ticks_total": 5
+      },
+      "edge_fallback_reasons": {
+        "transfer_adjustment_account_order": 27,
+        "unknown_edge_case": 14
+      },
+      "dominant_lock_groups": [
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+          95
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+          17
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'MAT-PRE-2026-'",
+          8
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+          4
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00010'",
+          4
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB96BE9B0A0034, 'faf21b7b96'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00024'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00487'",
+          2
+        ]
+      ],
+      "minute_breakdown": [
+        {
+          "completed_for_minute": 78,
+          "minute": 0,
+          "sale10_duration_ms": {
+            "max": 2382.0,
+            "mean": 439.87,
+            "n": 46,
+            "p50": 87.0,
+            "p95": 2186.0
+          },
+          "started": 78
+        },
+        {
+          "completed_for_minute": 86,
+          "minute": 1,
+          "sale10_duration_ms": {
+            "max": 4943.0,
+            "mean": 1159.423,
+            "n": 52,
+            "p50": 712.5,
+            "p95": 4089.0
+          },
+          "started": 86
+        },
+        {
+          "completed_for_minute": 87,
+          "minute": 2,
+          "sale10_duration_ms": {
+            "max": 6278.0,
+            "mean": 1127.412,
+            "n": 51,
+            "p50": 129.0,
+            "p95": 5858.0
+          },
+          "started": 87
+        },
+        {
+          "completed_for_minute": 86,
+          "minute": 3,
+          "sale10_duration_ms": {
+            "max": 8294.0,
+            "mean": 1268.538,
+            "n": 52,
+            "p50": 559.5,
+            "p95": 4994.0
+          },
+          "started": 86
+        },
+        {
+          "completed_for_minute": 86,
+          "minute": 4,
+          "sale10_duration_ms": {
+            "max": 5911.0,
+            "mean": 850.717,
+            "n": 53,
+            "p50": 87.0,
+            "p95": 4824.0
+          },
+          "started": 86
+        },
+        {
+          "completed_for_minute": 36,
+          "minute": 5,
+          "sale10_duration_ms": {
+            "max": 290.0,
+            "mean": 111.724,
+            "n": 29,
+            "p50": 81.0,
+            "p95": 285.0
+          },
+          "started": 36
+        }
+      ],
+      "primary_gate_result": {
+        "sale10_p95_le_1500": false,
+        "search_p95_lt_300": true,
+        "zero_dropped_iterations": true,
+        "zero_rejected_or_unknown": true,
+        "result": "fail"
+      },
+      "notes": "intentionally aborted at 5m27s after the small-sale gate became mathematically unrecoverable: 58 of 283 observed small sales already exceeded 1500 ms, while a complete 10-minute r85 run would have only about 510 small sales and therefore at most 25 tail samples outside the p95"
+    }
+  ],
+  "preliminary_attribution": {
+    "cpu_is_not_first_saturating": "at 125/min total cgroup CPU averaged 0.7204 of 2 cores (36.0%); backend 0.3812, MariaDB 0.3158, Edge 0.0062. Host CPU was 84.8% idle with 0% steal. No container throttling, OOM or restart was observed.",
+    "row_lock_scaling": "InnoDB row-lock waiting rose superlinearly from 15.9 ms/wall-second at 50/min and 116.6 ms/wall-second at 70/min to 1148.0 ms/wall-second at 125/min. Per completed voucher this is about 18 ms, 96 ms and 549 ms respectively. Innodb_row_lock_time is milliseconds; the r125 run accumulated 138.322 lock-wait seconds in a 120.5 s measurement across 162 waits (mean about 854 ms/wait).",
+    "dominant_lock": "sampled InnoDB lock groups are dominated by exclusive tabItem PRIMARY lock KM-00001: 45 weighted samples at 125/min versus at most 2 samples for any other group. Waiting statements include the Rust batched Item snapshot/lock SELECT (SELECT 1 AS __rs ...) and Python stock posting paths. Blockers are long-lived voucher transactions rather than a CPU-bound MariaDB thread.",
+    "mechanism": "Legacy locking takes exclusive Item locks for ordinary counter sales. The hot-contention part of the workload deliberately sells the same item at all six shops, so independent cashiers serialize behind one another and behind longer Python fallback/purchase transactions even though aggregate CPU is low. This is lock serialization, not admission loss: drops/rejections/unknown outcomes were zero.",
+    "python_fallback_share": "at 125/min Edge handled 203 sales and 202 searches directly, but 27 transfers fell back to the Python oracle (22 transfer_adjustment_account_order and 5 unknown_edge_case); purchases always use the Python oracle. Backend used 0.381 cores despite serving the minority write share because Python vouchers hold multi-second transactions and contend for the same hot Items.",
+    "commit_fsync_not_primary": "durability remained innodb_flush_log_at_trx_commit=1. At 125/min there were 2074 data fsyncs and 459 log writes over 120.5 s, while IO pressure full avg60 was about 0.60% and host iowait 0.408%; there is no evidence that commit fsync is the first limiter.",
+    "pools_and_admission_not_primary": "no request was rejected by nginx or Edge admission, database connections stayed within max_connections=18, Edge CPU was under 0.01 core, and search p95 stayed about 62 ms even at 125/min."
+  },
+  "materiality_projection": {
+    "threshold": "the component changed must account for at least 15% of the objective metric or project at least a 10% throughput improvement",
+    "projection": "a combined lock-architecture change is projected to move the knee from below 85/min to at least 100/min (>17% improvement): (1) use ADR-0003 shared Item/Bin locking for ordinary Rust sales to remove the Rust-on-Rust Item serialization measured at ~125 s of observed r85 wait occupancy, and (2) serialize or shorten Python oracle stock-writing critical sections so one long fallback/purchase transaction cannot hold broad exclusive Item/series locks while another Python writer validates. The projection is evidence-based but not yet proven; ADR-0003 alone is not expected to remove Rust waits behind exclusive Python writers (~148 s observed)."
+  },
+  "artifacts": {
+    "copied_analysis_dir": "docs/verification/wave2-cashier-throughput/",
+    "raw_private_run_dir": "/srv/khitmee-w2-throughput/runs/",
+    "k6_results_dir": "perf-suite/results/",
+    "high_frequency_lockprobe_analysis": [
+      "docs/verification/wave2-cashier-throughput/w2t-final-r100-lockprobe-analysis.json",
+      "docs/verification/wave2-cashier-throughput/w2t-final-r85-lockprobe-analysis.json"
+    ],
+    "effective_cgroup_limits": "docs/verification/wave2-cashier-throughput/effective-cgroup-limits.json"
+  },
+  "limitations": [
+    "preliminary receipt written while the clean reset ten-minute 100/min run is still in progress",
+    "the 50/min probe followed the 70/min probe without an intervening pristine reset; treat it as supporting evidence only",
+    "two-minute probes identify latency/lock saturation but do not qualify sustained throughput",
+    "performance_schema is disabled in the radical memory profile, so lock attribution uses InnoDB status/lock tables, statement snapshots, counters and engine metrics rather than wait-event histograms",
+    "the r100 high-frequency lock probe started after the run began, so it explains mechanism but is not a complete-run wait histogram"
+  ],
+  "effective_cgroup_limits": {
+    "artifact": "docs/verification/wave2-cashier-throughput/effective-cgroup-limits.json",
+    "slice_cpu_max": "200000 100000 (exactly 2 CPUs per 100 ms period)",
+    "slice_memory_max": "2147483648 bytes (exactly 2 GiB)",
+    "systemd": "CPUQuotaPerSecUSec=2s; MemoryMax=2147483648",
+    "container_cgroup_parent": "khitmeew2throughput.slice verified for all six runtime containers; container processes are in child scopes below that slice",
+    "container_memory_limits_bytes": {
+      "db": 402653184,
+      "backend": 268435456,
+      "edge": 134217728,
+      "redis_cache": 41943040,
+      "redis_queue": 25165824,
+      "frontend": 16777216
+    },
+    "note": "The shared khitmee-perf backend was not used. The private backend is the radical 256 MiB container with one Gunicorn worker and two gthreads."
+  },
+  "sustained_r100_result": {
+    "result": "100/min is not sustained by the baseline legacy-lock topology in the ten-minute clean-reset measurement",
+    "evidence": "small-sale submit-to-confirmation p95 3129 ms (n=603, p50 112 ms, max 13250 ms), four dropped k6 iterations, two minute-9 terminal HTTP-417 voucher rejections after retries, and max observed backlog 19. Search p95 remained 71 ms and there were no OOMs, restarts or cgroup throttles.",
+    "minute_pattern": "minute-level small-sale p95 oscillated with lock convoys: 1166, 2385, 11309, 1754, 3297, 2468, 1402, 1585, 595 and 2496 ms for minutes 0..9. This is not a monotonic memory/CPU leak; it is stochastic lock queueing around long writers.",
+    "cpu_headroom": "total cgroup CPU averaged 0.6751 of 2 cores (33.8%); host CPU was 80.6% idle with 0% steal. Backend used 0.3358 cores, MariaDB 0.3155 and Edge 0.0068.",
+    "lock_evidence": "InnoDB accumulated 662.703 row-lock wait seconds over about 600 measured seconds (1104 ms per wall-second; 661 ms per completed voucher) across 531 waits. Sparse 2 s lock snapshots were dominated by tabItem PRIMARY X KM-00001 (158 weighted samples), followed by ACC-SINV series (20).",
+    "high_frequency_lockprobe": "A 0.2 s information_schema lock-wait probe during minutes roughly 7.5..10 captured 268 wait rows in 1127 polls. Rust Edge waiters blocked by the Python backend accounted for 107 samples on tabItem PRIMARY X (about 21.4 s of observed wait occupancy), 38 on the Stock Ledger Entry creation gap (7.6 s), and 29 on ACC-SINV (5.8 s). Rust-on-Rust Item waits were 29 samples (5.8 s); Python-on-Python Item and MAT-STE series waits were present but smaller (11 and 8 samples). See w2t-final-r100-lockprobe-analysis.json.",
+    "interpretation": "the first saturating resource is transactional lock serialization, especially exclusive hot Item rows and secondarily series/SLE insertion ordering. The dominant blockers are long Python oracle voucher transactions (fallback transfers/sales and purchase receipts/invoices), not CPU, memory, nginx admission, connection count, commit fsync or host steal."
+  },
+  "sustained_r70_result": {
+    "result": "70/min is sustained by the baseline legacy-lock topology for the required ten measured minutes under the task-defined primary gates",
+    "evidence": "707 scheduled vouchers started and 707 completed; independent direct-MariaDB verification found every sale, transfer, purchase receipt and purchase invoice exactly once with zero duplicates, missing rows, rejections or unknown outcomes. There were zero dropped iterations, zero OOMs/restarts/throttling, max observed backlog 8, small-sale submit-to-confirmation p95 987 ms (n=426, p50 75 ms), and search p95 60 ms.",
+    "resource_use": "total cgroup CPU averaged 0.4494 of 2 cores (22.5%); backend 0.1932, MariaDB 0.2420, Edge 0.0039. Memory peaks were far below the cgroup envelope: backend 162.9 MiB, MariaDB 305.8 MiB, Edge 28.1 MiB.",
+    "lock_evidence": "even at the passing rate, InnoDB accumulated 84.686 row-lock wait seconds over about 600 s (141 ms/wall-second; 120 ms per completed voucher) across 169 waits. The same hot Item series appear, but the lower arrival rate leaves enough slack for the convoys to drain."
+  },
+  "knee_bracket": {
+    "highest_cleanly_passing_step_vouchers_per_minute": 70,
+    "first_failing_step_vouchers_per_minute": 85,
+    "failing_sustained_step_vouchers_per_minute": 100,
+    "two_minute_125_probe": "fails small-sale latency at 2201 ms with 1148 ms row-lock waiting per wall-second despite only 0.7204/2 CPU cores",
+    "statement": "the measured sustained-throughput knee is in the open interval (70, 85) vouchers/min for the stated seasonal workload. 70/min passes the ten-minute primary gates; 85/min fails them severely enough that the run was stopped early once the failure was mathematically certain."
+  },
+  "final_attribution": {
+    "first_saturating_resource": "transactional row-lock serialization, dominated by exclusive tabItem PRIMARY locks on hot seasonal items",
+    "scaling_evidence": {
+      "70_per_min": "passes; 84.686 lock-wait seconds over ~600 s = 141 ms/wall-second; CPU 0.4494/2 cores; small-sale p95 987 ms",
+      "85_per_min": "fails; 427.200 lock-wait seconds over 322 s = 1327 ms/wall-second; CPU 0.6658/2 cores; small-sale p95 4414 ms",
+      "100_per_min": "fails; 662.703 lock-wait seconds over ~600 s = 1104 ms/wall-second; CPU 0.6751/2 cores; small-sale p95 3129 ms",
+      "125_two_min_probe": "fails; 138.322 lock-wait seconds over 120.5 s = 1148 ms/wall-second; CPU 0.7204/2 cores; small-sale p95 2201 ms"
+    },
+    "lock_identity_evidence": "sparse two-second samples in the ten-minute r100 run were dominated by tabItem PRIMARY X KM-00001 (158 weighted samples; next ACC-SINV series 20). High-frequency 0.2 s probes confirm the mechanism: in the partial r85 failure, 1907 wait rows were observed in 1791 polls. Rust Edge waiting on Python backend Item X locks accounted for 741 samples (~148.2 s of observed wait occupancy); Rust-on-Rust Item X waits another 625 samples (~125.0 s). Python waiting behind Rust Item locks was 132 samples and Python-on-Python Item waits 99 samples. Series and Stock Ledger Entry creation/gap waits were secondary but nonzero.",
+    "causal_interpretation": "the workload deliberately concentrates many baskets on low-numbered hot items and includes a six-shop shared-item contention burst. Legacy locking takes exclusive Item locks for ordinary Rust sales and for Python oracle vouchers. Long Python fallback/purchase transactions then block Rust cashiers, while concurrent Rust sales also serialize behind one another. CPU plateaus around 0.66-0.72 of 2 cores as offered rate rises because requests wait on locks instead of consuming processor time.",
+    "python_fallback_role": "purchases always use the Python oracle and many transfers fall back there (transfer_adjustment_account_order is the dominant reason). At r85 Edge proxy counters recorded 27 ordered-transfer fallbacks and 14 conservative unknown-edge-case fallbacks in only 5m27s. These Python writes are a minority of vouchers but are the long blockers in the dominant Rust-waiting-on-Python lock class.",
+    "ruled_out_as_first_limiter": {
+      "cpu": "no run exceeded 0.72 average cores of the 2-core cgroup; host steal was 0%; host idle remained about 80-85%",
+      "memory": "slice memory.peak was 780529664 bytes (about 744 MiB) against 2147483648 bytes; no container OOM or restart; backend peak stayed below 211.4 MiB of its 256 MiB radical limit",
+      "cgroup_throttle": "slice cpu.stat showed only 2 throttled periods and 131412 usec total throttled time across the experiment lifetime, negligible compared with multi-second lock waits",
+      "admission": "zero nginx/Edge target-rate rejections in passing and failing runs; dropped iterations were zero at r70/r85 and four at the saturated r100 run",
+      "search_and_edge": "search p95 stayed 60-71 ms and Edge CPU stayed below 0.007 core even when voucher latency failed",
+      "commit_fsync": "durability stayed innodb_flush_log_at_trx_commit=1. Fsync counts rose with commit count, but host iowait and IO pressure remained low relative to the multi-second lock convoys; there is no evidence fsync is the first limiter",
+      "connection_pool": "MariaDB stayed within max_connections=18 and no pool exhaustion signature appeared"
+    }
+  },
+  "phase1_decision": {
+    "materiality_threshold_met": true,
+    "implementation_started": false,
+    "reason": "the final coordinated lock window was consumed completing the knee measurement. Phase 2 requires a new private-stack load window for a candidate build, parity sections, and paired ABBA sustained runs.",
+    "requested_next_window": "request one 60-90 minute heavy-lock window to test the combined ADR-0003/Python-write-admission candidate at 85 and 100 vouchers/min, followed by parity and ABBA qualification if the probe passes"
+  }
+}

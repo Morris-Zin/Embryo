@@ -1,0 +1,54 @@
+{
+  "background_posting": {
+    "defects": [],
+    "rows": []
+  },
+  "by_type": {
+    "purchase_invoice": {
+      "confirmed": 60,
+      "duplicates": 0,
+      "found": 60,
+      "missing": 0,
+      "started": 60,
+      "unknown": 0
+    },
+    "purchase_receipt": {
+      "confirmed": 60,
+      "duplicates": 0,
+      "found": 60,
+      "missing": 0,
+      "started": 60,
+      "unknown": 0
+    },
+    "sale": {
+      "confirmed": 961,
+      "duplicates": 0,
+      "found": 961,
+      "missing": 0,
+      "started": 961,
+      "unknown": 0
+    },
+    "transfer": {
+      "confirmed": 120,
+      "duplicates": 0,
+      "found": 120,
+      "missing": 0,
+      "started": 120,
+      "unknown": 0
+    }
+  },
+  "completed": 1201,
+  "defects": [],
+  "k6_log_sha256": "3cbf53048e63c3029ed5d77fb849c987c46a826da9f7ffa8fec9ea10b8e2662d",
+  "lost_ack_observed": 4,
+  "passed": true,
+  "reconciled_completed": 2,
+  "rejected": 0,
+  "retried_completed": 4,
+  "run_id": "w4t-screen2-r120-20261213T043148Z",
+  "run_prefix": "K6S-52ae901df8-",
+  "started": 1201,
+  "unknown": 0,
+  "verifier": "independent-direct-mariadb-readonly",
+  "warnings": []
+}

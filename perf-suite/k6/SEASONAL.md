@@ -120,18 +120,21 @@ harness and candidate commit IDs.
 
 ```json
 {
-  "schema_version": "seasonal-steady-series-plan-v1",
+  "schema_version": "seasonal-steady-series-plan-v2",
   "harness_commit": "<approved harness commit>",
   "candidate_commit_sha": "<exact candidate commit>",
   "seed_manifest_sha256": "<original workload seed manifest SHA-256>",
   "fixture_manifest_sha256": "<original cold-volume companion SHA-256>",
+  "workload_seed": "<shared explicit SEASONAL_SEED for every slot>",
   "rates": [100, 125, 100, 125, 100, 125, 100, 125, 100, 125]
 }
 ```
 
 Use the original pinned cold archive and companion, seed manifest, named
 actors, environment attestation, distinct off-guest k6 daemon, and opening and
-closing stock Oracle commands. In addition to those existing arguments, pass
+closing stock Oracle commands. Set `SEASONAL_SEED` to the plan's exact
+`workload_seed` for every run so paired slots select the same workload while
+keeping distinct run IDs and independent restores. In addition to those existing arguments, pass
 `--steady-rate 100 --series-plan /owner/series/steady-series-plan.json --series-slot 1`
 for the first example slot. Use the rate specified by the plan for each
 remaining slot. The runner reserves each slot once under the existing leases

@@ -17,7 +17,11 @@ _COLLATE = "CAST(%s AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci"
 _SAME_COORDINATE = f"({_COLLATE} <=> {_COLLATE} AND {_COLLATE} <=> {_COLLATE})"
 _SCAN = """
 	SELECT item_code, warehouse, voucher_type, voucher_no, voucher_detail_no,
-		posting_datetime, creation, stock_value, actual_qty
+		CASE WHEN posting_datetime >= '1000-01-01' AND TO_DAYS(posting_datetime) IS NOT NULL
+			THEN CAST(posting_datetime AS BINARY) END,
+		CASE WHEN creation >= '1000-01-01' AND TO_DAYS(creation) IS NOT NULL
+			THEN CAST(creation AS BINARY) END,
+		stock_value, actual_qty
 	FROM `tabStock Ledger Entry` FORCE INDEX (item_code_warehouse_posting_datetime_creation_index)
 	WHERE company = %s AND is_cancelled = 0
 	ORDER BY item_code, warehouse, posting_datetime, creation

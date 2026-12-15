@@ -213,11 +213,17 @@ impl PrintPreviewState {
     }
 
     pub(crate) fn set_boot_print_settings(&mut self, boot: &Value) {
-        // Desk includes this singleton in boot even for users who cannot read
-        // the Print Settings form directly.
         self.boot_print_settings = boot["docs"].as_array()
             .and_then(|docs| docs.iter().find(|doc| doc["doctype"] == ":Print Settings"))
             .cloned();
+    }
+
+    pub(crate) fn take_boot_print_settings(&mut self) -> Option<Value> {
+        self.boot_print_settings.take()
+    }
+
+    pub(crate) fn restore_boot_print_settings(&mut self, settings: Option<Value>) {
+        self.boot_print_settings = settings;
     }
 
     fn apply_site_print_settings(&mut self, settings: Option<&Value>) {
@@ -550,6 +556,39 @@ mod tests {
             "print_uom_after_quantity": 0,
             "print_taxes_with_zero_amount": 0,
         }));
+    }
+
+    #[test]
+    fn open_print_preview_preserves_boot_print_settings_for_item_option_defaults() {
+        let mut controller = crate::frappe_views::FrappeViewsController::new(
+            "Sales Invoice",
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+        );
+        controller.print_preview.set_boot_print_settings(&json!({
+            "docs": [{
+                "doctype": ":Print Settings",
+                "name": "Print Settings",
+                "compact_item_print": 1,
+                "print_uom_after_quantity": 1,
+                "print_taxes_with_zero_amount": 0,
+            }]
+        }));
+        controller
+            .open_print_preview("Sales Invoice", "SI-1", None)
+            .expect("open print preview");
+        controller.print_preview.apply_site_print_settings(None);
+        assert_eq!(controller.print_preview.compact_items, Some(true));
+        assert_eq!(controller.print_preview.uom_after_quantity, Some(true));
+        assert_eq!(controller.print_preview.show_zero_taxes, Some(false));
+        controller.print_preview.compact_items = Some(false);
+        assert_eq!(
+            controller.print_preview.print_settings(STANDARD),
+            json!({
+                "compact_item_print": 0,
+                "print_uom_after_quantity": 1,
+                "print_taxes_with_zero_amount": 0,
+            })
+        );
     }
 
     #[test]

@@ -16,6 +16,7 @@ const ASSETS = [
   "js/print_bridge.js",
   "js/sales_counter.js",
   "js/stock_transfer.js",
+  "css/invoice.css",
 ];
 const WAREHOUSES = [
   { name: "Shop 1 - Fixture", warehouse_name: "Shop 1", company: "Counter Fixture" },
@@ -49,21 +50,25 @@ function jsonResponse(message) {
 }
 
 async function loadCounterFiles(appRoot) {
-  const assets = new Map(await Promise.all(ASSETS.map(async (name) => {
+  const templates = await Promise.all(["khitmee_sales", "khitmee_transfer"].map(async (name) => {
+    const template = await readFile(path.join(appRoot, "www", `${name}.html`), "utf8");
+    return [name, template];
+  }));
+  const files = ASSETS.filter((asset) => templates.some(([, template]) => template.includes(ASSET_PREFIX + asset)));
+  const assets = new Map(await Promise.all(files.map(async (name) => {
     const body = await readFile(path.join(appRoot, "public", name));
     const digest = createHash("sha256").update(body).digest("hex");
     const version = String(parseInt(digest.slice(0, 12), 16));
     const type = name.endsWith(".css") ? "text/css" : "application/javascript";
     return [name, { version, payload: response(body, type, "public, max-age=86400") }];
   })));
-  const pages = new Map(await Promise.all(["khitmee_sales", "khitmee_transfer"].map(async (name) => {
-    const template = await readFile(path.join(appRoot, "www", `${name}.html`), "utf8");
+  const pages = new Map(templates.map(([name, template]) => {
     const html = template
       .replaceAll(/{{\s*asset_versions\["([^"]+)"\]\s*}}/g, (_, asset) => assets.get(asset).version)
       .replaceAll(/{{\s*csrf_token\s*}}/g, "counter-fixture");
     if (/{[{%#]/.test(html)) throw new Error(`Unsupported template expression in ${name}.html`);
     return [`/${name}`, response(html, "text/html; charset=utf-8")];
-  })));
+  }));
   const digest = createHash("sha256");
   for (const [name, asset] of assets) {
     digest.update(name);
@@ -137,6 +142,7 @@ export async function startCounterFixture({ appRoot = DEFAULT_APP_ROOT, itemCoun
       customer_name: `Khit Customer ${number}`,
       customer_group: "Retail",
       territory: "Fixture",
+      default_currency: "MMK",
     };
   }).sort((left, right) => left.customer_name.localeCompare(right.customer_name, "en"));
   const firstPage = customerPage(customers);
@@ -154,6 +160,21 @@ export async function startCounterFixture({ appRoot = DEFAULT_APP_ROOT, itemCoun
     cashier_user: "Fixture Cashier",
     background_sales_enabled: false,
     default_price_list: PRICE_LIST,
+    sale_terms: {
+      rounding_method: "Banker's Rounding (legacy)",
+      rounded_total_enabled: false,
+      default_currency: "MMK",
+      company_currencies: { "Counter Fixture": "MMK" },
+      currencies: {
+        MMK: {
+          rate_precision: 2,
+          amount_precision: 2,
+          total_precision: 2,
+          rounded_total_precision: 2,
+          smallest_currency_fraction_value: null,
+        },
+      },
+    },
     customers: firstPage.customers,
     customers_next_start: firstPage.next_start,
     customers_have_more: firstPage.has_more,

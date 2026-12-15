@@ -27,6 +27,7 @@ SEED_CONTENT = b'{"offline_native_fixture":true}\n'
 SEED_SHA256 = sha256(SEED_CONTENT).hexdigest()
 COMPANION_CONTENT = b'{"offline_cold_companion":true}\n'
 COMPANION_SHA256 = sha256(COMPANION_CONTENT).hexdigest()
+WORKLOAD_SEED = 'planned-shared-workload-seed'
 
 
 def write(path, value):
@@ -112,6 +113,7 @@ def make_arm(root, slot, rate, *, reused_db=None):
 
     prefix = f'K6S-{run_id}-'
     config = {'run_id': run_id, 'run_prefix': prefix, 'profile': 'acceptance', 'managers_enabled': True,
+              'seed': WORKLOAD_SEED, 'workload_seed': WORKLOAD_SEED,
               'export_enabled': True, 'steady_target_rate': rate, 'total_duration_seconds': 3600,
               'simulated_rtt_ms': 50,
               'regular_vouchers_per_minute': {100: 88, 125: 110}[rate], 'background_sale_min_lines': 0,
@@ -179,6 +181,23 @@ def make_arm(root, slot, rate, *, reused_db=None):
     return seal(artifact, slot, base + series.HOUR_NS + 3)
 
 
+def rewrite_effective_workload_seed(artifact, workload_seed):
+    log = artifact / 'k6.log'
+    marker = 'KHITMEE_SEASONAL_EVENT '
+    lines = []
+    for line in log.read_text(encoding='utf-8').splitlines():
+        if not line.startswith(marker):
+            raise AssertionError('unexpected k6 event line')
+        event = json.loads(line[len(marker):])
+        if event.get('event') == 'config':
+            event['config']['workload_seed'] = workload_seed
+        lines.append(marker + json.dumps(event))
+    log.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    digest = series.hash_file(log)
+    update(artifact / 'attribution/attribution-summary.json', k6_log_sha256=digest)
+    update(artifact / 'seasonal-verification.json', k6_log_sha256=digest)
+
+
 def seal(artifact, slot, closed_ns):
     path = artifact / 'steady-run-closure.json'
     write(path, {'schema_version': series.RUN_SCHEMA, 'run_id': artifact.name,
@@ -199,7 +218,8 @@ class SeriesReceiptTests(unittest.TestCase):
         cls.companion.write_bytes(COMPANION_CONTENT)
         write(cls.planfile, {'schema_version': series.PLAN_SCHEMA, 'harness_commit': SOURCE['commit'],
                              'candidate_commit_sha': CANDIDATE, 'rates': RATES,
-                             'seed_manifest_sha256': SEED_SHA256, 'fixture_manifest_sha256': COMPANION_SHA256})
+                             'seed_manifest_sha256': SEED_SHA256, 'fixture_manifest_sha256': COMPANION_SHA256,
+                             'workload_seed': WORKLOAD_SEED})
         cls.entries = [make_arm(cls.root, slot, rate) for slot, rate in enumerate(RATES, 1)]
         cls.manifest = cls.root / 'manifest.json'
 
@@ -219,6 +239,22 @@ class SeriesReceiptTests(unittest.TestCase):
         self.assertTrue(result['steady_series_passed'])
         self.assertFalse(result['full_campaign_qualified'])
         self.assertEqual(result['counts_by_rate'], {100: 5, 125: 5})
+
+    def test_rejects_unplanned_effective_workload_seed_when_resealed(self):
+        entry = self.entries[0]
+        artifact = self.root / entry['run_id']
+        paths = [artifact / name for name in (
+            'k6.log', 'attribution/attribution-summary.json', 'seasonal-verification.json', 'steady-run-closure.json')]
+        original = [path.read_bytes() for path in paths]
+        try:
+            rewrite_effective_workload_seed(artifact, WORKLOAD_SEED + '-changed')
+            changed = seal(artifact, entry['slot'], read(paths[-1])['closed_ns'])
+            self.write_manifest([changed, *self.entries[1:]])
+            with self.assertRaisesRegex(ValueError, 'planned workload seed'):
+                self.replay()
+        finally:
+            for path, data in zip(paths, original, strict=True):
+                path.write_bytes(data)
 
     def test_rejects_missing_relabelled_and_duplicate_slots_before_any_workload_replay(self):
         cases = ((self.entries[:-1], 'exactly ten'), (self.entries[:-1] + self.entries[:1], 'repeats a run'),
@@ -470,7 +506,7 @@ class ReservationDurabilityTests(unittest.TestCase):
         write(root / series.PLAN_FILE, {
             'schema_version': series.PLAN_SCHEMA, 'harness_commit': SOURCE['commit'],
             'candidate_commit_sha': CANDIDATE, 'rates': RATES, 'seed_manifest_sha256': SEED_SHA256,
-            'fixture_manifest_sha256': COMPANION_SHA256,
+            'fixture_manifest_sha256': COMPANION_SHA256, 'workload_seed': WORKLOAD_SEED,
         })
         reservation = root / 'steady-series-reservations/01.json'
         calls = [reservation, reservation.parent, root, artifact / 'series-inputs.json', artifact]

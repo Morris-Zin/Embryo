@@ -90,7 +90,9 @@ class GenerationTests(unittest.TestCase):
         sample["children"][0]["tag"] = "label"
         specs = {theme: {"components": {"data": {"default": {"structure": sample}}}} for theme in THEMES}
         source, _, _ = structure_components(specs, ("data",), ())
-        self.assertIn('text: root.label != "" ? root.label : "Hello";', source)
+        self.assertIn("text: root.label;", source)
+        self.assertIn('visible: root.label != "";', source)
+        self.assertNotIn('"Hello";', source)
         self.assertIn('accessible-label: accessible-name != "" ? accessible-name : label;', source)
         self.assertIn("label: root.label;", source)
         self.assertIn("accessible-name: root.accessible-name;", source)
@@ -105,12 +107,59 @@ class GenerationTests(unittest.TestCase):
         source, assets, kinds = structure_components(specs, (), ("page-head",))
         self.assertEqual(kinds, ("page-head",))
         self.assertIn("HorizontalLayout {", source)
-        self.assertIn('text: "Hello";', source)
+        self.assertIn("text: root.text;", source)
         self.assertIn('kind == "page-head"', source)
         self.assertIn("root.dark ?", source)
         self.assertIn('@image-url("oracle-icons/icon-', source)
         self.assertEqual(len(assets), 1)
         self.assertIn("<svg", next(iter(assets.values())))
+
+    @staticmethod
+    def input_field_sample():
+        base = structural_sample()
+        base["rect"] = [0, 0, 420, 55]
+        base["children"] = [
+            {
+                "tag": "label", "className": "control-label", "rect": [0, 0, 97, 21],
+                "box": {**structural_box(), "border": [[0, "none", "#00000000"]] * 4},
+                "text": "Scan Barcode", "textRect": [0, 0, 97, 21], "icon": None, "children": [],
+            },
+            {
+                "tag": "div", "className": "control-input-wrapper", "rect": [0, 27, 420, 28],
+                "box": {**structural_box(), "border": [[0, "none", "#00000000"]] * 4},
+                "text": "", "textRect": None, "icon": None,
+                "children": [
+                    {
+                        "tag": "input", "className": "input-with-feedback form-control", "rect": [0, 27, 420, 28],
+                        "box": {**structural_box(), "border": [[0, "none", "#00000000"]] * 4},
+                        "text": "", "textRect": None, "icon": None, "children": [],
+                    },
+                ],
+            },
+        ]
+        return base
+
+    def test_structural_display_content_binds_public_text_property(self):
+        specs = {theme: {"components": {"read-only": {"default": {"structure": structural_sample()}}}}
+                 for theme in THEMES}
+        source, _, _ = structure_components(specs, ("read-only",), ())
+        self.assertIn("text: root.text;", source)
+        self.assertNotIn('text: "Hello";', source)
+
+    def test_structural_input_shifts_up_when_caller_label_is_empty(self):
+        specs = {theme: {"components": {"data": {"default": {"structure": self.input_field_sample()}}}}
+                 for theme in THEMES}
+        source, _, _ = structure_components(specs, ("data",), ())
+        self.assertIn('root.label == "" ? 0px', source)
+        self.assertIn("text: root.label;", source)
+
+    def test_structural_children_scale_with_the_containing_surface(self):
+        specs = {theme: {"components": {"data": {"default": {"structure": self.input_field_sample()}}}}
+                 for theme in THEMES}
+        source, _, _ = structure_components(specs, ("data",), ())
+        self.assertIn("width: parent.width;", source)
+        self.assertIn("parent.width *", source)
+        self.assertNotIn("width: 420px;", source)
 
     def test_inventory_includes_every_theme_and_preview_component(self):
         source = preview_source()
@@ -159,6 +208,12 @@ class GenerationTests(unittest.TestCase):
         row = style(sample, tokens, "sidebar-item")
         self.assertEqual(chrome_state(row, "sidebar-item", "default", tokens, True)["fill"], "#00000000")
         self.assertEqual(chrome_state(row, "sidebar-item", "checked", tokens, False)["fill"], row["fill"])
+
+    def test_chrome_surface_can_suppress_sampled_decorations(self):
+        chrome = (GENERATED / "desk_chrome.slint").read_text(encoding="utf-8")
+        self.assertIn("in property <bool> show-decorations: true;", chrome)
+        self.assertIn('if root.show-decorations && root.kind == "alert-toast" && appearance.icon-count > 0:', chrome)
+        self.assertIn('if root.show-decorations && root.kind == "alert-toast" && appearance.icon-count > 1:', chrome)
 
 
 class SearchTests(unittest.TestCase):

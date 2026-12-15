@@ -1,0 +1,120 @@
+{
+  "classes": {
+    "salex10": {
+      "slow_count": 169,
+      "slow_python_write_overlap_fraction": 0.792899,
+      "slow_threshold_ms": 500,
+      "with_python_write": {
+        "max": 3660.0,
+        "mean": 410.53,
+        "n": 474,
+        "p50": 161.0,
+        "p95": 1497.0
+      },
+      "without_python_write": {
+        "max": 3291.0,
+        "mean": 158.267,
+        "n": 733,
+        "p50": 74.0,
+        "p95": 432.0
+      }
+    },
+    "salex50": {
+      "slow_count": 88,
+      "slow_python_write_overlap_fraction": 0.727273,
+      "slow_threshold_ms": 500,
+      "with_python_write": {
+        "max": 3612.0,
+        "mean": 668.728,
+        "n": 114,
+        "p50": 623.0,
+        "p95": 1943.0
+      },
+      "without_python_write": {
+        "max": 3617.0,
+        "mean": 266.286,
+        "n": 206,
+        "p50": 108.0,
+        "p95": 1251.0
+      }
+    },
+    "search": {
+      "slow_count": 163,
+      "slow_python_write_overlap_fraction": 0.779141,
+      "slow_threshold_ms": 300,
+      "with_python_write": {
+        "max": 3224.0,
+        "mean": 203.575,
+        "n": 703,
+        "p50": 55.0,
+        "p95": 852.0
+      },
+      "without_python_write": {
+        "max": 3077.0,
+        "mean": 101.33,
+        "n": 894,
+        "p50": 55.0,
+        "p95": 161.0
+      }
+    },
+    "transferx50": {
+      "slow_count": 69,
+      "slow_python_write_overlap_fraction": 0.855072,
+      "slow_threshold_ms": 500,
+      "with_python_write": {
+        "max": 2937.0,
+        "mean": 666.074,
+        "n": 121,
+        "p50": 479.0,
+        "p95": 2107.0
+      },
+      "without_python_write": {
+        "max": 2008.0,
+        "mean": 324.087,
+        "n": 80,
+        "p50": 136.0,
+        "p95": 1562.0
+      }
+    }
+  },
+  "purchase_duration_by_overlap": {
+    "purchase_invoice": {
+      "isolated": {
+        "max": 3612.0,
+        "mean": 956.0,
+        "n": 70,
+        "p50": 872.0,
+        "p95": 1712.0
+      },
+      "overlapping": {
+        "max": 2552.0,
+        "mean": 1847.4,
+        "n": 30,
+        "p50": 2168.0,
+        "p95": 2541.0
+      }
+    },
+    "purchase_receipt": {
+      "isolated": {
+        "max": 3056.0,
+        "mean": 1592.507,
+        "n": 67,
+        "p50": 1559.0,
+        "p95": 1851.0
+      },
+      "overlapping": {
+        "max": 5052.0,
+        "mean": 2489.758,
+        "n": 33,
+        "p50": 2076.0,
+        "p95": 4778.0
+      }
+    }
+  },
+  "purchase_write_count": 200,
+  "purchase_write_wall_fraction": 0.448067,
+  "purchase_writes_overlapping_another_purchase": 63,
+  "search_count": 1597,
+  "source_k6_log": "perf-suite/results/w4t-screen4-r200-20261213T060841Z-k6.log",
+  "voucher_completions": 2008
+}

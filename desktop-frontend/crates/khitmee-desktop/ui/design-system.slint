@@ -623,7 +623,7 @@ export component Select inherits FocusScope {
         }
         Text {
             x: root.desk-field ? 8px : Theme.spacing-3;
-            width: parent.width - (root.desk-field ? 36px : Theme.spacing-6);
+            width: parent.width - (root.desk-field ? 16px : Theme.spacing-6);
             height: parent.height;
             text: root.current-value == "" ? root.placeholder-text : root.current-value;
             color: root.current-value == "" || !root.enabled ? Theme.text-subtle : Theme.text;
@@ -632,13 +632,6 @@ export component Select inherits FocusScope {
             font-weight: root.bold ? Theme.font-weight-semibold : Theme.font-weight-regular;
             vertical-alignment: center;
             overflow: elide;
-        }
-        if root.desk-field: Rectangle {
-            x: parent.width - 26px;
-            width: 14px;
-            height: 14px;
-            Image { x: 0px; y: 0px; width: 14px; height: 9px; source: @image-url("icons/chevron-up.svg"); colorize: Theme.text-subtle; }
-            Image { x: 0px; y: 5px; width: 14px; height: 9px; source: @image-url("icons/chevron-down.svg"); colorize: Theme.text-subtle; }
         }
         if !root.desk-field: Image {
             x: parent.width - Theme.spacing-4 - 6px;
@@ -1245,6 +1238,7 @@ export component DeskAlertHost inherits Rectangle {
         for entry in Theme.desk-alerts: DeskAlertToast {
             min-height: max(44px, message.preferred-height + 20px);
             dark: Theme.dark;
+            show-decorations: false;
             fill: Theme.desk-alert-surface;
             outline-width: 0px;
             shadow-color: Theme.shadow;
@@ -1309,6 +1303,7 @@ export component ToastHost inherits Rectangle {
         width: 328px;
         height: 52px;
         dark: Theme.dark;
+        show-decorations: false;
         outline: toast.kind == "success" ? Theme.success-border : (toast.kind == "error" ? Theme.danger-border : Theme.info-border);
         fill: toast.kind == "success" ? Theme.success-soft : (toast.kind == "error" ? Theme.danger-soft : Theme.info-soft);
         accessible-role: groupbox;

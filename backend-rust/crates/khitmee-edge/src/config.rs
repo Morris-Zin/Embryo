@@ -25,13 +25,23 @@ pub struct EdgeConfig {
     pub sites_dir: PathBuf,
     pub db_pool_max: u32,
     pub stock_lock_protocol: StockLockProtocol,
+    pub fastpath_bin_first: bool,
     pub ignore_csrf: bool,
     pub scheduler_enabled: bool,
+    pub scheduler_only: bool,
     pub scheduler_interval_secs: u64,
     pub parity_internal_enabled: bool,
     pub parity_token: Option<String>,
     pub max_body_bytes: usize,
     pub search_only: bool,
+    pub oracle_report_permits: usize,
+    pub oracle_report_queue: usize,
+    pub oracle_report_queue_timeout_secs: u64,
+    pub oracle_stock_write_permits: usize,
+    pub oracle_stock_write_queue: usize,
+    pub oracle_stock_write_queue_timeout_secs: u64,
+    pub stock_coordination_ms: u64,
+    pub oracle_admission_retry_after_secs: u64,
 }
 
 impl EdgeConfig {
@@ -97,12 +107,16 @@ impl EdgeConfig {
             .ok()
             .or_else(|| json_str(&site_cfg, "khitmee_stock_lock_protocol"));
         let stock_lock_protocol = StockLockProtocol::from_config_str(lock_proto_str.as_deref());
+        let fastpath_bin_first = env_bool("KHITMEE_EDGE_FASTPATH_BIN_FIRST")
+            .unwrap_or_else(|| json_truthy(&site_cfg, "khitmee_edge_fastpath_bin_first"));
 
         let ignore_csrf = env_bool("KHITMEE_IGNORE_CSRF")
             .unwrap_or_else(|| json_truthy(&site_cfg, "ignore_csrf") || json_truthy(&common_cfg, "ignore_csrf"));
 
         let search_only = env_bool("KHITMEE_SEARCH_ONLY").unwrap_or(false);
-        let scheduler_enabled = env_bool("KHITMEE_SCHEDULER_ENABLED").unwrap_or(true) && !search_only;
+        let scheduler_only = env_bool("KHITMEE_SCHEDULER_ONLY").unwrap_or(false) && !search_only;
+        let scheduler_enabled =
+            (scheduler_only || env_bool("KHITMEE_SCHEDULER_ENABLED").unwrap_or(true)) && !search_only;
         let scheduler_interval_secs = std::env::var("KHITMEE_SCHEDULER_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -120,6 +134,50 @@ impl EdgeConfig {
             .and_then(|v| v.parse().ok())
             .unwrap_or(16 * 1024 * 1024);
 
+        let oracle_report_permits = std::env::var("KHITMEE_ORACLE_REPORT_PERMITS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1usize)
+            .clamp(1, 8);
+        let oracle_report_queue = std::env::var("KHITMEE_ORACLE_REPORT_QUEUE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3usize)
+            .min(32);
+        let oracle_report_queue_timeout_secs =
+            std::env::var("KHITMEE_ORACLE_REPORT_QUEUE_TIMEOUT_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30u64)
+                .clamp(1, 300);
+        let oracle_stock_write_permits = std::env::var("KHITMEE_ORACLE_STOCK_WRITE_PERMITS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0usize)
+            .min(8);
+        let oracle_stock_write_queue = std::env::var("KHITMEE_ORACLE_STOCK_WRITE_QUEUE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8usize)
+            .min(64);
+        let oracle_stock_write_queue_timeout_secs =
+            std::env::var("KHITMEE_ORACLE_STOCK_WRITE_QUEUE_TIMEOUT_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30u64)
+                .clamp(1, 300);
+        let oracle_admission_retry_after_secs =
+            std::env::var("KHITMEE_ORACLE_ADMISSION_RETRY_AFTER_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5u64)
+                .clamp(1, 60);
+        let stock_coordination_ms = std::env::var("KHITMEE_STOCK_COORDINATION_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0u64)
+            .min(5000);
+
         Ok(Self {
             bind_addr,
             edge_socket,
@@ -132,13 +190,23 @@ impl EdgeConfig {
             sites_dir,
             db_pool_max,
             stock_lock_protocol,
+            fastpath_bin_first,
             ignore_csrf,
             scheduler_enabled,
+            scheduler_only,
             scheduler_interval_secs,
             parity_internal_enabled,
             parity_token,
             max_body_bytes,
             search_only,
+            oracle_report_permits,
+            oracle_report_queue,
+            oracle_report_queue_timeout_secs,
+            oracle_stock_write_permits,
+            oracle_stock_write_queue,
+            oracle_stock_write_queue_timeout_secs,
+            stock_coordination_ms,
+            oracle_admission_retry_after_secs,
         })
     }
 }
@@ -167,7 +235,7 @@ fn json_truthy(val: &Value, key: &str) -> bool {
     }
 }
 
-fn env_bool(name: &str) -> Option<bool> {
+pub(crate) fn env_bool(name: &str) -> Option<bool> {
     std::env::var(name).ok().map(|v| {
         matches!(
             v.trim().to_ascii_lowercase().as_str(),

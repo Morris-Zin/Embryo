@@ -1,7 +1,7 @@
 # Khitmee-Edge Radical 2 GiB / 2 vCPU Consolidated Profile (ADR-0004 cgroup-v2 envelope).
-# Consolidates 9-11 Python/Node/Redis containers down to 6 lean services inside
-# khitmeeperf.slice (steady-state ceilings sum to 848 MiB vs 1,728-1,984 MiB baseline;
-# loaded peak ~474 MiB, >52% reduction vs 999.6 MiB) while preserving unmodified
+# Consolidates 9-11 Python/Node/Redis containers down to 7 lean services inside
+# khitmeeperf.slice (steady-state ceilings sum to 880 MiB vs 1,728-1,984 MiB baseline;
+# wave-2 mixed-workload sampled slice peak median ~830 MiB, well inside 2 GiB) while preserving unmodified
 # ERPNext Oracle (`backend`), Unix domain socket transport (db <-> khitmee-edge <-> frontend),
 # and ADR-0004 `noeviction` queue guarantees (`redis-queue`).
 #
@@ -14,6 +14,7 @@ services:
     cpu_shares: 1024
     environment:
       PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
+      KHITMEE_STOCK_LOCK_PROTOCOL: ${KHITMEE_STOCK_LOCK_PROTOCOL:-legacy}
     volumes:
       - perf-sites:/home/frappe/frappe-bench/sites
       - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:rw
@@ -24,6 +25,7 @@ services:
     cpu_shares: 4050
     environment:
       LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libjemalloc.so.2
+      MALLOC_CONF: "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0"
     command:
       - --socket=/run/mysqld/mysqld.sock
       - --character-set-server=utf8mb4
@@ -110,9 +112,19 @@ services:
       KHITMEE_SITES_DIR: /home/frappe/frappe-bench/sites
       KHITMEE_ORACLE_URL: http://backend:8000
       KHITMEE_REDIS_URL: redis://redis-cache:6379/0
-      KHITMEE_DB_POOL_MAX: ${KHITMEE_DB_POOL_MAX:-12}
+      KHITMEE_DB_POOL_MAX: ${KHITMEE_DB_POOL_MAX:-2}
+      KHITMEE_DB_COUNTER_RESERVE: ${KHITMEE_DB_COUNTER_RESERVE:-0}
       KHITMEE_STOCK_LOCK_PROTOCOL: ${KHITMEE_STOCK_LOCK_PROTOCOL:-legacy}
-      KHITMEE_SCHEDULER_ENABLED: ${KHITMEE_SCHEDULER_ENABLED:-1}
+      KHITMEE_EDGE_FASTPATH_BIN_FIRST: ${KHITMEE_EDGE_FASTPATH_BIN_FIRST:-0}
+      KHITMEE_ORACLE_REPORT_PERMITS: ${KHITMEE_ORACLE_REPORT_PERMITS:-1}
+      KHITMEE_ORACLE_REPORT_QUEUE: ${KHITMEE_ORACLE_REPORT_QUEUE:-3}
+      KHITMEE_ORACLE_REPORT_QUEUE_TIMEOUT_SECS: ${KHITMEE_ORACLE_REPORT_QUEUE_TIMEOUT_SECS:-30}
+      KHITMEE_ORACLE_STOCK_WRITE_PERMITS: ${KHITMEE_ORACLE_STOCK_WRITE_PERMITS:-0}
+      KHITMEE_ORACLE_STOCK_WRITE_QUEUE: ${KHITMEE_ORACLE_STOCK_WRITE_QUEUE:-8}
+      KHITMEE_ORACLE_STOCK_WRITE_QUEUE_TIMEOUT_SECS: ${KHITMEE_ORACLE_STOCK_WRITE_QUEUE_TIMEOUT_SECS:-30}
+      KHITMEE_STOCK_COORDINATION_MS: ${KHITMEE_STOCK_COORDINATION_MS:-0}
+      KHITMEE_ORACLE_ADMISSION_RETRY_AFTER_SECS: ${KHITMEE_ORACLE_ADMISSION_RETRY_AFTER_SECS:-5}
+      KHITMEE_SCHEDULER_ENABLED: ${KHITMEE_SCHEDULER_ENABLED:-0}
       KHITMEE_PARITY_INTERNAL_ENABLED: "1"
       KHITMEE_PARITY_TOKEN: ${KHITMEE_PARITY_TOKEN:-khitmee-local-parity}
       RUST_LOG: ${KHITMEE_EDGE_LOG:-info}
@@ -124,6 +136,41 @@ services:
       - /srv/khitmee-perf/bin/khitmee-edge:/usr/local/bin/khitmee-edge:ro
       - perf-db-sock:/run/mysqld
       - perf-edge-sock:/run/khitmee-sock
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
+      backend:
+        condition: service_started
+
+  khitmee-scheduler:
+    image: ${KHITMEE_EDGE_IMAGE:-python:3.12-slim}
+    pull_policy: ${PULL_POLICY:-missing}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    platform: linux/amd64
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 32m
+    cpu_shares: 512
+    user: "1000:1000"
+    environment:
+      KHITMEE_EDGE_BIND: "127.0.0.1:8089"
+      KHITMEE_DB_SOCKET: /run/mysqld/mysqld.sock
+      KHITMEE_SITE_NAME: ${SITE_NAME:-bench-loadtest.localhost}
+      KHITMEE_SITES_DIR: /home/frappe/frappe-bench/sites
+      KHITMEE_ORACLE_URL: http://backend:8000
+      KHITMEE_REDIS_URL: redis://redis-cache:6379/0
+      KHITMEE_DB_POOL_MAX: "3"
+      KHITMEE_SCHEDULER_ONLY: "1"
+      KHITMEE_SCHEDULER_ENABLED: "1"
+      KHITMEE_SCHEDULER_SERVICE_ENABLED: ${KHITMEE_SCHEDULER_SERVICE_ENABLED:-1}
+      RUST_LOG: ${KHITMEE_EDGE_LOG:-info}
+    command:
+      - /bin/sh
+      - -c
+      - if [ "$$KHITMEE_SCHEDULER_SERVICE_ENABLED" = "1" ]; then exec /usr/local/bin/khitmee-edge; else exec tail -f /dev/null; fi
+    volumes:
+      - perf-sites:/home/frappe/frappe-bench/sites:rw
+      - /srv/khitmee-perf/bin/khitmee-edge:/usr/local/bin/khitmee-edge:ro
+      - perf-db-sock:/run/mysqld
     depends_on:
       configurator:
         condition: service_completed_successfully

@@ -598,12 +598,8 @@ fn has_taxes(doc: &Value, settings: &TransactionSettings<'_>) -> bool {
         })
 }
 
-fn refresh_address(
-    client: &ErpClient,
-    doc: &mut Value,
-    field: &str,
-    display: &str,
-    settings: &TransactionSettings<'_>,
+pub(super) fn refresh_address_display(
+    client: &ErpClient, doc: &mut Value, field: &str, display: &str,
 ) -> Result<(), String> {
     let address = txt(doc.get(field));
     if address.is_empty() {
@@ -619,6 +615,17 @@ fn refresh_address(
             };
         }
     }
+    Ok(())
+}
+
+fn refresh_address(
+    client: &ErpClient,
+    doc: &mut Value,
+    field: &str,
+    display: &str,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    refresh_address_display(client, doc, field, display)?;
     let (billing, shipping) = match field {
         "customer_address" | "shipping_address_name" => ("customer_address", "shipping_address_name"),
         "supplier_address" => ("supplier_address", "supplier_address"),

@@ -202,17 +202,92 @@ impl ErpClient {
     }
 
     fn desk_list(&self, doctype: &str, filters: &Value) -> ErpResult<Vec<Value>> {
+        self.desk_list_with_limit(doctype, filters, 20)
+    }
+
+    fn desk_list_with_limit(
+        &self,
+        doctype: &str,
+        filters: &Value,
+        limit: usize,
+    ) -> ErpResult<Vec<Value>> {
         let filters = filters.to_string();
+        let limit = limit.to_string();
         let payload = self.get_method(
             "frappe.desk.reportview.get_list",
             &[
                 ("doctype", doctype),
                 ("filters", filters.as_str()),
                 ("fields", r#"["*"]"#),
-                ("limit", "20"),
+                ("limit", limit.as_str()),
             ],
         )?;
         Ok(payload.as_array().cloned().unwrap_or_default())
+    }
+
+    pub fn dashboard_permitted_cards(&self, dashboard_name: &str) -> ErpResult<Vec<String>> {
+        let payload = self.post_method(
+            "frappe.desk.doctype.dashboard.dashboard.get_permitted_cards",
+            &json!({ "dashboard_name": dashboard_name }),
+        )?;
+        Ok(payload
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row.get("card").and_then(Value::as_str).map(str::to_owned))
+            .collect())
+    }
+
+    pub fn dashboard_permitted_charts(&self, dashboard_name: &str) -> ErpResult<Vec<String>> {
+        let payload = self.post_method(
+            "frappe.desk.doctype.dashboard.dashboard.get_permitted_charts",
+            &json!({ "dashboard_name": dashboard_name }),
+        )?;
+        Ok(payload
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row.get("chart").and_then(Value::as_str).map(str::to_owned))
+            .collect())
+    }
+
+    pub fn number_cards_by_names(&self, names: &[String]) -> ErpResult<Vec<NumberCardMeta>> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = self.desk_list_with_limit(
+            "Number Card",
+            &json!([["Number Card", "name", "in", names]]),
+            names.len().max(20),
+        )?;
+        let by_name: std::collections::HashMap<String, Value> = rows
+            .into_iter()
+            .filter_map(|row| Some((row.get("name")?.as_str()?.to_owned(), row)))
+            .collect();
+        let ordered: Vec<Value> = names
+            .iter()
+            .filter_map(|name| by_name.get(name).cloned())
+            .collect();
+        Ok(parse_number_card_metas(&Value::Array(ordered)))
+    }
+
+    pub fn dashboard_chart_docs_by_names(&self, names: &[String]) -> ErpResult<Vec<Value>> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = self.desk_list_with_limit(
+            "Dashboard Chart",
+            &json!([["Dashboard Chart", "name", "in", names]]),
+            names.len().max(20),
+        )?;
+        let by_name: std::collections::HashMap<String, Value> = rows
+            .into_iter()
+            .filter_map(|row| Some((row.get("name")?.as_str()?.to_owned(), row)))
+            .collect();
+        Ok(names
+            .iter()
+            .filter_map(|name| by_name.get(name).cloned())
+            .collect())
     }
 
     /// Percentage change shown under a number card; `None` when the server

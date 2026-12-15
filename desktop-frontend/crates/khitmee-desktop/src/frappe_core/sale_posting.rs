@@ -1,5 +1,5 @@
 use crate::*;
-use khitmee_erp::counter_sale::{SaleRequestError, SaleSubmission};
+use khitmee_erp::counter_sale::{SaleRequestError, SaleSubmission, SaleTerms};
 use serde_json::Value;
 
 pub(crate) struct PendingSale {
@@ -23,6 +23,7 @@ enum Progress {
     Posted(Value),
     Failed(String),
     Rejected(String),
+    Conflict(String),
     Review(String),
 }
 
@@ -41,8 +42,15 @@ impl PendingSale {
             {
                 return Progress::Replay;
             }
-            Err(SaleRequestError::Rejected(message)) if operation == Operation::Submit => {
+            Err(SaleRequestError::Rejected(message))
+                if operation != Operation::Check && self.request_id.is_none() =>
+            {
                 return Progress::Rejected(message);
+            }
+            Err(SaleRequestError::Conflict(message))
+                if operation != Operation::Check && self.request_id.is_none() =>
+            {
+                return Progress::Conflict(message);
             }
             Err(SaleRequestError::Retry {
                 message,
@@ -60,7 +68,10 @@ impl PendingSale {
                 && self.request_id.is_none()
                 && confirmed_receipt(&response)
             {
-                Progress::Posted(response)
+                Progress::Posted(with_submission_printer_type(
+                    response,
+                    self.submission.printer_type(),
+                ))
             } else {
                 Progress::Wait {
                     message: "Waiting for a confirmed receipt.".into(),
@@ -76,7 +87,7 @@ impl PendingSale {
                 .request_id
                 .as_deref()
                 .is_some_and(|id| Some(id) != request_id)
-            || (status != "posted" && request_id.is_none())
+            || (!matches!(status, "posted" | "failed" | "needs_review") && request_id.is_none())
         {
             return Progress::Review(
                 "ERPNext returned a status that could not be matched to this sale.".into(),
@@ -98,13 +109,26 @@ impl PendingSale {
                 if confirmed_receipt(&response["receipt"])
                     && response["receipt"]["voucher_no"] == response["voucher_no"] =>
             {
-                Progress::Posted(response["receipt"].clone())
+                Progress::Posted(with_submission_printer_type(
+                    response["receipt"].clone(),
+                    self.submission.printer_type(),
+                ))
             }
             "failed" => Progress::Failed(error()),
             "needs_review" => Progress::Review(error()),
             _ => Progress::Review("ERPNext did not confirm a posted receipt.".into()),
         }
     }
+}
+
+fn with_submission_printer_type(mut receipt: Value, printer_type: &str) -> Value {
+    if let Some(payload) = receipt
+        .get_mut("receipt_payload")
+        .and_then(Value::as_object_mut)
+    {
+        payload.insert("printer_type".into(), printer_type.into());
+    }
+    receipt
 }
 
 fn confirmed_receipt(response: &Value) -> bool {
@@ -194,6 +218,11 @@ fn dispatch_sale(
                     }
                     finish_counter_post(&app, &mut state, &id, Ok(receipt), endpoint, token);
                 }
+                Progress::Conflict(message) => {
+                    state.pending_sale = None;
+                    state.client_voucher_id = new_client_voucher_id();
+                    finish_counter_post(&app, &mut state, &id, Err(khitmee_erp::ErpError(message).into()), String::new(), String::new());
+                }
                 Progress::Failed(message) | Progress::Rejected(message) => {
                     let failed = matches!(pending.request_id, Some(_));
                     state.pending_sale = None;
@@ -245,7 +274,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn pending() -> PendingSale {
+    fn pending_with_printer_type(printer_type: &str) -> PendingSale {
         PendingSale {
             submission: SaleSubmission::new(
                 "client",
@@ -254,13 +283,18 @@ mod tests {
                 "Selling",
                 &[],
                 None,
-                "voucher",
+                printer_type,
                 None,
+                &SaleTerms::fallback(),
             ),
             request_id: None,
             replay_allowed: true,
             print: Default::default(),
         }
+    }
+
+    fn pending() -> PendingSale {
+        pending_with_printer_type("voucher")
     }
 
     fn status(status: &str) -> Value {
@@ -290,9 +324,47 @@ mod tests {
         posted["voucher_no"] = json!("INV-1");
         let receipt = json!({"voucher_no": "INV-1", "receipt_payload": {}});
         posted["receipt"] = receipt.clone();
+        let mut expected = receipt;
+        expected["receipt_payload"]["printer_type"] = json!("voucher");
         assert_eq!(
             sale.advance(Operation::Check, Ok(posted)),
-            Progress::Posted(receipt)
+            Progress::Posted(expected)
+        );
+    }
+
+    #[test]
+    fn recovered_status_uses_the_pending_sale_printer_type() {
+        let mut sale = pending_with_printer_type("a4");
+        let mut posted = status("posted");
+        posted["voucher_no"] = json!("INV-1");
+        posted["receipt"] = json!({
+            "voucher_no": "INV-1",
+            "receipt_payload": {"voucher_no": "INV-1", "printer_type": "voucher"}
+        });
+
+        assert_eq!(
+            sale.advance(Operation::Check, Ok(posted)),
+            Progress::Posted(json!({
+                "voucher_no": "INV-1",
+                "receipt_payload": {"voucher_no": "INV-1", "printer_type": "a4"}
+            }))
+        );
+    }
+
+    #[test]
+    fn cancelled_legacy_status_without_a_request_id_requires_review() {
+        let mut sale = pending();
+        let cancelled = json!({
+            "client_voucher_id": "client",
+            "request_id": null,
+            "status_url": "/status",
+            "status": "needs_review",
+            "error": {"code": "cancelled", "message": "The Sales Invoice INV-1 was cancelled."}
+        });
+
+        assert_eq!(
+            sale.advance(Operation::Check, Ok(cancelled)),
+            Progress::Review("The Sales Invoice INV-1 was cancelled.".into())
         );
     }
 
@@ -306,5 +378,53 @@ mod tests {
             Progress::Failed("Prices changed.".into())
         );
         assert_eq!(sale.request_id.as_deref(), Some("REQ-1"));
+    }
+
+    #[test]
+    fn needs_review_409_and_unstructured_4xx_keep_pending_sale_for_review() {
+        let mut sale = pending();
+        let review = SaleRequestError::Review(
+            "Ask a supervisor to reconcile this request before accepting payment or releasing goods.".into(),
+        );
+        assert_eq!(
+            sale.advance(Operation::Submit, Err(review)),
+            Progress::Review(
+                "Ask a supervisor to reconcile this request before accepting payment or releasing goods.".into()
+            )
+        );
+
+        let mut replay_sale = pending();
+        assert_eq!(
+            replay_sale.advance(
+                Operation::Replay,
+                Err(SaleRequestError::Review("Ask a supervisor.".into()))
+            ),
+            Progress::Review("Ask a supervisor.".into())
+        );
+    }
+
+    #[test]
+    fn replay_rejection_and_idempotency_conflict_unlock_instead_of_freezing() {
+        let mut replay_sale = pending();
+        assert_eq!(
+            replay_sale.advance(
+                Operation::Replay,
+                Err(SaleRequestError::Rejected(
+                    "Warehouse access revoked.".into()
+                )),
+            ),
+            Progress::Rejected("Warehouse access revoked.".into())
+        );
+
+        let mut conflict_sale = pending();
+        assert_eq!(
+            conflict_sale.advance(
+                Operation::Submit,
+                Err(SaleRequestError::Conflict(
+                    "Use a new client voucher ID.".into()
+                )),
+            ),
+            Progress::Conflict("Use a new client voucher ID.".into())
+        );
     }
 }

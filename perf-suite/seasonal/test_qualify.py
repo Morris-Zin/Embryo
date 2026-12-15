@@ -70,6 +70,47 @@ class QualifyEntryPointTests(unittest.TestCase):
                 leaked = set(glob.glob("/tmp/khitmee-seasonal-app-tree.*")) - before
                 self.assertEqual(leaked, set(), "materialized tree must be removed on every exit path")
 
+    def test_early_term_while_materializing_exits_instead_of_continuing(self):
+        import glob
+        import os
+        import shutil
+        import time
+
+        bash = shutil.which("bash")
+        if bash is None or os.name != "posix":
+            self.skipTest("needs a POSIX bash sharing this process's /tmp (the Linux gate host)")
+        block = _materialization_block()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stub_bin = root / "bin"
+            stub_bin.mkdir()
+            (stub_bin / "python3").write_text("#!/bin/sh\nsleep 1\n", encoding="utf-8", newline="\n")
+            os.chmod(stub_bin / "python3", 0o755)
+            (root / "artifacts").mkdir()
+            driver = root / "driver.sh"
+            driver.write_text(
+                "set -euo pipefail\n"
+                f'ARTIFACT_DIR="{root.as_posix()}/artifacts"\nAPP_TREE_METADATA="$ARTIFACT_DIR/app-tree.json"\n'
+                "REPO_ROOT=/mnt/c/fake-checkout\n"
+                f'SCRIPT_DIR="{root.as_posix()}"\nAPP_TREE=/mnt/c/fake-checkout/apps\nAPP_REF=""\n'
+                + block
+                + 'echo continued > "$ARTIFACT_DIR/continued"\nexit 0\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            before = set(glob.glob("/tmp/khitmee-seasonal-app-tree.*"))
+            env = dict(os.environ, PATH=f"{stub_bin.as_posix()}{os.pathsep}{os.environ.get('PATH', '')}")
+            proc = subprocess.Popen([bash, str(driver)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and not (set(glob.glob("/tmp/khitmee-seasonal-app-tree.*")) - before):
+                time.sleep(0.02)
+            proc.terminate()
+            _, stderr = proc.communicate(timeout=5)
+            self.assertEqual(proc.returncode, 143, stderr)
+            self.assertFalse((root / "artifacts" / "continued").exists())
+            leaked = set(glob.glob("/tmp/khitmee-seasonal-app-tree.*")) - before
+            self.assertEqual(leaked, set(), "materialized tree must be removed after an early TERM")
+
     def test_windows_lease_interop_and_lifecycle_are_fail_closed(self):
         source = (ROOT / "qualify_2gb.sh").read_text(encoding="utf-8")
         self.assertIn("python.exe", source)
@@ -162,6 +203,8 @@ class QualifyEntryPointTests(unittest.TestCase):
         observability = (ROOT / "compose-observability.yaml").read_text(encoding="utf-8")
         self.assertIn("cashier:", observability)
         self.assertIn("--access-logformat=%({x-k6-request-id}i)s", observability)
+        self.assertIn("|%(r)s|%(s)s", observability)
+        self.assertNotIn("%(U)s|%(q)s", observability)
 
         spec = importlib.util.spec_from_file_location("perf_profiles", ROOT.parent / "docker" / "test_profiles.py")
         profiles = importlib.util.module_from_spec(spec)
@@ -671,6 +714,34 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertEqual(rows["r2"]["endpoint_class"], "cashier_submit")
         self.assertEqual(rows["r2"]["path"], "/api/method/a|b|c")
         self.assertEqual(rows["r2"]["pid"], 7)
+
+    def test_gunicorn_raw_request_line_preserves_literal_pipe_in_query(self):
+        spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "gunicorn.log"
+            log.write_text(
+                "r1|search|GET|GET /api/search?q=a|b HTTP/1.1|200|100000|<42>" + chr(10)
+            )
+            rows = module.parse_gunicorn_log(log)
+        self.assertEqual(rows["r1"]["path"], "/api/search")
+        self.assertEqual(rows["r1"]["query"], "q=a|b")
+        self.assertEqual(rows["r1"]["service_ms"], 100.0)
+
+    def test_gunicorn_raw_request_line_without_pipe_is_parsed(self):
+        spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "gunicorn.log"
+            log.write_text(
+                "r1|search|GET|GET /api/search?q=a HTTP/1.1|200|100000|<42>" + chr(10)
+            )
+            rows = module.parse_gunicorn_log(log)
+        self.assertEqual(rows["r1"]["path"], "/api/search")
+        self.assertEqual(rows["r1"]["query"], "q=a")
+        self.assertEqual(rows["r1"]["service_ms"], 100.0)
 
     def test_real_k6_summary_direct_counter_shape_is_attribution_denominator(self):
         spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")

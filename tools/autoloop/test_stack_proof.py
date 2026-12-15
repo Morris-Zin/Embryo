@@ -119,9 +119,21 @@ class FakeGitHubClient:
     ) -> None:
         self._comments = {key: list(value) for key, value in (comments_by_number or {}).items()}
         self._reviews = list(pr_reviews or [])
+        self._last_push_checked_head: str | None = None
 
     def get_pr_events(self, pr_number: int) -> list[dict]:
         return [{"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"}]
+
+    def get_head_push_time(self, pr_number: int, head_sha: str) -> str | None:
+        self._last_push_checked_head = head_sha
+        return "2026-01-01T00:00:00Z"
+
+    def get_pull_request(self, pr_number: int) -> dict:
+        return {
+            "number": int(pr_number),
+            "head": {"sha": self._last_push_checked_head},
+            "labels": [{"name": "autoloop"}],
+        }
 
     def get_issue_comments_graphql(self, number: int) -> list[dict]:
         return list(self._comments.get(int(number), []))

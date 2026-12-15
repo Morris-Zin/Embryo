@@ -37,7 +37,8 @@ use khitmee_profit::summary::{
     DayStateRecord, LinkedReturnEntry, ReplayContribution, RepostSignature, StoredShopGroupRow,
     SummaryGroup, SummaryGroupBy, aggregate_stored_and_replay_rows, aggregate_stored_rows,
     apply_linked_return_fold, format_summary_groups, make_phase_first_seen_key,
-    normalize_filter_map, parse_summary_filters, summary_columns, verify_all_days_clean,
+    non_english_language_fallback, normalize_filter_map, parse_summary_filters, summary_columns,
+    verify_all_days_clean,
 };
 use khitmee_proto::{AuthContext, FallbackReason, RoundingMethod, UserPermissionRule};
 use rust_decimal::Decimal;
@@ -138,10 +139,16 @@ fn max_safe_abs_sum_and_rounding_ambiguity_match_python() {
     assert_eq!(format_python_float(40.0), "40.0");
     assert_eq!(format_python_float(-0.0), "0.0");
     assert_eq!(format_python_float(76.18), "76.18");
+    assert_eq!(format_python_float(1e15), "1000000000000000.0");
+    assert_eq!(format_python_float(1e16), "1e+16");
+    assert_eq!(format_python_float(-1e20), "-1e+20");
+    assert_eq!(format_python_float(1e-4), "0.0001");
+    assert_eq!(format_python_float(1e-5), "1e-05");
+    assert_eq!(format_python_float(-1e-7), "-1e-07");
 }
 
 // ---------------------------------------------------------------------------
-// 2. Clean-vs-Dirty Day Gate & Fail-Closed Set B Tests (ADR-0001)
+// 2. Clean-vs-Dirty Day Gate Tests (ADR-0001)
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -159,36 +166,30 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
 
     // All clean -> Ok
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, None),
         Ok(())
     );
 
     // 1. Today or future included -> MissingOrDirtyProfitDays
     assert_eq!(
-        verify_all_days_clean(d1, today, today, &flags, &states, &sigs, None, None, false),
+        verify_all_days_clean(d1, today, today, &flags, &states, &sigs, None, None),
         Err(FallbackReason::MissingOrDirtyProfitDays)
-    );
-
-    // 2. Any Set B Replay Candidate overlaps -> SetBReplayRequired
-    assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, None, true),
-        Err(FallbackReason::SetBReplayRequired)
     );
 
     // 3. Blocking Repost Item Valuation <= to_date -> BlockingRepostActive
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, Some(d1), None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, Some(d1), None),
         Err(FallbackReason::BlockingRepostActive)
     );
     // Blocking repost strictly after to_date does NOT block [d1..=d2]
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, Some(today), None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, Some(today), None),
         Ok(())
     );
 
     // 4. Active dirty range covering d2 -> MissingOrDirtyProfitDays
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, Some(d2), false),
+        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, Some(d2)),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
 
@@ -196,7 +197,7 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
     let mut missing = states.clone();
     missing.remove(&d2);
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &missing, &sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &missing, &sigs, None, None),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
 
@@ -204,7 +205,7 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
     let mut stale_gen = states.clone();
     stale_gen.get_mut(&d2).unwrap().dirty_generation += 1;
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &stale_gen, &sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &stale_gen, &sigs, None, None),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
 
@@ -219,7 +220,7 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
         },
     );
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &changed_sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &states, &changed_sigs, None, None),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
 
@@ -227,7 +228,7 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
     let mut unsafe_day = states.clone();
     unsafe_day.get_mut(&d1).unwrap().is_additive_safe = false;
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &unsafe_day, &sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &unsafe_day, &sigs, None, None),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
 
@@ -239,9 +240,20 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
         rounding_method: RoundingMethod::BankersLegacy,
     };
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &high_prec, &states, &sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &high_prec, &states, &sigs, None, None),
         Err(FallbackReason::PrecisionEnvelopeExceeded)
     );
+}
+
+#[test]
+fn summary_non_english_locale_falls_back_instead_of_emitting_english_month_keys() {
+    assert_eq!(
+        non_english_language_fallback(false),
+        Some(FallbackReason::UnknownEdgeCase(
+            "non_english_language".to_string()
+        ))
+    );
+    assert_eq!(non_english_language_fallback(true), None);
 }
 
 #[test]

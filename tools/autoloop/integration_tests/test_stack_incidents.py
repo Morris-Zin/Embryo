@@ -140,7 +140,17 @@ class RecordedStackGitHubClient(FakeGitHubClient):
         return list(self.events)
 
     def get_head_push_time(self, pr_number: int, head_sha: str) -> str | None:
+        self._last_push_checked_head = head_sha
         return self.pushed_at
+
+    def get_pull_request(self, pr_number: int) -> dict:
+        if int(pr_number) == 22:
+            return {
+                "number": 22,
+                "head": {"sha": self.pr22_head_sha},
+                "labels": [{"name": label} for label in self.labels],
+            }
+        return super().get_pull_request(pr_number)
 
     def get_pr_reviews(self, pr_number: int) -> list[dict]:
         return list(self.reviews)
@@ -227,7 +237,17 @@ class Incident1719GitHubClient(FakeGitHubClient):
         return list(self.events)
 
     def get_head_push_time(self, pr_number: int, head_sha: str) -> str | None:
+        self._last_push_checked_head = head_sha
         return "2026-01-01T00:00:00"
+
+    def get_pull_request(self, pr_number: int) -> dict:
+        if int(pr_number) == 19:
+            return {
+                "number": 19,
+                "head": {"sha": self.pr19_head_sha},
+                "labels": [{"name": label} for label in self.labels],
+            }
+        return super().get_pull_request(pr_number)
 
 
 def _run_cli_status(repo: Path, *args: str, client: FakeGitHubClient | None = None) -> tuple[int, str, str]:

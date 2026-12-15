@@ -11,17 +11,21 @@ export component DeskSurface inherits Rectangle {
     in property <bool> fit-content: false;
     in property <bool> structural-paint: false;
     in property <bool> show-bottom-rule: true;
+    in property <bool> show-decorations: true;
     in property <DeskAdjustment> adjustment: DeskTokens.adjust(kind, visual-state, dark);
     property <DeskStyle> appearance: DeskTokens.style(kind, visual-state, dark);
+    @testable in-out property <bool> test-sampled-decorations: root.show-decorations
+        && (root.kind == "alert-toast" || root.kind == "form-sidebar-block" || root.kind == "dropdown-menu")
+        && appearance.icon-count > 0;
     in property <color> fill: appearance.fill;
     in property <color> outline: appearance.stroke;
     in property <length> outline-width: max(0px, appearance.stroke-width + adjustment.stroke-width);
     in property <color> shadow-color: appearance.shadow;
     in property <length> shadow-y: appearance.shadow-y;
     in property <length> shadow-blur: appearance.shadow-blur;
-    property <bool> leading-icon: (kind == "alert-toast" || kind == "form-sidebar-block") && appearance.icon-count > 0;
+    property <bool> leading-icon: root.show-decorations && (kind == "alert-toast" || kind == "form-sidebar-block") && appearance.icon-count > 0;
     property <length> leading-text-x: leading-icon ? appearance.icon-x + appearance.icon-size + 8px : appearance.left;
-    property <length> trailing-icon-reserve: kind == "alert-toast" && appearance.icon-count > 1 ? appearance.icon-size + 10px : 0px;
+    property <length> trailing-icon-reserve: root.show-decorations && kind == "alert-toast" && appearance.icon-count > 1 ? appearance.icon-size + 10px : 0px;
     preferred-width: fit-content ?
         (root.visible ? caption.preferred-width + appearance.left + appearance.right : 0px) : appearance.outer-width;
     preferred-height: appearance.outer-height;
@@ -88,7 +92,7 @@ export component DeskSurface inherits Rectangle {
         wrap: root.fit-content ? no-wrap : word-wrap;
         overflow: elide;
     }
-    if root.kind == "alert-toast" && appearance.icon-count > 0: Image {
+    if root.show-decorations && root.kind == "alert-toast" && appearance.icon-count > 0: Image {
         x: appearance.icon-x + adjustment.icon-x;
         y: appearance.icon-y + adjustment.icon-y;
         width: max(0px, appearance.icon-size + adjustment.icon-size);
@@ -96,7 +100,7 @@ export component DeskSurface inherits Rectangle {
         source: @image-url("../icons/circle-check.svg");
         colorize: root.dark ? #57ab5a : #2da44e;
     }
-    if root.kind == "alert-toast" && appearance.icon-count > 1: Image {
+    if root.show-decorations && root.kind == "alert-toast" && appearance.icon-count > 1: Image {
         x: parent.width - appearance.right - max(0px, appearance.icon-size + adjustment.icon-size) + adjustment.icon-x;
         y: appearance.top + 4px + adjustment.icon-y;
         width: max(0px, appearance.icon-size + adjustment.icon-size);
@@ -104,7 +108,7 @@ export component DeskSurface inherits Rectangle {
         source: @image-url("../icons/x.svg");
         colorize: appearance.ink;
     }
-    if root.kind == "form-sidebar-block" && appearance.icon-count > 0: Image {
+    if root.show-decorations && root.kind == "form-sidebar-block" && appearance.icon-count > 0: Image {
         x: appearance.icon-x + adjustment.icon-x;
         y: appearance.icon-y + adjustment.icon-y;
         width: max(0px, appearance.icon-size + adjustment.icon-size);
@@ -112,7 +116,7 @@ export component DeskSurface inherits Rectangle {
         source: @image-url("../icons/user.svg");
         colorize: appearance.ink;
     }
-    if root.kind == "dropdown-menu" && appearance.icon-count > 0: Image {
+    if root.show-decorations && root.kind == "dropdown-menu" && appearance.icon-count > 0: Image {
         x: appearance.icon-x + adjustment.icon-x;
         y: appearance.icon-y + adjustment.icon-y;
         width: max(0px, appearance.icon-size + adjustment.icon-size);

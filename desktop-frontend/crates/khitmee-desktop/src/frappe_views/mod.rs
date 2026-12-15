@@ -183,6 +183,36 @@ impl FrappeViewsController {
         Ok(view.screen_id())
     }
 
+    pub fn open_named_dashboard(
+        &mut self,
+        dashboard_name: &str,
+        client: Option<&ErpClient>,
+    ) -> Result<i32, String> {
+        self.active_view = FrappeViewMode::Dashboard;
+        let choices = if self.dashboard.named_dashboard && self.dashboard.dashboard_name == dashboard_name {
+            self.dashboard.chart_choices.clone()
+        } else {
+            Default::default()
+        };
+        if let Some(client) = client {
+            match DashboardViewState::load_named_from_erp(client, dashboard_name, choices) {
+                Ok(dashboard) => self.dashboard = dashboard,
+                Err(message) => {
+                    self.dashboard = DashboardViewState::failed_named(dashboard_name, &message);
+                    return Err(message);
+                }
+            }
+        } else {
+            self.dashboard = DashboardViewState {
+                dashboard_name: dashboard_name.to_owned(),
+                named_dashboard: true,
+                chart_choices: choices,
+                ..DashboardViewState::default()
+            };
+        }
+        Ok(FrappeViewMode::Dashboard.screen_id())
+    }
+
     pub fn open_print_preview(
         &mut self,
         doctype: &str,
@@ -191,13 +221,13 @@ impl FrappeViewsController {
     ) -> Result<i32, String> {
         self.active_doctype = doctype.to_owned();
         self.active_view = FrappeViewMode::PrintPreview;
-        // Keep a requested format: the route sets it just before opening, and the
-        // web keeps the selection while the DocType still offers it.
         let requested = std::mem::take(&mut self.print_preview.active_print_format);
         let user_language = std::mem::take(&mut self.print_preview.user_language);
+        let boot_print_settings = self.print_preview.take_boot_print_settings();
         self.print_preview = PrintPreviewState::new(doctype, document_name);
         self.print_preview.active_print_format = requested;
         self.print_preview.user_language = user_language;
+        self.print_preview.restore_boot_print_settings(boot_print_settings);
         if let Some(client) = client {
             self.print_preview.load_from_erp(client)?;
         }

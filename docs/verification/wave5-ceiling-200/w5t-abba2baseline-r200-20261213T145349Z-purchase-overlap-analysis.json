@@ -1,0 +1,120 @@
+{
+  "classes": {
+    "salex10": {
+      "slow_count": 384,
+      "slow_python_write_overlap_fraction": 0.880208,
+      "slow_threshold_ms": 500,
+      "with_python_write": {
+        "max": 9073.0,
+        "mean": 786.819,
+        "n": 791,
+        "p50": 354.0,
+        "p95": 3367.0
+      },
+      "without_python_write": {
+        "max": 4597.0,
+        "mean": 350.771,
+        "n": 406,
+        "p50": 76.0,
+        "p95": 2815.0
+      }
+    },
+    "salex50": {
+      "slow_count": 125,
+      "slow_python_write_overlap_fraction": 0.816,
+      "slow_threshold_ms": 500,
+      "with_python_write": {
+        "max": 12752.0,
+        "mean": 1247.385,
+        "n": 192,
+        "p50": 538.0,
+        "p95": 4955.0
+      },
+      "without_python_write": {
+        "max": 4423.0,
+        "mean": 530.219,
+        "n": 128,
+        "p50": 115.0,
+        "p95": 2753.0
+      }
+    },
+    "search": {
+      "slow_count": 360,
+      "slow_python_write_overlap_fraction": 0.844444,
+      "slow_threshold_ms": 300,
+      "with_python_write": {
+        "max": 5891.0,
+        "mean": 456.735,
+        "n": 1056,
+        "p50": 57.0,
+        "p95": 2629.0
+      },
+      "without_python_write": {
+        "max": 3901.0,
+        "mean": 276.434,
+        "n": 535,
+        "p50": 55.0,
+        "p95": 2354.0
+      }
+    },
+    "transferx50": {
+      "slow_count": 92,
+      "slow_python_write_overlap_fraction": 0.934783,
+      "slow_threshold_ms": 500,
+      "with_python_write": {
+        "max": 12876.0,
+        "mean": 1689.785,
+        "n": 149,
+        "p50": 660.0,
+        "p95": 7210.0
+      },
+      "without_python_write": {
+        "max": 3197.0,
+        "mean": 454.58,
+        "n": 50,
+        "p50": 128.0,
+        "p95": 2791.0
+      }
+    }
+  },
+  "purchase_duration_by_overlap": {
+    "purchase_invoice": {
+      "isolated": {
+        "max": 2758.0,
+        "mean": 1095.676,
+        "n": 34,
+        "p50": 1016.0,
+        "p95": 2666.0
+      },
+      "overlapping": {
+        "max": 12331.0,
+        "mean": 4349.167,
+        "n": 66,
+        "p50": 3259.0,
+        "p95": 10291.0
+      }
+    },
+    "purchase_receipt": {
+      "isolated": {
+        "max": 4423.0,
+        "mean": 2044.111,
+        "n": 36,
+        "p50": 1826.0,
+        "p95": 4377.0
+      },
+      "overlapping": {
+        "max": 12486.0,
+        "mean": 4630.0,
+        "n": 64,
+        "p50": 3929.0,
+        "p95": 10350.0
+      }
+    }
+  },
+  "purchase_write_count": 200,
+  "purchase_write_wall_fraction": 0.666659,
+  "purchase_writes_overlapping_another_purchase": 130,
+  "search_count": 1591,
+  "source_k6_log": "/mnt/c/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-47aac85e-7e8f8d29f420f07e/perf-suite/results/w5t-abba2baseline-r200-20261213T145349Z-k6.log",
+  "voucher_completions": 1996
+}

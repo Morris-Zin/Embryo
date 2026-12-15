@@ -21,8 +21,9 @@ from khitmee_ops.api.search import (
 	_validate_warehouse,
 )
 
-SYNC_SCHEMA_VERSION = 1
+SYNC_SCHEMA_VERSION = 2
 SYNC_OVERLAP_SECONDS = 10
+SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS = 300
 MAX_DELTA_AGE = timedelta(hours=24)
 MAX_CATALOG_ITEMS = 20000
 PERMISSION_BATCH_SIZE = 500
@@ -56,6 +57,26 @@ def _parse_datetime(value):
 def _server_now():
 	row = frappe.db.sql("SELECT NOW(6)", as_dict=False)
 	return _format_datetime(row[0][0] if row and row[0] else datetime.now())
+
+
+def _oldest_open_transaction_started():
+	rows = frappe.db.sql(
+		"SELECT MIN(TRX_STARTED) FROM information_schema.INNODB_TRX",
+		as_dict=False,
+	)
+	return _parse_datetime(rows[0][0]) if rows else None
+
+
+def _catalog_checkpoint(now):
+	if now is None:
+		return None
+	try:
+		oldest_started = _oldest_open_transaction_started()
+	except Exception:
+		return now - timedelta(seconds=SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS)
+	if oldest_started is not None and oldest_started <= now - timedelta(seconds=SYNC_OVERLAP_SECONDS):
+		return oldest_started
+	return now
 
 
 def _json_state(value):
@@ -258,6 +279,23 @@ def _fetch_catalog_rows(item_codes):
 			[*item_code_chunk, *item_code_chunk],
 			as_dict=True,
 		)
+		barcode_rows = frappe.db.sql(
+			f"""
+			SELECT parent, barcode
+			FROM `tabItem Barcode`
+			WHERE parent IN ({placeholders}) AND parentfield = 'barcodes'
+			ORDER BY parent, barcode
+			""",
+			[*item_code_chunk],
+			as_dict=True,
+		)
+		barcodes_by_item = {}
+		for barcode_row in barcode_rows:
+			barcode = str(barcode_row.get("barcode") or "")
+			if barcode:
+				barcodes_by_item.setdefault(barcode_row.get("parent"), []).append(barcode)
+		for row in rows:
+			row["barcodes"] = barcodes_by_item.get(row.item_code, [])
 		result.update({row.item_code: row for row in rows})
 	return result
 
@@ -276,6 +314,10 @@ def _catalog_public_rows(rows, warehouse, price_list, customer):
 		public["item_group"] = row.get("item_group") or ""
 		public["brand"] = row.get("brand") or ""
 		public["barcode_text"] = row.get("barcode_text") or ""
+		barcodes = row.get("barcodes")
+		if barcodes is None:
+			barcodes = [row.get("barcode")] if row.get("barcode") else []
+		public["barcodes"] = [str(barcode) for barcode in barcodes if str(barcode)]
 		public["modified"] = _format_datetime(row.get("modified"))
 		result.append(public)
 	return result
@@ -304,6 +346,8 @@ def sync_catalog(warehouse, price_list, state=None, customer=None):
 
 	now_text = _server_now()
 	now = _parse_datetime(now_text)
+	checkpoint = _catalog_checkpoint(now)
+	checkpoint_text = _format_datetime(checkpoint)
 	incoming = _json_state(state)
 	permission_version = _permission_version(frappe.session.user)
 	scope = _scope(warehouse, price_list, customer)
@@ -361,7 +405,7 @@ def sync_catalog(warehouse, price_list, state=None, customer=None):
 
 	new_state = {
 		"schema": SYNC_SCHEMA_VERSION,
-		"since": now_text,
+		"since": checkpoint_text,
 		"permission": permission_version,
 		"scope": scope,
 	}
