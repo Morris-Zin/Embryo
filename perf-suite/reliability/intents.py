@@ -77,15 +77,25 @@ def verify(doc, request, prices, accounts):
     return errors
 
 
-def run(log, folders):
-    prices = catalog()
-    accounts = dict(rows("stock", "select name,account from tabWarehouse"))
-    keys = dict(
+def sale_references():
+    return dict(
         rows(
             "edge",
             "SELECT idempotency_key,reference_name FROM `tabKhitmee Idempotency Log` WHERE reference_doctype='Sales Invoice'",
         )
     )
+
+
+def intent_key(event):
+    return (
+        event["employee"] + "@example.com:sale:" + event["request"]["client_voucher_id"]
+    )
+
+
+def run(log, folders):
+    prices = catalog()
+    accounts = dict(rows("stock", "select name,account from tabWarehouse"))
+    keys = sale_references()
     replies = {}
     requests = {}
     failures = []
@@ -97,7 +107,7 @@ def run(log, folders):
                     continue
                 attempts += 1
                 p = event["request"]
-                key = event["employee"] + "@example.com:sale:" + p["client_voucher_id"]
+                key = intent_key(event)
                 if requests.setdefault(key, p) != p:
                     failures.append([key, "intent changed"])
                 if event["status"] == 200:

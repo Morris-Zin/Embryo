@@ -91,20 +91,32 @@ def submit(user, step, p, prices):
     return result["name"]
 
 
-def journey(user, step, draw, products, prices, replies):
+def resolve(step, draw, products, offset):
     basket = Counter()
     for line in draw["items"]:
-        basket[products[line["rank"]][0]] += line["qty"]
-    action = draw["action"]
+        code = products[(offset + line["rank"]) % len(products)][0]
+        basket[code] += line["qty"]
+    payload = sale(
+        step,
+        draw["branch"],
+        [item(c, q) for c, q in basket.items()],
+        draw["customer"],
+        cash=draw["action"] in (1, 2, 4),
+    )
+    first = (offset + draw["items"][0]["rank"]) % len(products)
+    return payload, products[first][2]
+
+
+def journey(user, step, action, p, barcode, prices, replies):
     if action == 0:
-        code, _, barcode = products[draw["items"][0]["rank"]]
+        code = p["items"][0]["item_code"]
         if user.arm == "edge":
             hits = user.call(
                 step,
                 SEARCH,
                 {
                     "q": barcode,
-                    "warehouse": f"Shop {draw['branch']} - KMD",
+                    "warehouse": p["warehouse"],
                     "price_list": "Standard Selling",
                     "limit": 5,
                 },
@@ -119,13 +131,6 @@ def journey(user, step, draw, products, prices, replies):
             )
             if hits.get("name") != code:
                 raise ValueError("item lookup")
-    p = sale(
-        step,
-        draw["branch"],
-        [item(c, q) for c, q in basket.items()],
-        draw["customer"],
-        cash=action in (1, 2, 4),
-    )
     name = submit(user, step, p, prices)
     replies[step] = name
     if (
@@ -217,18 +222,9 @@ def run(log, seed, count, size, wide):
     def stream(arm, b, work):
         user = users[arm, b]
         replies = {}
-        for index, (step, draw) in enumerate(work):
+        for step, action, payload, barcode in work:
             try:
-                catalog_rows = products[f"Shop {b} - KMD"]
-                offset = index % len(catalog_rows)
-                journey(
-                    user,
-                    step,
-                    draw,
-                    catalog_rows[offset:] + catalog_rows[:offset],
-                    prices,
-                    replies,
-                )
+                journey(user, step, action, payload, barcode, prices, replies)
             except (ValueError, KeyError, RuntimeError, TypeError) as error:
                 log.write({"arm": arm, "step": step, "failure": str(error)[:500]})
         return arm, replies
@@ -239,9 +235,16 @@ def run(log, seed, count, size, wide):
             before = {arm: balances(arm) for arm in PROJECTS}
             work = defaultdict(list)
             replies = {}
-            for step, draw in batch:
-                work[draw["branch"]].append((step, draw))
-                replies[step] = {}
+            with (log.root / "intents.jsonl").open("a") as planned:
+                for step, draw in batch:
+                    branch = draw["branch"]
+                    catalog_rows = products[f"Shop {branch} - KMD"]
+                    payload, barcode = resolve(
+                        step, draw, catalog_rows, len(work[branch])
+                    )
+                    print(json.dumps(payload), file=planned)
+                    work[branch].append((step, draw["action"], payload, barcode))
+                    replies[step] = {}
             futures = [
                 pool.submit(stream, arm, b, jobs)
                 for b, jobs in work.items()

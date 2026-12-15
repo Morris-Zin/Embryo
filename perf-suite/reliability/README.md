@@ -59,7 +59,7 @@ Use fresh pairs for unrelated scenarios. Within one pair, run writers sequential
 | load.py OUT 923 1000 0 0 --users 24 | Two unpaced waves on a numbered pair |
 | retry.py OUT FAILED_DIR | Repeat each HTTP 500 candidate sale twice after preserving the original run |
 
-Use the browser fixture and live Playwright gates in the sibling browser suite. For the Desk prepared-report check, open lane 1 as manager2, generate Stock Balance for all warehouses over the last 30 days including zero stock, refresh the job and export Shop 1. Check the job and completed CSV on both systems. Synchronous calls explicitly bypass prepared reports.
+Use the browser fixture and live Playwright gates in the sibling browser suite. For the Desk prepared-report check, open lane 1 as manager2, generate Stock Balance for all warehouses over the last 30 days including zero stock, refresh the job and export Shop 1. Check the job and completed CSV on both systems. This tests the shipped service topology. The radical profile lacks a prepared-report worker (#506), so a job that stays queued fails this check. Synchronous calls explicitly bypass prepared reports.
 
 ## Constrained guest
 

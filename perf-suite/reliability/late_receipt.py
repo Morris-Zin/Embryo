@@ -5,8 +5,24 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from bench import LANE, PROJECTS, Employee, Log, item, quote, rows
-from journeys import INSERT, SHOP, move, purchase
+from journeys import INSERT, SHOP, TARGET, move, purchase
 from ledger import audit, balances, snapshot
+
+
+def check_movements(docs, transfer, receipt, code):
+    errors = []
+    for ref, expected in (
+        (transfer, [(SHOP, code, -3), (TARGET, code, 3)]),
+        (receipt, [(SHOP, code, 7)]),
+    ):
+        actual = sorted(
+            (r[1], r[0], r[4])
+            for r in docs.get(ref, {}).get("Stock Ledger Entry", [])
+            if not r[12]
+        )
+        if actual != expected:
+            errors.append([ref, "unexpected stock movements", expected, actual])
+    return errors
 
 
 def run(log, key, code):
@@ -37,11 +53,15 @@ def run(log, key, code):
         SELECT status FROM `tabRepost Item Valuation` WHERE item_code={quote(code)} AND warehouse={quote(SHOP)}"""
         data = rows(arm, sql)
         errors = audit(arm, start, docs)
+        errors.extend(check_movements(docs, transfer, ref, code))
+        expected_qty = start[SHOP, code][0] + 4
+        if Decimal(data[0][0]) != expected_qty:
+            errors.append("Bin differs from expected net receipt of four units")
         if list(map(Decimal, data[0])) != list(map(Decimal, data[1])):
             errors.append("Bin differs from cumulative SLE")
         return {
             "opening": start[SHOP, code],
-            "expected_qty": start[SHOP, code][0] + 4,
+            "expected_qty": expected_qty,
             "bin_ledger_reposts": data,
             "errors": errors,
         }

@@ -44,6 +44,17 @@ def history(folder):
     names = defaultdict(dict)
     products = {}
     counts = Counter()
+
+    def record(step, payload):
+        keys = {(payload["warehouse"], r["item_code"]) for r in payload["items"]}
+        if products.setdefault(step, keys) != keys:
+            raise ValueError(f"Changed inventory coordinates for {step}")
+
+    plan = folder / "intents.jsonl"
+    if plan.exists():
+        with plan.open() as planned:
+            for payload in map(json.loads, planned):
+                record(payload["client_voucher_id"], payload)
     with (folder / "events.jsonl").open() as events:
         for line in events:
             event = json.loads(line)
@@ -54,8 +65,7 @@ def history(folder):
             step = event["step"]
             counts[f"{arm}/{method}/{event['status']}/{event['handler']}"] += 1
             if method == SALE and not step.endswith("-retry"):
-                p = event["request"]
-                products[step] = {(p["warehouse"], r["item_code"]) for r in p["items"]}
+                record(step, event["request"])
             if (
                 method in (SALE, "frappe.client.insert")
                 and not step.endswith("-retry")
@@ -78,6 +88,7 @@ def run(log, folder):
             if count > 1:
                 issues.append([arm, "shared reference", ref, count])
     tainted = set()
+    unknown_history = False
     last = {}
     mismatches = Counter()
     examples = {}
@@ -97,6 +108,8 @@ def run(log, folder):
             if len(refs) != 2 or not keys:
                 issues.append([step, "missing intent or reply", refs])
                 tainted.update(keys)
+                if not keys:
+                    unknown_history = True
             for arm, ref in refs.items():
                 doc = docs[arm].get(ref)
                 if (
@@ -118,7 +131,7 @@ def run(log, folder):
             if len(refs) != 2 or not keys:
                 continue
             diffs = compare(*(docs[a].get(refs[a], {}) for a in PROJECTS))
-            affected = bool(keys & tainted)
+            affected = unknown_history or bool(keys & tainted)
             matching_history += int(not affected)
             for field in {f"{d[0]}.{d[1]}" for d in diffs}:
                 mismatches[field] += 1
