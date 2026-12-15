@@ -2045,6 +2045,11 @@ fn main() -> Result<(), slint::PlatformError> {
             ) {
                 return;
             }
+            if crate::frappe_core::integration::exchange_rate_revaluation::edit_header(
+                &app, &mut state, key.as_str(), &fieldtype, value.as_str(),
+            ) {
+                return;
+            }
             if crate::frappe_core::integration::desk_writes::edit_transaction_header(
                 &app, &state, &desk.borrow(), key.as_str(), &fieldtype, value.as_str(),
             ) {

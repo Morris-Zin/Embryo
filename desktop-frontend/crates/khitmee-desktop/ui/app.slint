@@ -1639,6 +1639,7 @@ export component AppWindow inherits Window {
         fields: root.child-modal-fields;
         read-only: root.child-modal-read-only || (root.frappe-form-busy
             && (root.frappe-document-doctype == "Stock Entry" || root.frappe-document-doctype == "Journal Entry"
+                || root.frappe-document-doctype == "Exchange Rate Revaluation"
                 || (root.frappe-document-doctype == "Item"
                     && !(root.child-modal-table == "uoms" && root.item-uom-lookup-pending))));
         field-edited(k, v) => { root.child-modal-field-edited(k, v); }

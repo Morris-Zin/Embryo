@@ -149,6 +149,12 @@ impl SourcePicker {
                 ("Stock Entry", "Purchase Invoice") => (
                     vec![supplier, ("posting_date", "Posting Date", "")], vec![submitted], "",
                 ),
+                ("Stock Entry", "Purchase Order") => (
+                    vec![supplier], vec![submitted, ("is_old_subcontracting_flow", "=", json!(1)), company], "",
+                ),
+                ("Stock Entry", "Subcontracting Order") => (
+                    vec![supplier], vec![submitted, company, ("status", "not in", json!(["Completed", "Closed"]))], "",
+                ),
                 ("Stock Entry", "Material Request") => (
                     vec![("material_request_type", "Purpose", REQUEST_PURPOSES[0]), schedule],
                     vec![submitted, ("material_request_type", "in", json!(REQUEST_PURPOSES)),

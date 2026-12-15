@@ -14,7 +14,8 @@ const RATE: &str = "erpnext.stock.utils.get_incoming_rate";
 pub(super) fn handles(doc: &Value, table: &str, field: &str) -> bool {
     doc["doctype"] == STOCK_ENTRY && match table {
         "items" => matches!(field, "item_code" | "uom" | "qty" | "conversion_factor" | "transfer_qty" | "basic_rate"
-            | "serial_no" | "batch_no" | "sample_quantity"),
+            | "serial_no" | "batch_no" | "sample_quantity" | "set_basic_rate_manually"
+            | "secondary_item_type" | "valuation_type"),
         "additional_costs" => matches!(field, "expense_account" | "amount"),
         _ => false,
     }
@@ -106,6 +107,31 @@ pub(super) fn edit_row(
         doc["items"][index]["name"] = name.into();
     }
 
+    if field == "set_basic_rate_manually" {
+        return Ok(());
+    }
+    if matches!(field, "secondary_item_type" | "valuation_type") {
+        let row = &mut doc["items"][index];
+        if truthy(&row["bom_secondary_item"]) {
+            return Ok(());
+        }
+        if field == "secondary_item_type" {
+            if !truthy(&row["secondary_item_type"]) {
+                if truthy(&row["valuation_type"]) {
+                    row["valuation_type"] = json!("");
+                    row["set_basic_rate_manually"] = json!(0);
+                }
+                return Ok(());
+            }
+            if !truthy(&row["valuation_type"]) {
+                row["valuation_type"] = json!("Valuation Rate");
+                row["set_basic_rate_manually"] = json!(0);
+            }
+        } else if truthy(&row["secondary_item_type"]) {
+            row["set_basic_rate_manually"] = json!(if row["valuation_type"] == "Manual" { 1 } else { 0 });
+        }
+        return Ok(());
+    }
     let row = &doc["items"][index];
     let from_source = truthy(&row["s_warehouse"]);
     let mut rate_calls = 0;
@@ -731,6 +757,287 @@ mod tests {
 
 
     #[test]
+    fn stock_entry_transfer_qty_editability_and_uom_visibility_match_desk() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route == RATE { json!(5) } else { Value::Null };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.desk_loads.form_extras.as_mut().unwrap().stock_entry_transfer_qty_editable = true;
+                state.frappe_current_document_payload.as_mut().unwrap()["items"][0]["stock_uom"] = json!("Nos");
+            }
+            app.invoke_frappe_grid_open("items".into(), 0);
+            {
+                let desk = fixture.desk.borrow();
+                let fields = &desk.write.state.child_row_modal.fields;
+                assert!(fields.iter().any(|field| field.key == "conversion_factor"));
+                assert!(fields.iter().any(|field| field.key == "expense_account"));
+                let transfer = fields.iter().find(|field| field.key == "transfer_qty").unwrap();
+                assert!(!transfer.read_only);
+            }
+            app.invoke_child_modal_field_edited("transfer_qty".into(), "6".into());
+            app.invoke_child_modal_field_committed("transfer_qty".into(), "6".into());
+            events.until("transfer quantity valuation", || !app.get_frappe_form_busy());
+            {
+                let state = fixture.state.borrow();
+                let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+                assert_eq!(row["conversion_factor"].as_f64(), Some(2.0));
+                assert_eq!(row["transfer_qty"].as_f64(), Some(6.0));
+                assert_eq!(row["basic_rate"].as_f64(), Some(5.0));
+                assert_eq!(row["basic_amount"].as_f64(), Some(30.0));
+            }
+            let requests = server.requests.lock().unwrap();
+            let rates: Vec<_> = requests.iter().filter(|request| request.route == RATE).collect();
+            assert_eq!(rates.len(), 1);
+            assert_eq!(serde_json::from_str::<Value>(&rates[0].body).unwrap()["args"]["qty"], -6.0);
+            drop(requests);
+            app.invoke_child_modal_closed();
+            fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()["items"][0]["uom"] = json!("Nos");
+            app.invoke_frappe_grid_open("items".into(), 0);
+            let desk = fixture.desk.borrow();
+            let fields = &desk.write.state.child_row_modal.fields;
+            assert!(!fields.iter().any(|field| field.key == "conversion_factor"));
+            assert!(!fields.iter().any(|field| field.key == "transfer_qty"));
+        });
+    }
+
+    #[test]
+    fn stock_entry_uom_selection_fetches_conversion_factor_and_transfer_qty() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route == UOM {
+                    json!({"conversion_factor":2,"transfer_qty":6})
+                } else if request.route == RATE {
+                    json!(5)
+                } else {
+                    Value::Null
+                };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                let row = &mut state.frappe_current_document_payload.as_mut().unwrap()["items"][0];
+                row["uom"] = json!("Nos");
+                row["stock_uom"] = json!("Nos");
+                row["conversion_factor"] = json!(1);
+                row["transfer_qty"] = json!(3);
+            }
+            app.invoke_frappe_grid_open("items".into(), 0);
+            {
+                let desk = fixture.desk.borrow();
+                let fields = &desk.write.state.child_row_modal.fields;
+                assert!(!fields.iter().any(|field| field.key == "conversion_factor"));
+                assert!(!fields.iter().any(|field| field.key == "transfer_qty"));
+            }
+            app.invoke_child_modal_field_edited("uom".into(), "Box".into());
+            app.invoke_child_modal_field_committed("uom".into(), "Box".into());
+            events.until("uom conversion", || !app.get_frappe_form_busy());
+            {
+                let state = fixture.state.borrow();
+                let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+                assert_eq!(row["conversion_factor"].as_f64(), Some(2.0));
+                assert_eq!(row["transfer_qty"].as_f64(), Some(6.0));
+                assert_eq!(row["basic_rate"].as_f64(), Some(5.0));
+                assert_eq!(row["basic_amount"].as_f64(), Some(30.0));
+                let desk = fixture.desk.borrow();
+                let fields = &desk.write.state.child_row_modal.fields;
+                assert!(fields.iter().any(|field| field.key == "conversion_factor"));
+                assert!(fields.iter().any(|field| field.key == "transfer_qty" && field.read_only));
+            }
+            let requests = server.requests.lock().unwrap();
+            let uoms: Vec<_> = requests.iter().filter(|request| request.route == UOM).collect();
+            assert_eq!(uoms.len(), 1);
+            assert_eq!(serde_json::from_str::<Value>(&uoms[0].body).unwrap(), json!({"item_code":"OLD","uom":"Box","qty":3}));
+            let rates: Vec<_> = requests.iter().filter(|request| request.route == RATE).collect();
+            assert_eq!(rates.len(), 1);
+            assert_eq!(serde_json::from_str::<Value>(&rates[0].body).unwrap()["args"]["qty"], -6.0);
+        });
+    }
+
+    #[test]
+    fn stock_entry_secondary_valuation_follows_type_until_cleared() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":{}})));
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["purpose"] = json!("Manufacture");
+                doc["items"][0]["s_warehouse"] = json!("");
+                doc["items"][0]["t_warehouse"] = json!("Finished Goods");
+                doc["items"][0]["is_finished_item"] = json!(0);
+            }
+            app.invoke_frappe_grid_open("items".into(), 0);
+            {
+                let desk = fixture.desk.borrow();
+                let fields = &desk.write.state.child_row_modal.fields;
+                assert!(fields.iter().any(|field| field.key == "secondary_item_type"));
+                assert!(!fields.iter().any(|field| field.key == "valuation_type"));
+            }
+            app.invoke_child_modal_field_edited("secondary_item_type".into(), "By-Product".into());
+            app.invoke_child_modal_field_committed("secondary_item_type".into(), "By-Product".into());
+            events.until("secondary valuation default", || !app.get_frappe_form_busy());
+            {
+                let state = fixture.state.borrow();
+                let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+                assert_eq!(row["valuation_type"], "Valuation Rate");
+                assert_eq!(row["set_basic_rate_manually"], 0);
+                let desk = fixture.desk.borrow();
+                let valuation = desk.write.state.child_row_modal.fields.iter()
+                    .find(|field| field.key == "valuation_type").unwrap();
+                assert!(!valuation.read_only);
+                assert_eq!(valuation.options, "\nValuation Rate\nManual");
+            }
+            app.invoke_child_modal_field_edited("valuation_type".into(), "Manual".into());
+            app.invoke_child_modal_field_committed("valuation_type".into(), "Manual".into());
+            events.until("manual secondary valuation", || !app.get_frappe_form_busy());
+            assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["items"][0]["set_basic_rate_manually"], 1);
+            assert!(fixture.desk.borrow().write.state.child_row_modal.fields.iter()
+                .any(|field| field.key == "basic_rate" && !field.read_only));
+            app.invoke_child_modal_field_edited("secondary_item_type".into(), "".into());
+            app.invoke_child_modal_field_committed("secondary_item_type".into(), "".into());
+            events.until("secondary valuation cleared", || !app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+            assert_eq!(row["valuation_type"], "");
+            assert_eq!(row["set_basic_rate_manually"], 0);
+            let desk = fixture.desk.borrow();
+            assert!(!desk.write.state.child_row_modal.fields.iter().any(|field| field.key == "valuation_type"));
+            assert!(desk.write.state.child_row_modal.fields.iter()
+                .any(|field| field.key == "basic_rate" && field.read_only));
+        });
+    }
+
+    #[test]
+    fn stock_entry_repack_manual_rate_toggle_unlocks_basic_rate() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":{}})));
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["purpose"] = json!("Repack");
+                doc["items"][0]["s_warehouse"] = json!("");
+                doc["items"][0]["t_warehouse"] = json!("Finished Goods");
+                doc["items"][0]["set_basic_rate_manually"] = json!(0);
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+            }
+            assert!(app.get_frappe_child_cells().iter()
+                .any(|cell| cell.field_key == "basic_rate" && !cell.editable));
+            app.invoke_frappe_grid_open("items".into(), 0);
+            {
+                let desk = fixture.desk.borrow();
+                let fields = &desk.write.state.child_row_modal.fields;
+                assert!(fields.iter().any(|field| field.key == "set_basic_rate_manually"));
+                assert!(fields.iter().any(|field| field.key == "basic_rate" && field.read_only));
+            }
+            app.invoke_child_modal_field_edited("set_basic_rate_manually".into(), "1".into());
+            app.invoke_child_modal_field_committed("set_basic_rate_manually".into(), "1".into());
+            events.until("manual rate enabled", || !app.get_frappe_form_busy());
+            events.until("manual rate grid editable", || app.get_frappe_child_cells().iter()
+                .any(|cell| cell.field_key == "basic_rate" && cell.editable));
+            {
+                let state = fixture.state.borrow();
+                assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()["items"][0]["set_basic_rate_manually"], 1);
+                let desk = fixture.desk.borrow();
+                assert!(desk.write.state.child_row_modal.fields.iter()
+                    .any(|field| field.key == "basic_rate" && !field.read_only));
+            }
+            app.invoke_child_modal_field_edited("basic_rate".into(), "7".into());
+            app.invoke_child_modal_field_committed("basic_rate".into(), "7".into());
+            events.until("manual rate amount", || !app.get_frappe_form_busy());
+            {
+                let state = fixture.state.borrow();
+                let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+                assert_eq!(row["basic_rate"].as_f64(), Some(7.0));
+                assert_eq!(row["basic_amount"].as_f64(), Some(21.0));
+            }
+            let requests = server.requests.lock().unwrap();
+            assert!(requests.iter().all(|request| request.route != RATE));
+        });
+    }
+
+    #[test]
+    fn stock_entry_process_loss_fields_update_each_other_without_getting_items() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":{}})));
+            for (field, fieldtype, input, dependent, expected) in [
+                ("process_loss_qty", "Float", "2", "process_loss_percentage", 25.0),
+                ("process_loss_percentage", "Percent", "10", "process_loss_qty", 0.8),
+            ] {
+                let fixture = fixture(&server);
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                    doc["purpose"] = json!("Manufacture");
+                    doc["fg_completed_qty"] = json!(8);
+                    doc["process_loss_qty"] = json!(0);
+                    doc["process_loss_percentage"] = json!(0);
+                }
+                assert!(super::super::desk_writes::edit_transaction_header(
+                    &fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(), field, fieldtype, input,
+                ));
+                events.until("process loss calculated", || !fixture.app.get_frappe_form_busy());
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                assert_eq!(doc[dependent].as_f64(), Some(expected));
+            }
+            let requests = server.requests.lock().unwrap();
+            assert!(requests.iter().all(|request| !request.body.contains("method=get_items")));
+        });
+    }
+
+    #[test]
+    fn stock_entry_rows_inherit_receipt_and_customer_targets() {
+        run_ui(|_| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":{}})));
+            let customer_fixture = fixture(&server);
+            {
+                let mut state = customer_fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["purpose"] = json!("Receive from Customer");
+                doc["to_warehouse"] = json!("Header Target");
+                doc["items"][0]["scio_detail"] = json!("SIO-ITEM");
+                doc["items"][0]["t_warehouse"] = json!("Customer Target");
+            }
+            customer_fixture.app.invoke_frappe_grid_add("items".into());
+            {
+                let state = customer_fixture.state.borrow();
+                let rows = state.frappe_current_document_payload.as_ref().unwrap()["items"].as_array().unwrap();
+                assert_eq!(rows[1]["t_warehouse"], "Customer Target");
+            }
+
+            let receipt_fixture = fixture(&server);
+            {
+                let mut state = receipt_fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["purpose"] = json!("Material Receipt");
+                doc["to_warehouse"] = json!("Receipts");
+                crate::frappe_core::form::repaint_frappe_form(&receipt_fixture.app, &mut state);
+            }
+            receipt_fixture.app.invoke_frappe_grid_add("items".into());
+            {
+                let state = receipt_fixture.state.borrow();
+                let rows = state.frappe_current_document_payload.as_ref().unwrap()["items"].as_array().unwrap();
+                assert_eq!(rows[1]["t_warehouse"], "Receipts");
+            }
+            receipt_fixture.app.invoke_frappe_grid_open("items".into(), 0);
+            assert!(receipt_fixture.desk.borrow().write.state.child_row_modal.fields.iter()
+                .any(|field| field.key == "basic_rate" && !field.read_only));
+            assert!(receipt_fixture.app.get_frappe_child_cells().iter()
+                .any(|cell| cell.field_key == "basic_rate" && cell.editable));
+        });
+    }
+
+    #[test]
     fn stock_entry_legacy_serial_and_batch_edits_clear_bundle_and_revalue() {
         run_ui(|events| {
             let server = DeskServer::new(|_| DeskReply::json(json!({"message": 5})));
@@ -1306,6 +1613,21 @@ mod tests {
                 {"name":"Stock Entry Detail","fields":[
                     {"fieldname":"item_code","fieldtype":"Link","options":"Item","in_list_view":1},
                     {"fieldname":"qty","fieldtype":"Float","in_list_view":1},
+                    {"fieldname":"uom","fieldtype":"Link","options":"UOM"},
+                    {"fieldname":"stock_uom","fieldtype":"Link","options":"UOM","read_only":1},
+                    {"fieldname":"conversion_factor","fieldtype":"Float","depends_on":"eval:doc.uom != doc.stock_uom"},
+                    {"fieldname":"transfer_qty","fieldtype":"Float","depends_on":"eval:doc.uom != doc.stock_uom","read_only":1},
+                    {"fieldname":"expense_account","fieldtype":"Link","options":"Account",
+                        "depends_on":"eval:cint(erpnext.is_perpetual_inventory_enabled(parent.company))"},
+                    {"fieldname":"secondary_item_type","fieldtype":"Select","options":"\nCo-Product\nBy-Product\nScrap\nAdditional Finished Good",
+                        "depends_on":"eval:parent.purpose == \"Manufacture\" && doc.t_warehouse && !doc.is_finished_item",
+                        "read_only_depends_on":"eval:doc.bom_secondary_item"},
+                    {"fieldname":"valuation_type","fieldtype":"Select","options":"\nValuation Rate\n% of Component Cost\nManual",
+                        "depends_on":"secondary_item_type",
+                        "read_only_depends_on":"eval:!doc.secondary_item_type || doc.bom_secondary_item"},
+                    {"fieldname":"set_basic_rate_manually","fieldtype":"Check","default":"0",
+                        "depends_on":"eval:parent.purpose===\"Repack\" && doc.t_warehouse"},
+                    {"fieldname":"basic_rate","fieldtype":"Currency","in_list_view":1},
                     {"fieldname":"basic_amount","fieldtype":"Currency","read_only":1},
                     {"fieldname":"serial_no","fieldtype":"Small Text"},
                     {"fieldname":"batch_no","fieldtype":"Link","options":"Batch"},
