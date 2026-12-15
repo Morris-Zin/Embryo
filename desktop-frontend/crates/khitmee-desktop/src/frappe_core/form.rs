@@ -1608,6 +1608,8 @@ pub(crate) fn append_frappe_child_table(
                         text: cell_text.into(),
                         numeric: *numeric,
                         bold: !*numeric && (*bold || (fieldtype == "Link" && options == &"Item")),
+                        indicator: super::grid_indicators::grid_indicator_color(document, table_fieldname, item, fieldname)
+                            .unwrap_or_default().into(),
                     });
                     cell_x += *column_width;
                 }
@@ -4188,6 +4190,39 @@ frappe.ui.form.on("Test Doc", {
         assert!(labels.iter().any(|label| label == "Metadata Column"));
         assert!(!labels.iter().any(|label| label == "Omitted Column"));
         assert!(!labels.iter().any(|label| label == "Hidden Field"));
+    }
+
+    #[test]
+    fn child_grid_item_cells_carry_row_indicator_colors() {
+        let meta = json!({"docs": [{"name": "Stock Entry Detail", "fields": [
+            {"fieldname": "item_code", "fieldtype": "Link", "options": "Item", "in_list_view": 1},
+            {"fieldname": "qty", "fieldtype": "Float", "in_list_view": 1}
+        ]}]});
+        let document = json!({
+            "doctype": "Stock Entry",
+            "items": [
+                {"item_code": "BLUE", "qty": 1},
+                {"item_code": "GREEN", "qty": 2, "actual_qty": 2, "s_warehouse": "Stores"},
+                {"item_code": "ORANGE", "qty": 3, "actual_qty": 2, "s_warehouse": "Stores"},
+                {"qty": 1}
+            ]
+        });
+        let mut cells = Vec::new();
+        append_frappe_child_table(
+            &json!({"fieldname": "items", "options": "Stock Entry Detail"}),
+            0.0, 0.0, 700.0, &meta, &document,
+            &mut Vec::new(), &mut Vec::new(), &mut cells, &mut Vec::new(),
+            &std::collections::HashMap::new(),
+            &crate::SysDefaults::default(),
+            |_, _| ("USD".into(), "$".into()),
+            true,
+        );
+        let cell = |row, key| cells.iter().find(|cell| cell.row_index == row && cell.field_key.as_str() == key).unwrap();
+        assert_eq!(cell(0, "item_code").indicator.as_str(), "blue");
+        assert_eq!(cell(1, "item_code").indicator.as_str(), "green");
+        assert_eq!(cell(2, "item_code").indicator.as_str(), "orange");
+        assert!(cell(3, "item_code").indicator.is_empty());
+        assert!(cell(0, "qty").indicator.is_empty());
     }
 
     #[test]
