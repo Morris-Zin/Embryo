@@ -2792,7 +2792,10 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 
 fn dialog_field_to_slint(spec: &DialogFieldSpec) -> FrappeDialogField {
     let options: Vec<SharedString> = if matches!(spec.fieldtype.as_str(), "Select" | "Variant Number") {
-        spec.options.split('\n').filter(|option| !option.is_empty()).map(|option| option.trim().into()).collect()
+        spec.options.split('\n')
+            .filter(|option| spec.fieldtype != "Variant Number" || !option.is_empty())
+            .map(|option| option.trim().into())
+            .collect()
     } else {
         Vec::new()
     };

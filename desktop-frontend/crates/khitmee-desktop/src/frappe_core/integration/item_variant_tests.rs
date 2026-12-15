@@ -469,3 +469,24 @@ fn existing_and_manufacturer_variants_open_saved_items() {
         }
     });
 }
+
+#[test]
+fn ordinary_select_keeps_blank_option_while_variant_numbers_drop_it() {
+    use slint::Model;
+    let spec = |fieldtype: &str| crate::frappe_write::state::DialogFieldSpec {
+        key: "target".into(),
+        label: "Target".into(),
+        value: String::new(),
+        fieldtype: fieldtype.into(),
+        options: "\nFG-1\nFG-2".into(),
+        required: false,
+        checked: false,
+        read_only: false,
+        description: String::new(),
+    };
+    let select = crate::frappe_core::integration::dialog_field_to_slint(&spec("Select"));
+    assert_eq!(select.select_options.iter().map(|option| option.to_string()).collect::<Vec<_>>(), ["", "FG-1", "FG-2"]);
+    assert_eq!(select.select_index, 0);
+    let numbers = crate::frappe_core::integration::dialog_field_to_slint(&spec("Variant Number"));
+    assert_eq!(numbers.select_options.iter().map(|option| option.to_string()).collect::<Vec<_>>(), ["FG-1", "FG-2"]);
+}
