@@ -785,6 +785,48 @@
 			return "khitmee.counter.sale." + state.context.cashier_user;
 		}
 
+		function selectValue(select, value) {
+			if (!select) return;
+			const target = value || "";
+			if (target && select.options && !Array.from(select.options, function (choice) { return choice.value; }).includes(target)) {
+				select.appendChild(option(target, target));
+			}
+			select.value = target;
+		}
+
+		function restorePendingSale(payload) {
+			if (!payload) {
+				renderLines();
+				return;
+			}
+			if (payload.warehouse) selectValue(els.warehouse, payload.warehouse);
+			if (payload.customer) selectValue(els.customer, payload.customer);
+			if (payload.price_list && els.priceList) els.priceList.value = payload.price_list;
+			if (els.paymentMode && Object.prototype.hasOwnProperty.call(payload, "payment_mode")) {
+				selectValue(els.paymentMode, payload.payment_mode || "");
+			}
+			if (payload.printer_type && document.querySelectorAll) {
+				document.querySelectorAll('input[name="printer_type"]').forEach(function (radio) {
+					radio.checked = radio.value === payload.printer_type;
+				});
+			}
+			state.correctsClientVoucherId = payload.corrects_client_voucher_id || null;
+			state.lines = Array.isArray(payload.items)
+				? payload.items.map(function (item) {
+					return {
+						item_code: item.item_code,
+						item_name: item.item_name || "",
+						uom: item.uom,
+						qty: Number(item.qty || 0),
+						rate: Number(item.rate || 0),
+						packing_rates: item.packing_rates,
+						actual_qty: Number(item.actual_qty || 0),
+					};
+				})
+				: [];
+			renderLines();
+		}
+
 		function rememberPosting(pending) {
 			try {
 				if (pending) sessionStorage.setItem(postingStorageKey(), JSON.stringify(pending));
@@ -1105,16 +1147,18 @@
 
 		loadContext()
 			.then(function () {
-				renderLines();
 				if (mode === "sales") {
 					let pending;
 					try { pending = sessionStorage.getItem(postingStorageKey()); } catch (error) { pending = null; }
 					if (pending) {
-						rememberPosting(JSON.parse(pending));
+						const parsed = JSON.parse(pending);
+						restorePendingSale(parsed?.payload);
+						rememberPosting(parsed);
 						submit();
 						return;
 					}
 				}
+				renderLines();
 				els.search.focus();
 				setStatus("Ready. Scan a barcode or press F2 to search.", "success");
 			})
