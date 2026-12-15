@@ -285,24 +285,30 @@ mod windows_imp {
         }
     }
 
-    pub fn forward_to_existing(pipe_name: &str, route: Option<&str>) -> io::Result<()> {
+    fn connect_client(pipe_name: &str) -> io::Result<OwnedHandle> {
         let pipe_name_wide = wide(pipe_name);
         let connect_deadline = Instant::now() + Duration::from_millis(u64::from(CONNECT_WAIT_MS));
-        let client = loop {
+        loop {
             match open_client(&pipe_name_wide) {
                 Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
                     let remaining = connect_deadline.saturating_duration_since(Instant::now());
                     if remaining.is_zero() {
                         return Err(error);
                     }
-                    let wait_ms = u32::try_from(remaining.as_millis()).unwrap_or(CONNECT_WAIT_MS).max(1);
+                    let wait_ms = u32::try_from(remaining.as_millis())
+                        .unwrap_or(CONNECT_WAIT_MS)
+                        .max(1);
                     if unsafe { WaitNamedPipeW(pipe_name_wide.as_ptr(), wait_ms) } == 0 {
                         return Err(last_error());
                     }
                 }
-                result => break result?,
+                result => return result,
             }
-        };
+        }
+    }
+
+    pub fn forward_to_existing(pipe_name: &str, route: Option<&str>) -> io::Result<()> {
+        let client = connect_client(pipe_name)?;
         let bytes = route.unwrap_or("\n").as_bytes();
         let mut primary_pid = 0;
         unsafe {
@@ -378,7 +384,7 @@ mod windows_imp {
         let (send, receive) = std::sync::mpsc::channel();
         spawn_listener(server, move |route| send.send(route).unwrap());
 
-        let stalled_before_route = open_client(&wide(&name)).unwrap();
+        let stalled_before_route = connect_client(&name).unwrap();
         forward_to_existing(&name, Some(path)).unwrap();
         assert_eq!(
             receive
@@ -389,7 +395,7 @@ mod windows_imp {
         );
         drop(stalled_before_route);
 
-        let stalled_before_ack = open_client(&wide(&name)).unwrap();
+        let stalled_before_ack = connect_client(&name).unwrap();
         stalled_before_ack
             .write(b"\n", Instant::now() + CLIENT_EXCHANGE_TIMEOUT)
             .unwrap();
