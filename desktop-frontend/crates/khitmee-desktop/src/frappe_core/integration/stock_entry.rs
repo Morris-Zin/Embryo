@@ -927,7 +927,10 @@ mod tests {
                 doc["items"][0]["s_warehouse"] = json!("");
                 doc["items"][0]["t_warehouse"] = json!("Finished Goods");
                 doc["items"][0]["set_basic_rate_manually"] = json!(0);
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
             }
+            assert!(app.get_frappe_child_cells().iter()
+                .any(|cell| cell.field_key == "basic_rate" && !cell.editable));
             app.invoke_frappe_grid_open("items".into(), 0);
             {
                 let desk = fixture.desk.borrow();
@@ -938,6 +941,8 @@ mod tests {
             app.invoke_child_modal_field_edited("set_basic_rate_manually".into(), "1".into());
             app.invoke_child_modal_field_committed("set_basic_rate_manually".into(), "1".into());
             events.until("manual rate enabled", || !app.get_frappe_form_busy());
+            events.until("manual rate grid editable", || app.get_frappe_child_cells().iter()
+                .any(|cell| cell.field_key == "basic_rate" && cell.editable));
             {
                 let state = fixture.state.borrow();
                 assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()["items"][0]["set_basic_rate_manually"], 1);
@@ -1015,6 +1020,7 @@ mod tests {
                 let doc = state.frappe_current_document_payload.as_mut().unwrap();
                 doc["purpose"] = json!("Material Receipt");
                 doc["to_warehouse"] = json!("Receipts");
+                crate::frappe_core::form::repaint_frappe_form(&receipt_fixture.app, &mut state);
             }
             receipt_fixture.app.invoke_frappe_grid_add("items".into());
             {
@@ -1025,6 +1031,8 @@ mod tests {
             receipt_fixture.app.invoke_frappe_grid_open("items".into(), 0);
             assert!(receipt_fixture.desk.borrow().write.state.child_row_modal.fields.iter()
                 .any(|field| field.key == "basic_rate" && !field.read_only));
+            assert!(receipt_fixture.app.get_frappe_child_cells().iter()
+                .any(|cell| cell.field_key == "basic_rate" && cell.editable));
         });
     }
 
@@ -1616,7 +1624,7 @@ mod tests {
                         "read_only_depends_on":"eval:!doc.secondary_item_type || doc.bom_secondary_item"},
                     {"fieldname":"set_basic_rate_manually","fieldtype":"Check","default":"0",
                         "depends_on":"eval:parent.purpose===\"Repack\" && doc.t_warehouse"},
-                    {"fieldname":"basic_rate","fieldtype":"Currency"},
+                    {"fieldname":"basic_rate","fieldtype":"Currency","in_list_view":1},
                     {"fieldname":"basic_amount","fieldtype":"Currency","read_only":1},
                     {"fieldname":"serial_no","fieldtype":"Small Text"},
                     {"fieldname":"batch_no","fieldtype":"Link","options":"Batch"},
