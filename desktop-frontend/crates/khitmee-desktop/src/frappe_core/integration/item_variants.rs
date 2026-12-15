@@ -14,6 +14,7 @@ enum AttributeValues {
 pub(super) struct VariantDialog {
     kind: VariantKind,
     values: Vec<AttributeValues>,
+    fields: Vec<DialogFieldSpec>,
     existing: Option<String>,
 }
 
@@ -44,9 +45,29 @@ pub(super) fn copy_field_options(meta: &Value, doc: &Value) -> Vec<String> {
         {
             return None;
         }
-        Some(name)
+        let label = field["label"].as_str().filter(|label| !label.is_empty()).unwrap_or(name);
+        Some(format!("{label} ({name})"))
     });
-    std::iter::once("").chain(available).map(str::to_owned).collect()
+    std::iter::once(String::new()).chain(available).collect()
+}
+
+pub(super) fn variant_settings_option_value(value: &str) -> String {
+    let Some(inner) = value.strip_suffix(')') else { return value.into() };
+    let Some((label, name)) = inner.rsplit_once(" (") else { return value.into() };
+    if !label.is_empty() && !name.is_empty()
+        && name.chars().all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_')
+    {
+        name.into()
+    } else {
+        value.into()
+    }
+}
+
+pub(super) fn variant_settings_value(doc: &Value, table: &str, field: &str, value: &str) -> String {
+    if doc["doctype"] != "Item Variant Settings" || table != "fields" || field != "field_name" {
+        return value.into();
+    }
+    variant_settings_option_value(value)
 }
 
 pub(super) fn view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, action: &str) {
@@ -89,6 +110,39 @@ fn range(spec: &Value) -> (f64, f64, f64) {
     (number(&spec["from_range"]), number(&spec["to_range"]), number(&spec["increment"]))
 }
 
+fn flt6(value: f64) -> f64 {
+    (value * 1e6).round() / 1e6
+}
+
+fn numeric_text(value: f64) -> String {
+    let value = flt6(value);
+    if value == 0.0 { "0".into() } else { value.to_string() }
+}
+
+fn numeric_value(min: f64, max: f64, step: f64, text: &str) -> Option<f64> {
+    let value = text.trim().parse::<f64>().ok().filter(|value| value.is_finite())?;
+    let ratio = (value - min) / step;
+    (min <= value && value <= max && step > 0.0 && (ratio.round() - ratio).abs() <= 1e-6).then_some(value)
+}
+
+// erpnext/stock/doctype/item/item.js numeric_suggestions
+fn numeric_suggestions(min: f64, max: f64, step: f64, text: &str) -> Vec<String> {
+    if step <= 0.0 || min > max {
+        return Vec::new();
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        let mut preview = Vec::new();
+        let mut value = min;
+        while value <= max && preview.len() < 50 {
+            preview.push(numeric_text(value));
+            value = flt6(value + step);
+        }
+        return preview;
+    }
+    numeric_value(min, max, step, text).map(|value| vec![numeric_text(value)]).unwrap_or_default()
+}
+
 pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, action: &str) {
     let Some(doc) = state.frappe_current_document_payload.clone() else { return };
     if state.frappe_current_document.is_empty() || desk.write.state.quick_entry.open
@@ -120,7 +174,7 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
     } else {
         attributes(&doc).map(|(attribute, spec)| {
             if !frappe_boolish(spec.get("numeric_values")) {
-                let mut input = field(attribute, attribute, "Link");
+                let mut input = field(attribute, attribute, "Data");
                 input.options = "Item Attribute Value".into();
                 return input;
             }
@@ -145,8 +199,9 @@ fn multiple_fields(client: &ErpClient, doc: &Value) -> Result<(Vec<DialogFieldSp
         ]).map_err(|error| friendly_message(error.as_ref()))?;
         if frappe_boolish(spec.get("numeric_values")) {
             let (min, max, step) = range(&spec);
-            let mut input = field(&index.to_string(), attribute, "Data");
-            input.description = format!("Comma-separated values from {min} to {max} in steps of {step}");
+            let mut input = field(&index.to_string(), attribute, "Variant Number");
+            input.description = "Search values...".into();
+            input.options = numeric_suggestions(min, max, step, "").join("\n");
             fields.push(input);
             values.push(AttributeValues::Range(attribute.into(), min, max, step));
         } else {
@@ -156,12 +211,11 @@ fn multiple_fields(client: &ErpClient, doc: &Value) -> Result<(Vec<DialogFieldSp
             })).map_err(|error| friendly_message(error.as_ref()))?;
             let choices: Vec<_> = rows.as_array().into_iter().flatten()
                 .filter_map(|row| row["attribute_value"].as_str().map(str::to_owned)).collect();
-            fields.push(field(&format!("heading:{index}"), attribute, "Section Break"));
-            if !choices.is_empty() {
-                fields.push(field(&format!("all:{index}"), &format!("Select all {attribute} values"), "Check"));
-            }
+            let mut search = field(&format!("search:{index}"), attribute, "Variant Search");
+            search.description = "Search values...".into();
+            fields.push(search);
             for (choice, value) in choices.iter().enumerate() {
-                fields.push(field(&format!("{index}:{choice}"), value, "Check"));
+                fields.push(field(&format!("{index}:{choice}"), value, "Pill Check"));
             }
             values.push(AttributeValues::Choices(attribute.into(), choices));
         }
@@ -173,10 +227,12 @@ fn show(app: &AppWindow, desk: &mut FullDeskControllers, kind: VariantKind, doc:
         mut fields: Vec<DialogFieldSpec>, values: Vec<AttributeValues>) {
     let mut draft = json!({});
     if kind != VariantKind::Manufacturer && frappe_truthy(doc.get("image")) {
-        fields.push(field("use_template_image", "Create a variant with the template image.", "Check"));
+        let image = field("use_template_image", "Create a variant with the template image.", "Check");
+        if kind == VariantKind::Multiple { fields.insert(0, image); } else { fields.push(image); }
         draft["use_template_image"] = json!(0);
     }
-    desk.item_variant_dialog = Some(VariantDialog { kind, values, existing: None });
+    let base_fields = fields.clone();
+    desk.item_variant_dialog = Some(VariantDialog { kind, values, fields: base_fields, existing: None });
     let title = if kind == VariantKind::Multiple { "Select Attribute Values" } else { "Create Variant" };
     desk.write.state.quick_entry = QuickEntryState {
         open: true, doctype: "Item".into(), title: title.into(), draft_doc: draft, fields, ..Default::default()
@@ -196,11 +252,9 @@ fn selections(values: &[AttributeValues], draft: &Value) -> Result<Value, String
             AttributeValues::Range(attribute, min, max, step) => {
                 let mut choices = Vec::new();
                 for text in input.as_str().unwrap_or_default().split(',').map(str::trim).filter(|text| !text.is_empty()) {
-                    let value = text.parse::<f64>().ok().filter(|value| value.is_finite()
-                        && min <= value && value <= max && *step > 0.0
-                        && (((value - min) / step).round() - (value - min) / step).abs() <= 1e-6)
-                        .ok_or_else(|| format!("{attribute}: {text} is outside the configured values."))?;
-                    let value = json!(((value * 1e6).round() / 1e6).to_string());
+                    let value = numeric_value(*min, *max, *step, text)
+                        .ok_or_else(|| format!("{attribute}: remove invalid value(s) {text}"))?;
+                    let value = json!(numeric_text(value));
                     if !choices.contains(&value) {
                         choices.push(value);
                     }
@@ -216,22 +270,94 @@ fn selections(values: &[AttributeValues], draft: &Value) -> Result<Value, String
     Ok(Value::Object(selected))
 }
 
-pub(super) fn edit(desk: &mut FullDeskControllers, key: &str, value: &str) {
-    let prompt = &mut desk.write.state.quick_entry;
-    prompt.update_field(key, value);
-    if let Some(dialog) = &desk.item_variant_dialog {
-        for (index, spec) in dialog.values.iter().enumerate() {
-            let AttributeValues::Choices(_, choices) = spec else { continue };
-            let group = format!("all:{index}");
-            if key == group {
-                for choice in 0..choices.len() {
-                    prompt.update_field(&format!("{index}:{choice}"), value);
+fn choice_key(key: &str) -> Option<(usize, usize)> {
+    if key.starts_with("search:") || key.starts_with("choose:") {
+        return None;
+    }
+    let (attribute, choice) = key.split_once(':')?;
+    Some((attribute.parse().ok()?, choice.parse().ok()?))
+}
+
+fn draft_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Number(number)) => number.to_string(),
+        Some(Value::Bool(value)) => value.to_string(),
+        _ => String::new(),
+    }
+}
+
+// erpnext/stock/doctype/item/item.js filter_list
+fn rebuild_multiple_fields(prompt: &mut QuickEntryState, dialog: &VariantDialog) {
+    if dialog.kind != VariantKind::Multiple {
+        return;
+    }
+    let mut matches = vec![0usize; dialog.values.len()];
+    let mut fields = Vec::with_capacity(dialog.fields.len());
+    for base in &dialog.fields {
+        let mut field = base.clone();
+        if let Some(current) = prompt.fields.iter().find(|current| current.key == field.key) {
+            field.options = current.options.clone();
+        }
+        field.value = draft_text(prompt.draft_doc.get(&field.key));
+        field.checked = frappe_boolish(prompt.draft_doc.get(&field.key));
+        if let Some((attribute, _)) = choice_key(&field.key) {
+            let query = prompt.draft_doc.get(format!("search:{attribute}"))
+                .and_then(Value::as_str).unwrap_or_default().to_lowercase();
+            if !field.checked {
+                let matched = query.is_empty() || field.label.to_lowercase().contains(&query);
+                if !matched || matches.get(attribute).copied().unwrap_or(50) >= 50 {
+                    continue;
                 }
-            } else if key.starts_with(&format!("{index}:")) {
-                let all = (0..choices.len()).all(|choice|
-                    frappe_boolish(prompt.draft_doc.get(format!("{index}:{choice}"))));
-                prompt.update_field(&group, if all { "1" } else { "0" });
+                if let Some(count) = matches.get_mut(attribute) {
+                    *count += 1;
+                }
             }
+        }
+        fields.push(field);
+    }
+    prompt.fields = fields;
+}
+
+fn refresh_numeric_suggestions(prompt: &mut QuickEntryState, values: &[AttributeValues], index: usize, close: bool) {
+    let Some(AttributeValues::Range(_, min, max, step)) = values.get(index) else { return };
+    let key = index.to_string();
+    let input = prompt.draft_doc.get(&key).and_then(Value::as_str).unwrap_or_default();
+    let trailing = input.rsplit(',').next().unwrap_or(input);
+    let options = if close { Vec::new() } else { numeric_suggestions(*min, *max, *step, trailing) };
+    if let Some(field) = prompt.fields.iter_mut().find(|field| field.key == key) {
+        field.options = options.join("\n");
+    }
+}
+
+pub(super) fn edit(desk: &mut FullDeskControllers, key: &str, value: &str) {
+    let choose = key.strip_prefix("choose:").and_then(|index| index.parse::<usize>().ok())
+        .filter(|index| desk.item_variant_dialog.as_ref().is_some_and(|dialog|
+            matches!(dialog.values.get(*index), Some(AttributeValues::Range(..)))));
+    let prompt = &mut desk.write.state.quick_entry;
+    if let Some(index) = choose {
+        let input_key = index.to_string();
+        let current = prompt.draft_doc.get(&input_key).and_then(Value::as_str).unwrap_or_default();
+        let prefix = current.rsplit_once(',').map(|(head, _)| format!("{head}, ")).unwrap_or_default();
+        prompt.update_field(&input_key, &format!("{prefix}{value}"));
+    } else {
+        prompt.update_field(key, value);
+    }
+    if let Some(dialog) = &desk.item_variant_dialog {
+        if let Some(index) = choose {
+            refresh_numeric_suggestions(prompt, &dialog.values, index, true);
+        } else if let Ok(index) = key.parse::<usize>() {
+            if matches!(dialog.values.get(index), Some(AttributeValues::Range(..))) {
+                refresh_numeric_suggestions(prompt, &dialog.values, index, false);
+            }
+        }
+        if key.starts_with("search:") || choice_key(key).is_some() {
+            if let Some((attribute, _)) = choice_key(key) {
+                if frappe_boolish(prompt.draft_doc.get(key)) {
+                    prompt.update_field(&format!("search:{attribute}"), "");
+                }
+            }
+            rebuild_multiple_fields(prompt, dialog);
         }
         prompt.error_message.clear();
     }

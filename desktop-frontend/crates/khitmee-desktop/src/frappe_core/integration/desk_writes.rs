@@ -522,8 +522,9 @@ fn edit_grid_field(
     ) else { return false };
     let Some(doc) = state.frappe_current_document_payload.as_mut() else { return false };
     let was_inclusive = value_is_truthy(doc[table_key][row].get("included_in_print_rate"));
+    let mapped_value = super::item_variants::variant_settings_value(doc, table_key, field, value);
     if grid_read_only(app, doc, &table) || value_is_truthy(definition.get("read_only"))
-        || !update_child_row_field(doc, table_key, row, field, value,
+        || !update_child_row_field(doc, table_key, row, field, &mapped_value,
             definition["fieldtype"].as_str().unwrap_or_default())
     {
         return false;
@@ -1617,33 +1618,33 @@ pub(super) fn choose_child_link(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
-    let modal = &desk.write.state.child_row_modal;
-    if payment_reconciliation::handles_amount(doc, &modal.table_fieldname, field) {
-        payment_reconciliation::edit_amount(app, state, desk, modal.row_index);
+    let modal_table = desk.write.state.child_row_modal.table_fieldname.clone();
+    let modal_index = desk.write.state.child_row_modal.row_index;
+    if payment_reconciliation::handles_amount(doc, &modal_table, field) {
+        payment_reconciliation::edit_amount(app, state, desk, modal_index);
         return;
     }
-    if super::master_fields::child_edited(app, state, desk, &modal.table_fieldname, modal.row_index, field) {
+    if super::master_fields::child_edited(app, state, desk, &modal_table, modal_index, field) {
         return;
     }
     if material_item {
-        edit_material_request_row(app, state, desk, modal.row_index, field);
+        edit_material_request_row(app, state, desk, modal_index, field);
     } else if stock_item {
-        edit_stock_entry_row(app, state, desk, &modal.table_fieldname, modal.row_index, field);
+        edit_stock_entry_row(app, state, desk, &modal_table, modal_index, field);
     } else if journal_account {
-        edit_journal_account(app, state, desk, modal.row_index, field);
+        edit_journal_account(app, state, desk, modal_index, field);
     } else if item_uom {
         project_item_uom_field(app, "uom", value);
-        lookup_item_uom_factor(app, state, desk, modal.row_index);
+        lookup_item_uom_factor(app, state, desk, modal_index);
     } else if stock_warehouse {
-        edit_stock_warehouse(app, state, desk, modal.row_index, field);
+        edit_stock_warehouse(app, state, desk, modal_index, field);
     } else if tax_account {
-        let index = modal.row_index;
-        edit_tax_account(app, state, desk, index);
-        refresh_grid_modal(app, state, desk, "taxes", index);
+        edit_tax_account(app, state, desk, modal_index);
+        refresh_grid_modal(app, state, desk, "taxes", modal_index);
     } else if field == "item_code" && !value.is_empty() {
-        process_grid_item(app, state, desk, modal.table_fieldname.clone(), modal.row_index);
-    } else if modal.table_fieldname == "items" && transaction_trigger_field(field) {
-        refresh_transaction_item_edit(app, state, desk, modal.row_index, field.to_owned());
+        process_grid_item(app, state, desk, modal_table, modal_index);
+    } else if modal_table == "items" && transaction_trigger_field(field) {
+        refresh_transaction_item_edit(app, state, desk, modal_index, field.to_owned());
     }
 }
 

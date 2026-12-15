@@ -99,6 +99,7 @@ export component DialogTextField inherits Rectangle {
     in property <bool> show-search-affordance: false;
     callback edited(string);
     callback accepted(string);
+    callback focus-gained(string);
     callback focus-lost(string);
     callback search-triggered();
 
@@ -126,7 +127,9 @@ export component DialogTextField inherits Rectangle {
         accessible-role: none;
         edited => { root.edited(self.text); }
         accepted => { root.accepted(self.text); }
-        changed has-focus => { if !self.has-focus { root.focus-lost(self.text); } }
+        changed has-focus => {
+            if self.has-focus { root.focus-gained(self.text); } else { root.focus-lost(self.text); }
+        }
     }
 
     if root.text == "": Text {
@@ -559,6 +562,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <bool> busy: false;
     callback field-edited(string, string);
     callback field-committed(string);
+    callback field-focus-gained(string);
     callback link-search-requested(string, string);
     callback save-clicked();
     callback edit-full-form-clicked();
@@ -704,7 +708,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                     for field in root.alternate-items ? [] : root.fields: VerticalLayout {
                         spacing: 4px;
 
-                        if field.fieldtype != "Check" && field.fieldtype != "Button": Text {
+                        if field.fieldtype != "Check" && field.fieldtype != "Pill Check" && field.fieldtype != "Button": Text {
                             text: field.label + (field.required ? " *" : "");
                             color: FrappeTokens.text;
                             font-family: Design.font-family;
@@ -755,6 +759,97 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             }
                         }
 
+                        if field.fieldtype == "Pill Check": HorizontalLayout {
+                            spacing: 6px;
+                            Rectangle {
+                                width: max(32px, pill-label.preferred-width + (field.checked ? 38px : 24px));
+                                height: 28px;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: field.checked ? FrappeTokens.text-strong : FrappeTokens.checkbox-border;
+                                background: field.checked ? FrappeTokens.text-strong : FrappeTokens.control-bg;
+                                accessible-role: checkbox;
+                                accessible-label: field.label;
+                                accessible-checked: field.checked;
+                                accessible-enabled: !field.read-only;
+                                TouchArea {
+                                    enabled: !field.read-only && !root.busy;
+                                    clicked => { root.field-edited(field.key, field.checked ? "0" : "1"); }
+                                }
+                                pill-label := Text {
+                                    x: 12px;
+                                    height: parent.height;
+                                    text: field.label;
+                                    color: field.checked ? FrappeTokens.surface : FrappeTokens.text-strong;
+                                    font-family: Design.font-family;
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                }
+                                if field.checked: Text {
+                                    x: parent.width - 20px;
+                                    width: 12px;
+                                    height: parent.height;
+                                    text: "×";
+                                    color: FrappeTokens.surface;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        if field.fieldtype == "Variant Number": VerticalLayout {
+                            spacing: 4px;
+                            DialogTextField {
+                                text: field.value;
+                                placeholder-text: "Search values...";
+                                accessible-name: field.label;
+                                read-only: field.read-only;
+                                edited(val) => { root.field-edited(field.key, val); }
+                                accepted(_) => { root.field-committed(field.key); }
+                                focus-lost(_) => { root.field-committed(field.key); }
+                            }
+                            if field.select-options.length > 0: Rectangle {
+                                height: (field.select-options.length < 5 ? field.select-options.length : 5) * 28px + 4px;
+                                border-radius: 6px;
+                                border-width: 1px;
+                                border-color: FrappeTokens.border;
+                                background: FrappeTokens.surface;
+                                clip: true;
+                                Flickable {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    content-width: self.width;
+                                    content-height: field.select-options.length * 28px;
+                                    for option[index] in field.select-options: Rectangle {
+                                        x: 0px;
+                                        y: index * 28px;
+                                        width: parent.width;
+                                        height: 28px;
+                                        accessible-role: list-item;
+                                        accessible-label: "Choose " + option;
+                                        TouchArea {
+                                            enabled: !root.busy;
+                                            clicked => { root.field-edited("choose:" + field.key, option); }
+                                        }
+                                        Text {
+                                            x: 10px;
+                                            width: parent.width - 20px;
+                                            height: parent.height;
+                                            text: option;
+                                            color: FrappeTokens.text-strong;
+                                            font-family: Design.font-family;
+                                            font-size: 12px;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text": DialogMultiLineField {
                             text: field.value;
                             placeholder-text: field.description;
@@ -783,7 +878,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             clicked => { root.field-committed(field.key); }
                         }
 
-                        if field.fieldtype != "Button" && field.fieldtype != "Section Break" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.fieldtype != "Button" && field.fieldtype != "Section Break" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Pill Check" && field.fieldtype != "Variant Number" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
@@ -791,6 +886,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             show-search-affordance: field.fieldtype == "Link" && !field.read-only;
                             edited(val) => { root.field-edited(field.key, val); }
                             accepted(_) => { root.field-committed(field.key); }
+                            focus-gained(_) => { root.field-focus-gained(field.key); }
                             focus-lost(_) => { root.field-committed(field.key); }
                             search-triggered => { root.link-search-requested(field.key, field.options); }
                         }
@@ -957,7 +1053,7 @@ export component FrappeChildRowModal inherits Rectangle {
                     for field in root.fields: VerticalLayout {
                         spacing: 4px;
 
-                        if field.fieldtype != "Check" && field.fieldtype != "Button": Text {
+                        if field.fieldtype != "Check" && field.fieldtype != "Pill Check" && field.fieldtype != "Button": Text {
                             text: field.label + (field.required ? " *" : "");
                             color: FrappeTokens.text;
                             font-family: Design.font-family;
