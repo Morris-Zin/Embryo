@@ -1307,6 +1307,12 @@ pub(crate) fn frappe_child_grid_in_list_view_overrides(
             }
         }
     }
+    if document["doctype"] == "Stock Entry" {
+        let visible = super::boot::frappe_perpetual_inventory_enabled(boot, document).unwrap_or(true);
+        for fieldname in ["cost_center", "expense_account"] {
+            overrides.entry("items".to_owned()).or_default().insert(fieldname.to_owned(), visible);
+        }
+    }
     overrides
 }
 

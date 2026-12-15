@@ -15,7 +15,7 @@ pub(super) fn handles(doc: &Value, table: &str, field: &str) -> bool {
     doc["doctype"] == STOCK_ENTRY && match table {
         "items" => matches!(field, "item_code" | "uom" | "qty" | "conversion_factor" | "transfer_qty" | "basic_rate"
             | "serial_no" | "batch_no" | "sample_quantity" | "set_basic_rate_manually"
-            | "secondary_item_type" | "valuation_type"),
+            | "secondary_item_type" | "valuation_type" | "expense_account" | "cost_center"),
         "additional_costs" => matches!(field, "expense_account" | "amount"),
         _ => false,
     }
@@ -88,6 +88,17 @@ pub(super) fn edit_row(
         }
         field
     };
+    if matches!(field, "expense_account" | "cost_center") {
+        let value = doc["items"][index][field].clone();
+        if truthy(&value) {
+            for row in doc["items"].as_array_mut().into_iter().flatten() {
+                if !truthy(&row[field]) {
+                    row[field] = value.clone();
+                }
+            }
+        }
+        return Ok(());
+    }
     let warehouse = |row: &Value| {
         ["s_warehouse", "t_warehouse"].into_iter()
             .find_map(|field| row[field].as_str().filter(|value| !value.is_empty()))
@@ -1458,6 +1469,76 @@ mod tests {
     }
 
     #[test]
+    fn stock_entry_account_fields_follow_company_perpetual_inventory() {
+        run_ui(|_| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":null})));
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            for (enabled, visible) in [(1, true), (0, false)] {
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_boot = Some(json!({
+                        "user":{"can_write":["Stock Entry"]},
+                        "docs":[{"doctype":":Company","name":"Co","enable_perpetual_inventory":enabled}]
+                    }));
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                let columns = app.get_frappe_child_columns();
+                assert_eq!(columns.iter().any(|column| column.label == "Difference Account"), visible);
+                assert_eq!(columns.iter().any(|column| column.label == "Cost Center"), visible);
+                app.invoke_frappe_grid_open("items".into(), 0);
+                {
+                    let desk = fixture.desk.borrow();
+                    let fields = &desk.write.state.child_row_modal.fields;
+                    assert_eq!(fields.iter().any(|field| field.key == "expense_account"), visible);
+                    assert_eq!(fields.iter().any(|field| field.key == "cost_center"), visible);
+                }
+                app.invoke_child_modal_closed();
+            }
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_boot = Some(json!({"user":{"can_write":["Stock Entry"]}}));
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+            }
+            let columns = app.get_frappe_child_columns();
+            assert!(columns.iter().any(|column| column.label == "Difference Account"));
+            assert!(columns.iter().any(|column| column.label == "Cost Center"));
+            app.invoke_frappe_grid_open("items".into(), 0);
+            let desk = fixture.desk.borrow();
+            let fields = &desk.write.state.child_row_modal.fields;
+            assert!(fields.iter().any(|field| field.key == "expense_account"));
+            assert!(fields.iter().any(|field| field.key == "cost_center"));
+        });
+    }
+
+    #[test]
+    fn stock_entry_item_account_edits_copy_only_blank_rows() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":null})));
+            let fixture = fixture(&server);
+            fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()["items"] = json!([
+                {"doctype":"Stock Entry Detail","idx":1,"item_code":"A","expense_account":"","cost_center":""},
+                {"doctype":"Stock Entry Detail","idx":2,"item_code":"B","expense_account":"","cost_center":""},
+                {"doctype":"Stock Entry Detail","idx":3,"item_code":"C","expense_account":"Existing Account","cost_center":"Existing Center"}
+            ]);
+            let app = &fixture.app;
+            app.invoke_frappe_grid_open("items".into(), 0);
+            app.invoke_child_modal_field_committed("expense_account".into(), "Operations".into());
+            events.until("copy expense account", || !app.get_frappe_form_busy());
+            app.invoke_child_modal_field_committed("cost_center".into(), "Production".into());
+            events.until("copy cost center", || !app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let rows = &state.frappe_current_document_payload.as_ref().unwrap()["items"];
+            assert_eq!(rows[0]["expense_account"], "Operations");
+            assert_eq!(rows[1]["expense_account"], "Operations");
+            assert_eq!(rows[2]["expense_account"], "Existing Account");
+            assert_eq!(rows[0]["cost_center"], "Production");
+            assert_eq!(rows[1]["cost_center"], "Production");
+            assert_eq!(rows[2]["cost_center"], "Existing Center");
+        });
+    }
+
+    #[test]
     fn stock_entry_subcontracting_inward_blocks_add_for_return_and_delivery() {
         run_ui(|_| {
             let server = DeskServer::new(|_| DeskReply::json(json!({"message":null})));
@@ -1617,7 +1698,9 @@ mod tests {
                     {"fieldname":"stock_uom","fieldtype":"Link","options":"UOM","read_only":1},
                     {"fieldname":"conversion_factor","fieldtype":"Float","depends_on":"eval:doc.uom != doc.stock_uom"},
                     {"fieldname":"transfer_qty","fieldtype":"Float","depends_on":"eval:doc.uom != doc.stock_uom","read_only":1},
-                    {"fieldname":"expense_account","fieldtype":"Link","options":"Account",
+                    {"fieldname":"expense_account","label":"Difference Account","fieldtype":"Link","options":"Account",
+                        "depends_on":"eval:cint(erpnext.is_perpetual_inventory_enabled(parent.company))"},
+                    {"fieldname":"cost_center","label":"Cost Center","fieldtype":"Link","options":"Cost Center",
                         "depends_on":"eval:cint(erpnext.is_perpetual_inventory_enabled(parent.company))"},
                     {"fieldname":"secondary_item_type","fieldtype":"Select","options":"\nCo-Product\nBy-Product\nScrap\nAdditional Finished Good",
                         "depends_on":"eval:parent.purpose == \"Manufacture\" && doc.t_warehouse && !doc.is_finished_item",
