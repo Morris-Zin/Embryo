@@ -14,6 +14,9 @@ mod item_transactions;
 pub(super) mod party_items;
 pub(super) mod party_overview;
 mod link_queries;
+pub(crate) mod material_request;
+#[cfg(test)]
+mod material_request_tests;
 pub(super) mod item_opening;
 #[cfg(test)]
 mod boot_cache_tests;
@@ -2270,6 +2273,7 @@ fn reactive_modal_field<'a>(
     let doc = state.frappe_current_document_payload.as_ref()?;
     let table = &modal.table_fieldname;
     let reactive = stock_entry::handles(doc, table, key) || journal_entry::handles(doc, table, key)
+        || material_request::handles_row(doc, table, key)
         || master_fields::handles_child(doc, table, key) || desk_writes::item_uom_cell(doc, table, key)
         || payment_reconciliation::handles_amount(doc, table, key)
         || (doc["doctype"] == "Stock Entry" && table == "items" && matches!(key, "s_warehouse" | "t_warehouse"));
@@ -4890,15 +4894,16 @@ pub fn bind_full_desk_callbacks(
                 let index = if duplicate { desk.write.duplicate_child_row_in_modal(doc, meta.as_ref()) }
                     else { desk.write.add_child_row_in_modal(doc, meta.as_ref()) };
                 if let Some(index) = index {
-                    let modal = &mut desk.write.state.child_row_modal;
-                    let table = &modal.table_fieldname;
+                    let table = desk.write.state.child_row_modal.table_fieldname.clone();
+                    material_request::initialize_row(doc, &table, index);
                     if doc["doctype"] == "Stock Entry" && table == "items" {
-                        stock_entry::inherit_tracking_preference(&mut doc[table][index], legacy_tracking);
+                        stock_entry::inherit_tracking_preference(&mut doc[table.as_str()][index], legacy_tracking);
                     }
                     if let Some(meta) = meta.as_ref() {
-                        accounting_dimensions::copy_first_row(desk_loads.form_extras.as_ref(), doc, table, index, meta);
+                        accounting_dimensions::copy_first_row(desk_loads.form_extras.as_ref(), doc, &table, index, meta);
                     }
-                    modal.fields = crate::frappe_write::child_table::extract_child_row_fields(doc, &doc[table][index], meta.as_ref());
+                    desk.write.state.child_row_modal.fields =
+                        crate::frappe_write::child_table::extract_child_row_fields(doc, &doc[table.as_str()][index], meta.as_ref());
                 }
                 desk_writes::refresh_grid(&app, &mut state);
             }
