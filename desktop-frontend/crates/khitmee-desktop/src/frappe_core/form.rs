@@ -2019,7 +2019,7 @@ pub(crate) fn edit_frappe_form_field(
     }
     doc["__unsaved"] = serde_json::json!(1);
     state.frappe_form_dirty = true;
-    app.set_frappe_form_dirty(true);
+    app.set_frappe_form_dirty(doc["doctype"] != super::integration::payment_reconciliation::DOCTYPE);
     if app.get_frappe_primary_action_text() == "Submit" {
         app.set_frappe_primary_action_text("Save".into());
     }
@@ -4520,7 +4520,7 @@ fn apply_frappe_form(
     app.set_frappe_custom_actions(slint_model(custom_actions));
     app.set_frappe_section_breaks(slint_model(section_breaks));
     app.set_frappe_form_sections(slint_model(sections));
-    app.set_frappe_form_dirty(is_unsaved_new || state.frappe_form_dirty);
+    app.set_frappe_form_dirty((is_unsaved_new || state.frappe_form_dirty) && doctype != payment_reconciliation::DOCTYPE);
     if preserve_editors {
         update_form_fields(app, fields);
     } else {
