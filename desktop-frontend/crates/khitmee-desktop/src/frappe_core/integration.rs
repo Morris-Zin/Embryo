@@ -6019,6 +6019,40 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_report_bar_tooltip_follows_the_hovered_row_end() {
+        use super::desktop_test_support::{run_ui, visible_element};
+        use slint::{platform::WindowEvent, LogicalPosition, LogicalSize};
+        run_ui(|_| {
+            let app = AppWindow::new().unwrap();
+            app.window().set_size(LogicalSize::new(1440.0, 1000.0));
+            app.set_current_screen(10);
+            let mut report = ReportController::new("USD");
+            report.apply_report_result(khitmee_erp::report::parse_query_report_response(
+                "Receivables", &serde_json::json!({
+                    "result": [["0-30", 8]],
+                    "chart": {"type": "horizontal-bar", "data": {"labels": ["0-30", "31-60"], "datasets": [
+                        {"name": "Outstanding", "values": [8, 3]}
+                    ]}}
+                }),
+            ));
+            app.set_report_chart(report.chart_plot());
+            let chart = visible_element(&app, "Horizontal Bar report chart").unwrap();
+            let origin = chart.absolute_position();
+            let tip = "0-30\nOutstanding  8";
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(origin.x + 20.0, origin.y + 70.0),
+            });
+            let tooltip = visible_element(&app, tip).unwrap_or_else(|| panic!("missing {tip:?}"));
+            assert!(tooltip.absolute_position().y > origin.y + 20.0);
+            assert!(tooltip.absolute_position().x > origin.x + 100.0);
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(origin.x + 20.0, origin.y + 2.0),
+            });
+            assert!(visible_element(&app, tip).is_none());
+        });
+    }
+
+    #[test]
     fn query_report_chart_uses_only_the_run_response() {
         use super::desktop_test_support::{DeskReply, DeskServer};
         use serde_json::{json, Value};

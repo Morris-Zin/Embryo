@@ -111,19 +111,74 @@ export component QueryReportChart inherits Rectangle {
     if root.horizontal: Rectangle {
         VerticalLayout {
             padding: 12px; spacing: 6px;
-            for sample in root.plot.samples: HorizontalLayout {
-                spacing: 8px;
-                Text { width: 82px; text: sample.label; color: Theme.text; vertical-alignment: center; }
-                Rectangle {
+            for sample in root.plot.samples: Rectangle {
+                if root.hovered-slot == sample.slot: Rectangle {
+                    width: parent.width; height: parent.height;
+                    background: Theme.text.with-alpha(0.06);
+                }
+                HorizontalLayout {
+                    width: parent.width; height: parent.height;
+                    spacing: 8px;
+                    Text { width: 82px; text: sample.label; color: Theme.text; vertical-alignment: center; }
                     Rectangle {
-                        x: parent.width * min(sample.ratio, root.plot.zero);
-                        y: parent.height * 0.2; height: parent.height * 0.6;
-                        width: parent.width * abs(sample.ratio - root.plot.zero);
-                        background: root.ink(sample.series);
-                        accessible-role: text; accessible-label: sample.detail;
+                        Rectangle {
+                            x: parent.width * min(sample.ratio, root.plot.zero);
+                            y: parent.height * 0.2; height: parent.height * 0.6;
+                            width: parent.width * abs(sample.ratio - root.plot.zero);
+                            background: root.ink(sample.series);
+                        }
                     }
-                    TouchArea {
-                        changed has-hover => { root.hovered = self.has-hover ? sample.detail : ""; }
+                }
+                TouchArea {
+                    width: parent.width; height: parent.height;
+                    changed has-hover => {
+                        if (self.has-hover) {
+                            root.hovered = sample.detail;
+                            root.hovered-label = sample.label;
+                            root.hovered-slot = sample.slot;
+                        } else if (root.hovered-slot == sample.slot) {
+                            root.hovered = "";
+                            root.hovered-label = "";
+                            root.hovered-slot = -1;
+                        }
+                    }
+                }
+                if root.hovered-slot == sample.slot: Rectangle {
+                    property <length> end: 90px + (parent.width - 90px) * max(sample.ratio, root.plot.zero);
+                    width: min(240px, parent.width);
+                    height: 30px + root.plot.series.length * 20px;
+                    x: self.end + 8px + self.width <= parent.width
+                        ? self.end + 8px
+                        : max(0px, self.end - 8px - self.width);
+                    y: (parent.height - self.height) / 2;
+                    border-radius: Theme.radius-md;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    accessible-role: text;
+                    accessible-label: root.hovered;
+                    Text {
+                        x: 10px; y: 7px; width: parent.width - 20px; height: 16px;
+                        text: root.hovered-label; color: Theme.text; font-size: 12px; font-weight: Theme.font-weight-semibold;
+                        overflow: elide; vertical-alignment: center;
+                    }
+                    for tip-sample in root.plot.samples: Rectangle {
+                        visible: tip-sample.slot == root.hovered-slot;
+                        x: 10px; y: 27px + tip-sample.series * 20px; width: parent.width - 20px; height: 18px;
+                        Rectangle {
+                            x: 0px; y: 5px; width: 8px; height: 8px; border-radius: 4px;
+                            background: root.ink(tip-sample.series);
+                        }
+                        Text {
+                            x: 14px; width: parent.width - 88px; height: parent.height;
+                            text: root.plot.series[tip-sample.series]; color: Theme.text-muted; font-size: 12px;
+                            overflow: elide; vertical-alignment: center;
+                        }
+                        Text {
+                            x: parent.width - 70px; width: 70px; height: parent.height;
+                            text: tip-sample.detail-value; color: Theme.text; font-size: 12px; font-weight: Theme.font-weight-semibold;
+                            overflow: elide; horizontal-alignment: right; vertical-alignment: center;
+                        }
                     }
                 }
             }
@@ -133,22 +188,6 @@ export component QueryReportChart inherits Rectangle {
                 for tick in root.plot.ticks: Text {
                     text: tick; color: Theme.text; horizontal-alignment: center; font-size: 11px;
                 }
-            }
-        }
-        if root.hovered != "": Rectangle {
-            width: min(260px, parent.width - 24px);
-            height: horizontal-tooltip-copy.preferred-height + 12px;
-            x: max(12px, parent.width - self.width - 12px);
-            y: 8px;
-            border-radius: Theme.radius-md;
-            background: Theme.surface;
-            border-width: 1px;
-            border-color: Theme.border;
-            horizontal-tooltip-copy := Text {
-                x: 8px; y: 6px; width: parent.width - 16px;
-                text: root.hovered; wrap: word-wrap;
-                accessible-role: text; accessible-label: root.hovered;
-                color: Theme.text; font-size: 12px;
             }
         }
     }
