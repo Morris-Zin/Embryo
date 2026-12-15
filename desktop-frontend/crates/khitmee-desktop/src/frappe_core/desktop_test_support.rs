@@ -18,9 +18,27 @@ pub(super) const DESK_TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct HeadlessPlatform(mpsc::Sender<UiEvent>);
 
+thread_local! {
+    static HEADLESS_WINDOW: RefCell<Option<Rc<MinimalSoftwareWindow>>> = const { RefCell::new(None) };
+}
+
+pub(super) fn render_headless_frame(width: u32, height: u32) -> Vec<slint::Rgb8Pixel> {
+    let window = HEADLESS_WINDOW
+        .with(|slot| slot.borrow().clone())
+        .expect("headless software window");
+    window.set_size(slint::PhysicalSize::new(width, height));
+    let mut pixels = vec![slint::Rgb8Pixel::default(); (width * height) as usize];
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut pixels, width as usize);
+    });
+    pixels
+}
+
 impl Platform for HeadlessPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-        Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        HEADLESS_WINDOW.with(|slot| *slot.borrow_mut() = Some(window.clone()));
+        Ok(window)
     }
 
     fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
@@ -43,6 +61,17 @@ impl EventLoopProxy for HeadlessPlatform {
 pub(super) struct UiEvents(mpsc::Receiver<UiEvent>);
 
 impl UiEvents {
+    pub fn until_with_timers(&self, label: &str, finished: impl Fn() -> bool) {
+        let deadline = Instant::now() + DESK_TEST_TIMEOUT;
+        while !finished() {
+            assert!(Instant::now() < deadline, "waiting for {label}: timed out");
+            slint::platform::update_timers_and_animations();
+            if let Ok(event) = self.0.recv_timeout(Duration::from_millis(10)) {
+                event();
+            }
+        }
+    }
+
     pub fn until(&self, label: &str, finished: impl Fn() -> bool) {
         let deadline = Instant::now() + DESK_TEST_TIMEOUT;
         while !finished() {

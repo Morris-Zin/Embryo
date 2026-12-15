@@ -1,0 +1,5 @@
+2026-12-12T10:04:13Z rust_oracle_diff start
+2026-12-12T10:04:26Z rust_oracle_diff rc=1 perf_parity start
+2026-12-12T10:04:34Z perf_parity rc=0 done
+2026-12-12T10:06:23Z rust_oracle_diff retry start
+2026-12-12T10:06:34Z rust_oracle_diff retry rc=0

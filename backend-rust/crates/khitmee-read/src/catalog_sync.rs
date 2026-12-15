@@ -8,7 +8,8 @@ use chrono::{Duration, NaiveDateTime};
 use khitmee_proto::wire::{CatalogSyncItem, SyncCatalogRequest, SyncCatalogResponse};
 use khitmee_proto::{AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason};
 use serde_json::{Map, Value};
-use sqlx::{FromRow, MySqlPool, QueryBuilder};
+use sqlx::mysql::MySqlRow;
+use sqlx::{FromRow, MySqlPool, QueryBuilder, Row};
 
 use crate::permissions::{
     DocTypeReadCheck, check_doctype_read, require_logged_in, validate_price_list,
@@ -16,8 +17,9 @@ use crate::permissions::{
 };
 use crate::pricing::fetch_live_rates_and_quantities;
 
-pub const SYNC_SCHEMA_VERSION: u32 = 1;
+pub const SYNC_SCHEMA_VERSION: u32 = 2;
 pub const SYNC_OVERLAP_SECONDS: i64 = 10;
+const SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS: i64 = 300;
 pub const MAX_DELTA_AGE_HOURS: i64 = 24;
 pub const MAX_CATALOG_ITEMS: usize = 20_000;
 pub const STALE_AFTER_SECONDS: u32 = 120;
@@ -29,7 +31,7 @@ struct PermVersionRow {
     max_modified: Option<NaiveDateTime>,
 }
 
-#[derive(Debug, FromRow)]
+#[derive(Debug)]
 struct CatalogMetadataRow {
     item_code: String,
     item_name: Option<String>,
@@ -38,7 +40,30 @@ struct CatalogMetadataRow {
     brand: Option<String>,
     barcode: Option<String>,
     barcode_text: Option<String>,
+    barcodes: Vec<String>,
     modified: Option<NaiveDateTime>,
+}
+
+impl<'r> FromRow<'r, MySqlRow> for CatalogMetadataRow {
+    fn from_row(row: &'r MySqlRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            item_code: row.try_get("item_code")?,
+            item_name: row.try_get("item_name")?,
+            stock_uom: row.try_get("stock_uom")?,
+            item_group: row.try_get("item_group")?,
+            brand: row.try_get("brand")?,
+            barcode: row.try_get("barcode")?,
+            barcode_text: row.try_get("barcode_text")?,
+            barcodes: Vec::new(),
+            modified: row.try_get("modified")?,
+        })
+    }
+}
+
+#[derive(Debug, FromRow)]
+struct CatalogBarcodeRow {
+    parent: String,
+    barcode: Option<String>,
 }
 
 /// Format `NaiveDateTime` identically to Python `datetime.strftime("%Y-%m-%d %H:%M:%S.%f")`.
@@ -120,6 +145,33 @@ pub fn build_sync_token(
         }
     }
     token
+}
+
+/// Return a watermark older than any write the standard overlap cannot prove visible.
+pub fn transaction_safe_checkpoint(
+    now: NaiveDateTime,
+    oldest_started: Option<NaiveDateTime>,
+) -> NaiveDateTime {
+    match oldest_started {
+        Some(started) if started <= now - Duration::seconds(SYNC_OVERLAP_SECONDS) => started,
+        _ => now,
+    }
+}
+
+pub enum TransactionVisibility {
+    Readable(Option<NaiveDateTime>),
+    Unobserved,
+}
+
+pub fn catalog_checkpoint(now: NaiveDateTime, visibility: TransactionVisibility) -> NaiveDateTime {
+    match visibility {
+        TransactionVisibility::Readable(oldest_started) => {
+            transaction_safe_checkpoint(now, oldest_started)
+        }
+        TransactionVisibility::Unobserved => {
+            now - Duration::seconds(SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS)
+        }
+    }
 }
 
 /// Determine whether the incoming state requires a full reset (exact parity with `catalog.py`).
@@ -237,6 +289,18 @@ pub async fn handle_sync_catalog(
         .fetch_one(pool)
         .await?;
     let now_text = format_frappe_datetime(now);
+    let transaction_visibility = sqlx::query_scalar::<_, Option<NaiveDateTime>>(
+        "SELECT MIN(TRX_STARTED) FROM information_schema.INNODB_TRX",
+    )
+    .fetch_one(pool)
+    .await;
+    let checkpoint = match transaction_visibility {
+        Ok(oldest_started) => {
+            catalog_checkpoint(now, TransactionVisibility::Readable(oldest_started))
+        }
+        Err(_) => catalog_checkpoint(now, TransactionVisibility::Unobserved),
+    };
+    let checkpoint_text = format_frappe_datetime(checkpoint);
 
     let perm_row: PermVersionRow = sqlx::query_as(
         r#"
@@ -256,8 +320,14 @@ pub async fn handle_sync_catalog(
     let permission_version = format!("plain:{}:{perm_modified}", perm_row.cnt);
 
     let incoming = parse_sync_state(req.state.as_ref());
-    let (reset, previous_since) =
-        should_reset_catalog(&incoming, &permission_version, warehouse, price_list, customer, now);
+    let (reset, previous_since) = should_reset_catalog(
+        &incoming,
+        &permission_version,
+        warehouse,
+        price_list,
+        customer,
+        now,
+    );
 
     let mut tombstoned_codes: Vec<String> = Vec::new();
     let mut complete = true;
@@ -338,6 +408,7 @@ pub async fn handle_sync_catalog(
             item_group: row.item_group.clone().unwrap_or_default(),
             brand: row.brand.clone().unwrap_or_default(),
             barcode_text: row.barcode_text.clone().unwrap_or_default(),
+            barcodes: row.barcodes.clone(),
             modified: row.modified.map(format_frappe_datetime).unwrap_or_default(),
         };
         active_by_code.insert(code, item);
@@ -369,7 +440,7 @@ pub async fn handle_sync_catalog(
 
     let sync_token = build_sync_token(
         SYNC_SCHEMA_VERSION,
-        &now_text,
+        &checkpoint_text,
         &permission_version,
         warehouse,
         price_list,
@@ -528,6 +599,26 @@ async fn fetch_catalog_metadata(
         for row in rows {
             result.insert(row.item_code.clone(), row);
         }
+
+        let mut barcode_qb = QueryBuilder::new(
+            "SELECT parent, barcode FROM `tabItem Barcode` WHERE parentfield = 'barcodes' AND parent IN (",
+        );
+        {
+            let mut sep = barcode_qb.separated(", ");
+            for code in chunk {
+                sep.push_bind(code.as_str());
+            }
+        }
+        barcode_qb.push(") ORDER BY parent, barcode");
+        let barcode_rows: Vec<CatalogBarcodeRow> =
+            barcode_qb.build_query_as().fetch_all(pool).await?;
+        for barcode_row in barcode_rows {
+            if let Some(metadata) = result.get_mut(&barcode_row.parent)
+                && let Some(barcode) = barcode_row.barcode.filter(|barcode| !barcode.is_empty())
+            {
+                metadata.barcodes.push(barcode);
+            }
+        }
     }
     Ok(result)
 }
@@ -574,10 +665,36 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_accounts_for_transactions_older_than_the_overlap() {
+        let now = parse_frappe_datetime("2026-01-02 10:00:11.000000").unwrap();
+        let started_before_overlap = parse_frappe_datetime("2026-01-02 10:00:00.000000");
+        assert_eq!(
+            transaction_safe_checkpoint(now, started_before_overlap),
+            started_before_overlap.unwrap()
+        );
+
+        let started_inside_overlap = parse_frappe_datetime("2026-01-02 10:00:05.000000");
+        assert_eq!(
+            transaction_safe_checkpoint(now, started_inside_overlap),
+            now
+        );
+        assert_eq!(transaction_safe_checkpoint(now, None), now);
+    }
+
+    #[test]
+    fn uninspectable_transactions_use_the_bounded_overlap_checkpoint() {
+        let now = parse_frappe_datetime("2026-01-02 10:00:11.000000").unwrap();
+        assert_eq!(
+            catalog_checkpoint(now, TransactionVisibility::Unobserved),
+            now - Duration::seconds(SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS)
+        );
+    }
+
+    #[test]
     fn reset_triggers_on_midnight_stale_scope_or_permission_change() {
         let now = parse_frappe_datetime("2026-01-02 12:00:00.000000").unwrap();
         let valid_token = build_sync_token(
-            1,
+            SYNC_SCHEMA_VERSION,
             "2026-01-02 11:58:00.000000",
             "plain:0:",
             "Shop 1",
@@ -610,7 +727,7 @@ mod tests {
     #[test]
     fn catalog_sync_response_wire_json_matches_contract() {
         let resp = SyncCatalogResponse {
-            schema_version: 1,
+            schema_version: 2,
             reset: false,
             sync_token: "{}".into(),
             server_time: "2026-01-02 12:00:00.000000".into(),
@@ -621,12 +738,13 @@ mod tests {
                     item_code: "KM-00001".into(),
                     item_name: "Tea".into(),
                     stock_uom: "Nos".into(),
-                    barcode: "111".into(),
+                    barcode: "111 222".into(),
                     rate: 12.5,
                     actual_qty: 7.0,
                     item_group: "Food".into(),
                     brand: "House".into(),
                     barcode_text: "111 222".into(),
+                    barcodes: vec!["111 222".into()],
                     modified: "2026-01-02 11:00:00.000000".into(),
                 },
                 CatalogSyncItem::Tombstone {
@@ -636,9 +754,10 @@ mod tests {
             ],
         };
         let v = serde_json::to_value(&resp).unwrap();
-        assert_eq!(v["schema_version"], 1);
+        assert_eq!(v["schema_version"], 2);
         assert_eq!(v["items"][0]["item_code"], "KM-00001");
         assert_eq!(v["items"][0]["rate"], 12.5);
+        assert_eq!(v["items"][0]["barcodes"], serde_json::json!(["111 222"]));
         assert!(v["items"][0].get("valuation_rate").is_none());
         assert_eq!(v["items"][1]["item_code"], "OLD-ITEM");
         assert_eq!(v["items"][1]["deleted"], true);

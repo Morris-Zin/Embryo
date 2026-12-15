@@ -213,9 +213,37 @@ pub fn tax_value_editable(row: &Value, field: &str) -> Option<bool> {
     }
 }
 
+fn stock_entry_depends_visible(
+    expression: &str,
+    row: &Value,
+    doc: &Value,
+    perpetual_inventory: Option<bool>,
+) -> bool {
+    let expression = expression.trim();
+    if expression.is_empty() {
+        return true;
+    }
+    let expression = expression.strip_prefix("eval:").unwrap_or(expression);
+    const PERPETUAL: &str = "erpnext.is_perpetual_inventory_enabled(parent.company)";
+    if expression.contains("erpnext.") {
+        if !expression.contains(PERPETUAL) {
+            return true;
+        }
+        let Some(enabled) = perpetual_inventory else { return true };
+        let literal = if enabled { "true" } else { "false" };
+        let expression = expression
+            .replace(&format!("cint({PERPETUAL})"), literal)
+            .replace(PERPETUAL, literal);
+        return crate::frappe_core::form::frappe_eval_condition_expression_with_parent(&expression, row, doc);
+    }
+    crate::frappe_core::form::frappe_eval_condition_expression_with_parent(expression, row, doc)
+}
+
 pub fn extract_child_row_fields(
+    doc: &Value,
     row: &Value,
     child_meta: Option<&Value>,
+    perpetual_inventory: Option<bool>,
 ) -> Vec<DialogFieldSpec> {
     if let Some(meta) = child_meta {
         let resolved = extract_doctype_meta(meta, "").unwrap_or_else(|| meta.clone());
@@ -230,7 +258,6 @@ pub fn extract_child_row_fields(
                             | "Column Break"
                             | "Tab Break"
                             | "HTML"
-                            | "Button"
                             | "Heading"
                     ) {
                         return None;
@@ -239,7 +266,29 @@ pub fn extract_child_row_fields(
                         return None;
                     }
                     let key = field.get("fieldname").and_then(Value::as_str)?.to_owned();
-                    if key.is_empty() {
+                    let stock_entry_row = doc["doctype"] == "Stock Entry" && row["doctype"] == "Stock Entry Detail";
+                    if stock_entry_row && field["depends_on"].as_str().is_some_and(|expression| {
+                        !stock_entry_depends_visible(expression, row, doc, perpetual_inventory)
+                    }) {
+                        return None;
+                    }
+                    let locked_manual_rate = stock_entry_row && key == "basic_rate"
+                        && doc["purpose"] != "Material Receipt"
+                        && !value_is_truthy(row.get("set_basic_rate_manually"));
+                    if key == "exchange_rate" && resolved.get("__stock_company_currency")
+                        .is_some_and(|currency| row["account_currency"] == *currency)
+                    {
+                        return None;
+                    }
+                    if key.is_empty()
+                        || fieldtype == "Button" && !(crate::frappe_core::integration::stock_selector::row_button(&key, &row["doctype"])
+                            && (doc["doctype"] != "Sales Invoice" && doc["doctype"] != "Purchase Invoice" || value_is_truthy(doc.get("update_stock")))
+                            && field["depends_on"].as_str().is_none_or(|expr| {
+                                crate::frappe_core::form::frappe_eval_condition_expression_with_parent(
+                                    expr.trim_start_matches("eval:"), row, doc,
+                                )
+                            }))
+                    {
                         return None;
                     }
                     let label = field
@@ -250,19 +299,29 @@ pub fn extract_child_row_fields(
                         .to_owned();
                     let val = row.get(&key);
                     let tax_editable = tax_value_editable(row, &key);
+                    let mut options = field["options"].as_str().unwrap_or_default().to_owned();
+                    if resolved["name"] == "Variant Field" && key == "field_name" && fieldtype == "Select" {
+                        if let Some(current) = val.and_then(Value::as_str).filter(|value| !value.is_empty()) {
+                            options.push('\n');
+                            options.push_str(current);
+                        }
+                    }
                     Some(DialogFieldSpec {
                         key,
                         label,
                         value: json_value_to_display_string(val),
                         fieldtype: fieldtype.to_owned(),
-                        options: field
-                            .get("options")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
+                        options,
                         required: tax_editable.unwrap_or_else(|| value_is_truthy(field.get("reqd"))),
                         checked: value_is_truthy(val),
-                        read_only: value_is_truthy(field.get("read_only")) || tax_editable == Some(false),
+                        read_only: value_is_truthy(field.get("read_only")) || tax_editable == Some(false)
+                            || locked_manual_rate
+                            || stock_entry_row && field["read_only_depends_on"].as_str().is_some_and(|expression| {
+                                let expression = expression.trim();
+                                !expression.is_empty() && crate::frappe_core::form::frappe_eval_condition_expression_with_parent(
+                                    expression.strip_prefix("eval:").unwrap_or(expression), row, doc,
+                                )
+                            }),
                         description: field
                             .get("description")
                             .and_then(Value::as_str)
@@ -383,7 +442,7 @@ mod tests {
         assert_eq!(doc["items"][0]["item_code"], "ITEM-A");
         assert_eq!(doc["items"][0]["idx"], 1);
 
-        let fields = extract_child_row_fields(&doc["items"][0], Some(&child_meta));
+        let fields = extract_child_row_fields(&doc, &doc["items"][0], Some(&child_meta), None);
         assert_eq!(fields.len(), 5);
         assert_eq!(fields[0].key, "item_code");
         assert_eq!(fields[0].value, "ITEM-A");

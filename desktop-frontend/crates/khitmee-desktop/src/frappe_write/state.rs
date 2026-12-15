@@ -18,6 +18,7 @@ pub enum ConfirmActionKind {
     Cancel,
     Submit,
     Amend,
+    BundleQuantity,
 }
 
 impl ConfirmActionKind {
@@ -27,6 +28,7 @@ impl ConfirmActionKind {
             Self::Cancel => "cancel",
             Self::Submit => "submit",
             Self::Amend => "amend",
+            Self::BundleQuantity => "bundle-quantity",
         }
     }
 
@@ -36,6 +38,7 @@ impl ConfirmActionKind {
             "cancel" => Some(Self::Cancel),
             "submit" => Some(Self::Submit),
             "amend" => Some(Self::Amend),
+            "bundle-quantity" => Some(Self::BundleQuantity),
             _ => None,
         }
     }
@@ -60,6 +63,7 @@ impl ConfirmActionKind {
                 "Yes".to_owned(),
                 false,
             ),
+            Self::BundleQuantity => ("Confirm".into(), String::new(), "Yes".into(), false),
             Self::Amend => (
                 format!("Amend {doctype}"),
                 format!(
@@ -103,7 +107,7 @@ pub fn json_value_to_display_string(value: Option<&Value>) -> String {
 
 pub fn coerce_field_json_value(fieldtype: &str, raw_value: &str) -> Value {
     match fieldtype {
-        "Check" => {
+        "Check" | "Pill Check" => {
             let checked = matches!(raw_value.trim(), "1" | "true" | "True" | "yes");
             json!(if checked { 1 } else { 0 })
         }
@@ -213,6 +217,9 @@ impl LinkAutocompleteState {
 pub struct QuickEntryState {
     pub open: bool,
     pub doctype: String,
+    pub title: String,
+    pub primary_action: String,
+    pub description: String,
     pub fields: Vec<DialogFieldSpec>,
     pub draft_doc: Value,
     pub error_message: String,
@@ -327,6 +334,9 @@ impl QuickEntryState {
         }
         self.open = true;
         self.link_source = None;
+        self.title.clear();
+        self.primary_action.clear();
+        self.description.clear();
         self.doctype = doctype.to_owned();
         self.fields = fields;
         self.draft_doc = draft;
@@ -341,7 +351,7 @@ impl QuickEntryState {
             if field.key == key {
                 fieldtype = field.fieldtype.clone();
                 field.value = raw_value.to_owned();
-                if field.fieldtype == "Check" {
+                if matches!(field.fieldtype.as_str(), "Check" | "Pill Check") {
                     field.checked = matches!(raw_value.trim(), "1" | "true" | "True" | "yes");
                 }
                 break;
@@ -380,6 +390,9 @@ impl QuickEntryState {
     pub fn close(&mut self) {
         self.open = false;
         self.link_source = None;
+        self.title.clear();
+        self.primary_action.clear();
+        self.description.clear();
         self.busy = false;
         self.error_message.clear();
     }
@@ -395,6 +408,7 @@ pub struct ChildRowModalState {
     pub total_rows: usize,
     pub fields: Vec<DialogFieldSpec>,
     pub read_only: bool,
+    pub perpetual_inventory: Option<bool>,
 }
 
 impl ChildRowModalState {

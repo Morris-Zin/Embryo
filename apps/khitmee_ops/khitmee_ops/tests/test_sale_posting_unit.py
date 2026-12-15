@@ -1,4 +1,7 @@
+import importlib.util
 import json
+import math
+import random
 import shutil
 import subprocess
 import tempfile
@@ -37,6 +40,56 @@ class TestSalePosting(unittest.TestCase):
 		self.assertEqual(digest(-0.0), digest("0"))
 		self.assertNotEqual(digest(0), digest(None))
 
+	def test_validator_accepts_sum_of_erpnext_rounded_rows(self):
+		items = [{"item_code": "SKU", "qty": 0.1, "uom": "Nos", "rate": 1.24} for _ in range(100)]
+		lines = [
+			SimpleNamespace(item_code="SKU", qty=0.1, uom="Nos", rate=1.24, amount=0.12)
+			for _ in range(100)
+		]
+		doc = SimpleNamespace(currency="MMK", items=lines, rounded_total=0, grand_total=12.0, payments=[])
+		payload = {
+			"currency": "MMK",
+			"items": items,
+			"payment_mode": None,
+			"displayed_terms": {
+				"rates": ["1.24"] * 100,
+				"amounts": ["0.12"] * 100,
+				"total": "12.00",
+			},
+		}
+
+		sale_posting._validate_terms(doc, payload)
+
+		doc.items[0].amount = 0.13
+		with self.assertRaises(sale_posting.PostingFailed) as failure:
+			sale_posting._validate_terms(doc, payload)
+		self.assertEqual(failure.exception.code, "terms_changed")
+
+	def test_validator_accepts_erpnext_rounded_payable_total(self):
+		items = [{"item_code": "SKU", "qty": 0.5, "uom": "Nos", "rate": 333} for _ in range(101)]
+		lines = [
+			SimpleNamespace(item_code="SKU", qty=0.5, uom="Nos", rate=333, amount=166.50)
+			for _ in range(101)
+		]
+		doc = SimpleNamespace(currency="MMK", items=lines, rounded_total=16816.0, grand_total=16816.5, payments=[])
+		payload = {
+			"currency": "MMK",
+			"items": items,
+			"payment_mode": None,
+			"displayed_terms": {
+				"rates": ["333.00"] * 101,
+				"amounts": ["166.50"] * 101,
+				"total": "16816.00",
+			},
+		}
+
+		sale_posting._validate_terms(doc, payload)
+
+		payload["displayed_terms"] = dict(payload["displayed_terms"], total="16816.50")
+		with self.assertRaises(sale_posting.PostingFailed) as failure:
+			sale_posting._validate_terms(doc, payload)
+		self.assertEqual(failure.exception.code, "terms_changed")
+
 	def test_legacy_pending_retry_still_requires_original_payload(self):
 		sale = {"items": [{"item_code": "SKU", "qty": 1, "rate": 10}], "override_rate": True}
 		terms = {"rates": [10], "amounts": [10], "total": 10}
@@ -67,6 +120,61 @@ class TestSalePosting(unittest.TestCase):
 				{"voucher_no": "old"},
 			)
 		prepare.assert_not_called()
+
+	def test_sync_status_reports_a_cancelled_invoice_without_a_receipt(self):
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-CANCELLED", docstatus=2)
+		binding = test_vouchers_unit.AttrDict(
+			reference_doctype="Sales Invoice", reference_name=doc.name
+		)
+		local = SimpleNamespace(response_headers={}, site="site1")
+		with (
+			patch.object(sale_posting, "_verify_actor"),
+			patch.object(sale_posting, "request_for_key", return_value=None),
+			patch.object(sale_posting.frappe, "local", local, create=True),
+			patch.object(vouchers, "_lookup_idempotency", return_value=binding),
+			patch.object(vouchers, "_load_idempotent_document", return_value=doc),
+			patch.object(vouchers, "_sale_response") as receipt,
+		):
+			result = sale_posting.status("CLIENT-CANCELLED")
+
+		self.assertEqual(result["status"], "needs_review")
+		self.assertEqual(result["error"]["code"], "cancelled")
+		self.assertIn("cancelled", result["error"]["message"])
+		self.assertNotIn("voucher_no", result)
+		self.assertNotIn("receipt", result)
+		receipt.assert_not_called()
+
+	def test_posted_queue_status_reports_cancellation_instead_of_a_receipt(self):
+		now = datetime(2026, 11, 29, 12, 0)
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-CANCELLED", docstatus=2)
+		row = SimpleNamespace(
+			cashier=vouchers.frappe.session.user,
+			site="site1",
+			client_voucher_id="CLIENT-CANCELLED",
+			name="REQ-CANCELLED",
+			status="posted",
+			accepted_at=now,
+			attempts=1,
+			invoice=doc.name,
+			error_code=None,
+			payload=json.dumps({"printer_type": "a4"}),
+		)
+		local = SimpleNamespace(response_headers={}, site="site1")
+		with (
+			patch.object(sale_posting.frappe, "local", local, create=True),
+			patch.object(sale_posting.frappe, "get_doc", return_value=doc),
+			patch.object(sale_posting, "get_datetime", side_effect=lambda value: value),
+			patch.object(sale_posting, "now_datetime", return_value=now),
+			patch.object(vouchers, "_check_voucher_read_permission"),
+			patch.object(vouchers, "_sale_response") as receipt,
+		):
+			result = sale_posting._status(row)
+
+		self.assertEqual(result["status"], "needs_review")
+		self.assertEqual(result["error"]["code"], "cancelled")
+		self.assertNotIn("voucher_no", result)
+		self.assertNotIn("receipt", result)
+		receipt.assert_not_called()
 
 	def test_historical_sale_binding_replays_only_matching_invoice_lines(self):
 		first = {"item_code": "A", "qty": 0.005, "uom": "Kg", "rate": 10.1234}
@@ -362,7 +470,7 @@ class TestSalePosting(unittest.TestCase):
 			patch.object(vouchers.frappe, "logger", create=True),
 			patch.object(vouchers.frappe, "has_permission", side_effect=has_permission),
 			patch.object(vouchers.frappe.db, "db_type", "mariadb", create=True),
-			patch.object(vouchers.frappe.db, "get_value", side_effect=user_enabled),
+			patch.object(vouchers.frappe.db, "get_value", side_effect=user_enabled, create=True),
 			patch.object(vouchers.frappe.db, "rollback", side_effect=end_transaction, create=True),
 			patch.object(vouchers.frappe.db, "commit", side_effect=commit, create=True),
 			# Each scenario begins with a separate, already-durable worker claim.
@@ -553,12 +661,53 @@ class FakeElement {
 		for (const listener of this.listeners[event.type] || []) listener.call(this, event);
 		return !event.defaultPrevented;
 	}
+	get options() {
+		return this.children;
+	}
+	get selectedOptions() {
+		return this.children.filter(child => child.value === this.value);
+	}
+	toggleAttribute(name, force) {
+		const next = force === undefined ? !this.hasAttribute(name) : Boolean(force);
+		if (next) this.setAttribute(name, "");
+		else this.removeAttribute(name);
+		if (name === "disabled") this.disabled = next;
+		if (name === "hidden") this.hidden = next;
+		return next;
+	}
+	matches(selector) {
+		if (selector === 'input[data-action="qty"]') {
+			return this.tagName === "INPUT" && this.dataset.action === "qty";
+		}
+		return false;
+	}
+	closest(selector) {
+		let node = this;
+		while (node) {
+			if (node.tagName === selector.toUpperCase()) return node;
+			node = node.parentNode;
+		}
+		return null;
+	}
+	reportValidity() {
+		return true;
+	}
 	querySelector(selector) {
 		return this.selectorNodes[selector] || null;
 	}
 	querySelectorAll(selector) {
 		if (this.id === "counter-form" && selector === "input, select, button") {
-			return ["warehouse", "item-search", "clear-lines", "submit-print"].map(id => this.ownerDocument.getElementById(id));
+			const controls = ["warehouse", "customer", "payment-mode", "item-search", "clear-lines", "submit-print"]
+				.map(id => this.ownerDocument.getElementById(id))
+				.filter(Boolean);
+			controls.push(...this.ownerDocument.radios);
+			const linesBody = this.ownerDocument.getElementById("lines-body");
+			for (const row of linesBody ? linesBody.children : []) {
+				for (const key of ["dec", "input", "inc", "remove"]) {
+					if (row.selectorNodes[key]) controls.push(row.selectorNodes[key]);
+				}
+			}
+			return controls;
 		}
 		return [];
 	}
@@ -568,11 +717,19 @@ class FakeElement {
 		this.replaceChildren();
 		this.selectorNodes = {};
 		if (!html || !html.includes("line-item")) return;
-		const make = tag => new FakeElement(this.ownerDocument, tag);
+		const make = (tag, action) => {
+			const node = new FakeElement(this.ownerDocument, tag);
+			node.parentNode = this;
+			if (action) node.dataset.action = action;
+			return node;
+		};
 		this.selectorNodes = {
 			strong: make("strong"),
 			".line-item span": make("span"),
-			input: make("input"),
+			dec: make("button", "dec"),
+			input: make("input", "qty"),
+			inc: make("button", "inc"),
+			remove: make("button", "remove"),
 			".line-uom": make("td"),
 			".line-rate": make("td"),
 			".line-amount": make("td"),
@@ -584,14 +741,30 @@ class FakeElement {
 }
 
 class FakeDocument {
-	constructor() {
+	constructor({ salesControls = false } = {}) {
 		this.elements = new Map();
 		this.listeners = {};
-		for (const [id, tag] of [
+		this.activeElement = null;
+		this.radios = [];
+		const ids = [
 			["counter-form", "form"], ["warehouse", "select"], ["item-search", "input"],
 			["clear-lines", "button"], ["search-results", "div"], ["lines-body", "tbody"],
 			["subtotal", "span"], ["total-qty", "span"], ["status", "span"], ["submit-print", "button"],
-		]) {
+		];
+		if (salesControls) {
+			ids.push(
+				["customer", "select"], ["customer-reset-hint", "small"],
+				["payment-mode", "select"], ["price-list", "output"], ["line-count", "strong"]
+			);
+			for (const [value, checked] of [["voucher", true], ["a4", false]]) {
+				const radio = this.createElement("input");
+				radio.name = "printer_type";
+				radio.value = value;
+				radio.checked = checked;
+				this.radios.push(radio);
+			}
+		}
+		for (const [id, tag] of ids) {
 			const element = this.createElement(tag);
 			element.id = id;
 			this.elements.set(id, element);
@@ -606,19 +779,26 @@ class FakeDocument {
 	getElementById(id) {
 		return this.elements.get(id) || null;
 	}
-	querySelector() {
+	querySelector(selector) {
+		if (selector === 'input[name="printer_type"]:checked') {
+			return this.radios.find(radio => radio.checked) || null;
+		}
 		return null;
+	}
+	querySelectorAll(selector) {
+		if (selector === 'input[name="printer_type"]') return this.radios;
+		return [];
 	}
 	addEventListener(type, listener) {
 		(this.listeners[type] ||= []).push(listener);
 	}
 }
 
-function response(status, message, retryAfter) {
+function response(status, message, retryAfter, extra = {}) {
 	return {
 		status,
 		ok: status >= 200 && status < 300,
-		json: async () => ({ message }),
+		json: async () => ({ message, ...extra }),
 		headers: { get: name => name.toLowerCase() === "retry-after" ? retryAfter || null : null },
 		statusText: "HTTP " + status,
 	};
@@ -628,8 +808,20 @@ function posted(id = original.client_voucher_id) {
 	return response(200, { status: "posted", client_voucher_id: id, voucher_no: voucherNo, receipt });
 }
 
-function createCounter({ stored = null, background = true, lookup, submit, print }) {
-	const document = new FakeDocument();
+function createCounter({
+	stored = null,
+	background = true,
+	showRates = true,
+	salesControls = false,
+	context = {},
+	idPrefix = "generated-",
+	manualTimers = false,
+	searchItem,
+	lookup,
+	submit,
+	print,
+}) {
+	const document = new FakeDocument({ salesControls });
 	const storageMap = new Map(stored ? [[storageKey, JSON.stringify(stored)]] : []);
 	const sessionStorage = {
 		getItem: key => storageMap.get(key) ?? null,
@@ -645,11 +837,13 @@ function createCounter({ stored = null, background = true, lookup, submit, print
 			return response(200, {
 				cashier_user: "cashier@example.test", background_sales_enabled: background,
 				warehouses: [], customers: [], modes_of_payment: [], print_token: null, print_endpoint: null,
+				...context,
 			});
 		}
 		if (url.pathname.endsWith(".search_items")) {
 			const code = url.searchParams.get("q");
-			return response(200, { items: [{ item_code: code, item_name: code, stock_uom: "Nos", rate: 10 }] });
+			const item = searchItem ? searchItem(code) : { item_code: code, item_name: code, stock_uom: "Nos", rate: 10 };
+			return response(200, { items: [item] });
 		}
 		const payload = options.body ? JSON.parse(options.body) : null;
 		const id = payload?.client_voucher_id ?? url.searchParams.get("client_voucher_id");
@@ -658,17 +852,37 @@ function createCounter({ stored = null, background = true, lookup, submit, print
 		return submit(payload, storageMap.get(storageKey));
 	};
 	const window = {
-		crypto: { randomUUID: () => "generated-" + (++idCount) },
+		crypto: { randomUUID: () => idPrefix + (++idCount) },
 		clearTimeout() {},
-		setTimeout(fn, delay) { delays.push(delay); queueMicrotask(fn); },
+		setTimeout(fn, delay) {
+			delays.push(delay);
+			if (!manualTimers) queueMicrotask(fn);
+		},
 		KhitmeePrintBridge: { printReceipt: print || (async () => ({ transport: "companion" })) },
 	};
 	class Clock extends Date { static now() { return fixedMs; } }
 	vm.runInNewContext(source, { window, document, sessionStorage, fetch, URLSearchParams, Date: Clock }, { filename: sourcePath });
-	window.KhitmeeCounterCore.createCounter({
-		mode: "sales", showRates: true, submitEndpoint: endpoint,
-		searchWarehouse: () => "WH", validate: () => ({ warehouse: "WH", customer: "CUST", price_list: "PL" }),
-	});
+	const counterConfig = salesControls
+		? {
+			mode: "sales", showRates, submitEndpoint: endpoint,
+			searchWarehouse: els => els.warehouse.value,
+			validate: els => {
+				if (!els.warehouse.value) throw new Error("Choose a shop warehouse.");
+				if (!els.customer.value) throw new Error("Choose a customer.");
+				if (!els.priceList.value) throw new Error("Price list is not configured.");
+				return {
+					warehouse: els.warehouse.value,
+					customer: els.customer.value,
+					price_list: els.priceList.value,
+					payment_mode: els.paymentMode.value || null,
+				};
+			},
+		}
+		: {
+			mode: "sales", showRates, submitEndpoint: endpoint,
+			searchWarehouse: () => "WH", validate: () => ({ warehouse: "WH", customer: "CUST", price_list: "PL" }),
+		};
+	window.KhitmeeCounterCore.createCounter(counterConfig);
 	return {
 		fetches,
 		delays,
@@ -676,7 +890,56 @@ function createCounter({ stored = null, background = true, lookup, submit, print
 		get stored() { return storageMap.has(storageKey) ? JSON.parse(storageMap.get(storageKey)) : null; },
 		get status() { return document.getElementById("status").textContent; },
 		get rowCount() { return document.getElementById("lines-body").children.length; },
+		get lineCountText() { return document.getElementById("line-count")?.textContent; },
+		get subtotalText() { return document.getElementById("subtotal").textContent; },
 		get clearDisabled() { return document.getElementById("clear-lines").disabled; },
+		get searchDisabled() { return document.getElementById("item-search").disabled; },
+		get warehouseDisabled() { return document.getElementById("warehouse").disabled; },
+		get customerDisabled() { return document.getElementById("customer")?.disabled; },
+		get paymentModeDisabled() { return document.getElementById("payment-mode")?.disabled; },
+		get submitDisabled() { return document.getElementById("submit-print").disabled; },
+		get warehouseValue() { return document.getElementById("warehouse").value; },
+		get customerValue() { return document.getElementById("customer")?.value; },
+		get customerLabel() { return document.getElementById("customer")?.selectedOptions?.[0]?.textContent || ""; },
+		get customerCurrency() { return document.getElementById("customer")?.selectedOptions?.[0]?.dataset?.defaultCurrency || ""; },
+		get paymentModeValue() { return document.getElementById("payment-mode")?.value; },
+		get priceListValue() { return document.getElementById("price-list")?.value; },
+		get printerTypeValue() { return document.querySelector('input[name="printer_type"]:checked')?.value || null; },
+		setWarehouse(value) { document.getElementById("warehouse").value = value; },
+		setCustomer(value, { label, defaultCurrency } = {}) {
+			const select = document.getElementById("customer");
+			if (!select.options.some(opt => opt.value === value)) {
+				const opt = document.createElement("option");
+				opt.value = value;
+				opt.textContent = label || value;
+				opt.dataset.defaultCurrency = defaultCurrency || "";
+				select.appendChild(opt);
+			}
+			select.value = value;
+		},
+		setPaymentMode(value) { document.getElementById("payment-mode").value = value; },
+		setPrinterType(value) {
+			for (const radio of document.querySelectorAll('input[name="printer_type"]')) {
+				radio.checked = radio.value === value;
+			}
+		},
+		rowName(index) {
+			return document.getElementById("lines-body").children[index]?.querySelector(".line-item span")?.textContent || "";
+		},
+		rowRateText(index) {
+			return document.getElementById("lines-body").children[index]?.querySelector(".line-rate")?.textContent || "";
+		},
+		rowQtyDisabled(index) {
+			const row = document.getElementById("lines-body").children[index];
+			return row?.querySelector("input")?.disabled;
+		},
+		setRowQty(index, qty) {
+			const input = document.getElementById("lines-body").children[index].querySelector("input");
+			input.value = String(qty);
+			const event = new FakeEvent("change", { cancelable: true });
+			event.target = input;
+			document.getElementById("lines-body").dispatchEvent(event);
+		},
 		submitForm() { document.getElementById("counter-form").dispatchEvent(new FakeEvent("submit", { cancelable: true })); },
 		async scan(code) {
 			const search = document.getElementById("item-search");
@@ -706,6 +969,25 @@ async function recoveryScenario() {
 	assert.equal(screen.idCount, 0);
 	assert.equal(screen.status, "controlled stop");
 	assert.equal(screen.clearDisabled, true);
+}
+
+
+async function rejectedRecoveryScenario() {
+	const posts = [];
+	const screen = createCounter({
+		stored: { payload: original, accepted: false },
+		lookup: () => response(404, { error: { code: "not_found", message: "No sale was found for this request." } }),
+		submit: payload => {
+			posts.push(payload);
+			return response(403, { error: { message: "Warehouse access was revoked." } }, null, { exc_type: "PermissionError" });
+		},
+	});
+	await flush();
+	assert.deepEqual(posts.map(payload => payload.client_voucher_id), [original.client_voucher_id]);
+	assert.equal(screen.stored, null);
+	assert.equal(screen.clearDisabled, false);
+	assert.equal(screen.status, "Warehouse access was revoked.");
+	assert.deepEqual(screen.fetches.map(call => call.method), ["GET", "POST"]);
 }
 
 async function syncPrintScenario() {
@@ -764,10 +1046,438 @@ async function queuedPrintScenario() {
 	assert.equal(screen.stored, null);
 }
 
+async function queuedPrinterRecoveryScenario() {
+	const a4Sale = { ...original, printer_type: "a4" };
+	let printed;
+	const screen = createCounter({
+		stored: { payload: a4Sale, accepted: true },
+		lookup: () => response(200, {
+			status: "posted",
+			client_voucher_id: a4Sale.client_voucher_id,
+			voucher_no: voucherNo,
+			receipt: {
+				voucher_no: voucherNo,
+				receipt_payload: { voucher_no: voucherNo, printer_type: "voucher" },
+			},
+		}),
+		submit: () => { throw new Error("confirmed background sale must not post again"); },
+		print: async payload => {
+			printed = payload;
+			return { transport: "companion" };
+		},
+	});
+	await flush();
+	assert.equal(printed.printer_type, "a4");
+	assert.equal(screen.stored, null);
+}
+
+async function needsReview409Scenario() {
+	let phase = "review";
+	const reconciliationMessage = "Ask a supervisor to reconcile this request before accepting payment or releasing goods.";
+	const screen = createCounter({
+		stored: { payload: original, accepted: false },
+		lookup: () => phase === "posted"
+			? posted()
+			: response(404, { error: { code: "not_found", message: "No sale was found for this request." } }),
+		submit: payload => {
+			assert.equal(payload.client_voucher_id, original.client_voucher_id);
+			return response(409, { error: { code: "needs_review", message: reconciliationMessage } });
+		},
+	});
+	await flush();
+	assert.deepEqual(screen.stored, { payload: original, accepted: false });
+	assert.equal(screen.clearDisabled, true);
+	assert.equal(screen.searchDisabled, true);
+	assert.equal(screen.warehouseDisabled, true);
+	assert.equal(screen.submitDisabled, false);
+	assert.equal(screen.idCount, 0);
+	assert.equal(screen.status, reconciliationMessage);
+
+	screen.submitForm();
+	await flush();
+	assert.deepEqual(screen.stored, { payload: original, accepted: false });
+	assert.equal(screen.clearDisabled, true);
+	assert.equal(screen.idCount, 0);
+
+	phase = "posted";
+	screen.submitForm();
+	await flush();
+	assert.equal(screen.stored, null);
+	assert.equal(screen.clearDisabled, false);
+	assert.equal(screen.searchDisabled, false);
+	assert.match(screen.status, new RegExp("^Submitted " + voucherNo));
+}
+
+async function idempotencyConflict409Scenario() {
+	const posts = [];
+	const conflictMessage = "Use a new client voucher ID for a different sale.";
+	const screen = createCounter({
+		stored: { payload: original, accepted: false },
+		lookup: () => response(404, { error: { code: "not_found", message: "No sale was found for this request." } }),
+		submit: payload => {
+			posts.push(payload.client_voucher_id);
+			if (posts.length === 1) {
+				return response(409, { error: { code: "idempotency_conflict", message: conflictMessage } });
+			}
+			return response(200, receipt);
+		},
+	});
+	await flush();
+	assert.equal(screen.stored, null);
+	assert.equal(screen.clearDisabled, false);
+	assert.equal(screen.searchDisabled, false);
+	assert.equal(screen.status, conflictMessage);
+
+	await screen.scan("SKU");
+	screen.submitForm();
+	await flush();
+	assert.deepEqual(posts, [original.client_voucher_id, "generated-1"]);
+	assert.equal(screen.stored, null);
+	assert.match(screen.status, new RegExp("^Submitted " + voucherNo));
+}
+
+async function unstructured4xxScenario() {
+	for (const reply of [
+		response(403, { error: { message: "Proxy blocked request." } }),
+		response(409, { error: { code: "unexpected_conflict", message: "Unexpected 409 state." } }),
+	]) {
+		const screen = createCounter({
+			stored: { payload: original, accepted: false },
+			lookup: () => response(404, { error: { code: "not_found", message: "No sale was found for this request." } }),
+			submit: () => reply,
+		});
+		await flush();
+		assert.deepEqual(screen.stored, { payload: original, accepted: false });
+		assert.equal(screen.clearDisabled, true);
+		assert.equal(screen.searchDisabled, true);
+		assert.equal(screen.idCount, 0);
+	}
+}
+
+function roundMoneyBatch() {
+	const document = new FakeDocument();
+	const window = {
+		crypto: { randomUUID: () => "generated-1" },
+		clearTimeout() {},
+		setTimeout() {},
+	};
+	vm.runInNewContext(source, { window, document, sessionStorage: {}, fetch: async () => response(200, {}), URLSearchParams, Date }, { filename: sourcePath });
+	const cases = JSON.parse(fs.readFileSync(0, "utf8"));
+	const results = cases.map(([value, precision, method]) => window.KhitmeeCounterCore.roundMoney(value, precision, method));
+	process.stdout.write(JSON.stringify(results));
+}
+
+async function reloadPendingFailedScenario() {
+	const context = {
+		default_warehouse: "WH-DEFAULT",
+		default_price_list: "PL-DEFAULT",
+		warehouses: [
+			{ name: "WH-DEFAULT", warehouse_name: "Default", company: "Company" },
+			{ name: "WH-ALT", warehouse_name: "Alt", company: "Company" },
+		],
+		customers: [{ name: "CUST-1", customer_name: "Customer 1", default_currency: "MMK" }],
+		modes_of_payment: [{ name: "Cash" }, { name: "Card" }],
+		sale_terms: {
+			rounding_method: "Banker's Rounding",
+			rounded_total_enabled: false,
+			default_currency: "MMK",
+			company_currencies: { Company: "MMK" },
+			currencies: {
+				MMK: { rate_precision: 2, amount_precision: 2, total_precision: 2, rounded_total_precision: 2 },
+				KWD: { rate_precision: 3, amount_precision: 3, total_precision: 3, rounded_total_precision: 3 },
+			},
+		},
+	};
+	const searchItem = code => code === "ITEM-001"
+		? {
+			item_code: code,
+			item_name: "Packed Item 001",
+			stock_uom: "Nos",
+			rate: 10,
+			actual_qty: 25,
+			packing_rates: [{ packing_unit: 2, rate: 8 }, { packing_unit: 0, rate: 10 }],
+		}
+		: {
+			item_code: code,
+			item_name: "Name " + code,
+			stock_uom: "Nos",
+			rate: 10,
+			actual_qty: 12,
+		};
+	let initialPost;
+	const beforeReload = createCounter({
+		salesControls: true,
+		context,
+		idPrefix: "orig-",
+		manualTimers: true,
+		searchItem,
+		lookup: () => { throw new Error("initial submit should not poll before reload"); },
+		submit: payload => {
+			initialPost = payload;
+			return response(202, {
+				status: "pending",
+				client_voucher_id: payload.client_voucher_id,
+				pending_age_seconds: 0,
+			});
+		},
+	});
+	await flush();
+	beforeReload.setWarehouse("WH-ALT");
+	beforeReload.setCustomer("CUST-2", { label: "Customer Two", defaultCurrency: "KWD" });
+	beforeReload.setPaymentMode("Card");
+	beforeReload.setPrinterType("a4");
+	for (let index = 1; index <= 100; index += 1) {
+		await beforeReload.scan("ITEM-" + String(index).padStart(3, "0"));
+	}
+	assert.equal(beforeReload.rowCount, 100);
+	beforeReload.submitForm();
+	await flush();
+	const savedPending = beforeReload.stored;
+	assert.equal(savedPending.accepted, true);
+	assert.equal(savedPending.payload.client_voucher_id, "orig-1");
+	assert.equal(Object.prototype.hasOwnProperty.call(initialPost, "snapshot"), false);
+	assert.equal(Object.prototype.hasOwnProperty.call(initialPost.items[0], "packing_rates"), false);
+	assert.equal(Object.prototype.hasOwnProperty.call(initialPost.items[0], "item_name"), false);
+	assert.equal(Object.prototype.hasOwnProperty.call(initialPost.items[0], "actual_qty"), false);
+	assert.equal(savedPending.snapshot.customer.default_currency, "KWD");
+	assert.equal(savedPending.snapshot.lines.length, 100);
+	assert.equal(savedPending.snapshot.lines[0].actual_qty, 25);
+	assert.deepEqual(savedPending.snapshot.lines[0].packing_rates, [
+		{ packing_unit: 2, rate: 8 },
+		{ packing_unit: 0, rate: 10 },
+	]);
+
+	let lookupCount = 0;
+	const resubmissions = [];
+	let printedPayload = null;
+	const afterReload = createCounter({
+		stored: savedPending,
+		salesControls: true,
+		context,
+		idPrefix: "retry-",
+		lookup: id => {
+			lookupCount += 1;
+			assert.equal(id, lookupCount <= 2 ? "orig-1" : "retry-1");
+			if (lookupCount === 1) {
+				assert.equal(afterReload.rowCount, 100);
+				assert.equal(afterReload.warehouseValue, "WH-ALT");
+				assert.equal(afterReload.customerValue, "CUST-2");
+				assert.equal(afterReload.customerLabel, "Customer Two");
+				assert.equal(afterReload.customerCurrency, "KWD");
+				assert.equal(afterReload.rowName(0), "Packed Item 001");
+				assert.equal(afterReload.rowRateText(0), "10.000");
+				assert.equal(afterReload.paymentModeValue, "Card");
+				assert.equal(afterReload.priceListValue, "PL-DEFAULT");
+				assert.equal(afterReload.printerTypeValue, "a4");
+				assert.equal(afterReload.clearDisabled, true);
+				assert.equal(afterReload.searchDisabled, true);
+				assert.equal(afterReload.warehouseDisabled, true);
+				assert.equal(afterReload.paymentModeDisabled, true);
+				assert.equal(afterReload.rowQtyDisabled(0), true);
+				return response(200, { status: "pending", client_voucher_id: "orig-1", pending_age_seconds: 2 });
+			}
+			if (lookupCount === 2) {
+				return response(200, {
+					status: "failed",
+					client_voucher_id: "orig-1",
+					error: { message: "Insufficient stock for ITEM-001." },
+				});
+			}
+			return posted("retry-1");
+		},
+		submit: payload => {
+			resubmissions.push(payload);
+			return response(202, {
+				status: "pending",
+				client_voucher_id: payload.client_voucher_id,
+				pending_age_seconds: 0,
+			});
+		},
+		print: async payload => {
+			printedPayload = payload;
+			return { transport: "companion" };
+		},
+	});
+	await flush();
+	assert.equal(lookupCount, 2);
+	assert.equal(afterReload.stored, null);
+	assert.equal(afterReload.status, "Insufficient stock for ITEM-001.");
+	assert.equal(afterReload.rowCount, 100);
+	assert.equal(afterReload.lineCountText, "100");
+	assert.equal(afterReload.warehouseValue, "WH-ALT");
+	assert.equal(afterReload.customerValue, "CUST-2");
+	assert.equal(afterReload.customerLabel, "Customer Two");
+	assert.equal(afterReload.customerCurrency, "KWD");
+	assert.equal(afterReload.rowName(0), "Packed Item 001");
+	assert.equal(afterReload.rowRateText(0), "10.000");
+	assert.equal(afterReload.paymentModeValue, "Card");
+	assert.equal(afterReload.priceListValue, "PL-DEFAULT");
+	assert.equal(afterReload.printerTypeValue, "a4");
+	assert.equal(afterReload.clearDisabled, false);
+	assert.equal(afterReload.searchDisabled, false);
+	assert.equal(afterReload.warehouseDisabled, false);
+	assert.equal(afterReload.paymentModeDisabled, false);
+	assert.equal(afterReload.customerDisabled, true);
+	assert.equal(afterReload.submitDisabled, false);
+	assert.equal(afterReload.rowQtyDisabled(0), false);
+
+	afterReload.setRowQty(0, 2);
+	assert.equal(afterReload.rowRateText(0), "8.000");
+	afterReload.setPaymentMode("Cash");
+	afterReload.submitForm();
+	await flush();
+	assert.equal(resubmissions.length, 1);
+	assert.equal(resubmissions[0].client_voucher_id, "retry-1");
+	assert.equal(resubmissions[0].corrects_client_voucher_id, "orig-1");
+	assert.equal(resubmissions[0].warehouse, "WH-ALT");
+	assert.equal(resubmissions[0].customer, "CUST-2");
+	assert.equal(resubmissions[0].payment_mode, "Cash");
+	assert.equal(resubmissions[0].price_list, "PL-DEFAULT");
+	assert.equal(resubmissions[0].printer_type, "a4");
+	assert.equal(resubmissions[0].items.length, 100);
+	assert.deepEqual(resubmissions[0].items[0], { item_code: "ITEM-001", qty: 2, uom: "Nos", rate: 8 });
+	assert.equal(resubmissions[0].displayed_terms.rates[0], "8.000");
+	assert.equal(resubmissions[0].displayed_terms.amounts[0], "16.000");
+	assert.equal(resubmissions[0].displayed_terms.total, "1006.000");
+	assert.equal(Object.prototype.hasOwnProperty.call(resubmissions[0], "snapshot"), false);
+	assert.equal(printedPayload.printer_type, "a4");
+	assert.equal(afterReload.stored, null);
+	assert.equal(afterReload.rowCount, 0);
+	assert.match(afterReload.status, new RegExp("^Submitted " + voucherNo));
+}
+
+async function reloadHiddenRatesSnapshotScenario() {
+	const context = {
+		default_warehouse: "WH-DEFAULT",
+		default_price_list: "PL-DEFAULT",
+		warehouses: [{ name: "WH-DEFAULT", warehouse_name: "Default" }],
+		customers: [{ name: "CUST-1", customer_name: "Customer 1" }],
+		modes_of_payment: [{ name: "Cash" }],
+	};
+	const beforeReload = createCounter({
+		showRates: false,
+		salesControls: true,
+		context,
+		idPrefix: "hidden-",
+		manualTimers: true,
+		searchItem: code => ({
+			item_code: code,
+			item_name: "Hidden Rate " + code,
+			stock_uom: "Nos",
+			rate: 12.5,
+			actual_qty: 9,
+		}),
+		lookup: () => { throw new Error("initial submit should not poll before reload"); },
+		submit: payload => {
+			assert.equal(Object.prototype.hasOwnProperty.call(payload.items[0], "rate"), false);
+			return response(202, { status: "pending", client_voucher_id: payload.client_voucher_id, pending_age_seconds: 0 });
+		},
+	});
+	await flush();
+	beforeReload.setCustomer("CUST-1");
+	for (let index = 1; index <= 100; index += 1) {
+		await beforeReload.scan("ITEM-" + String(index).padStart(3, "0"));
+	}
+	beforeReload.submitForm();
+	await flush();
+	const savedPending = beforeReload.stored;
+	assert.equal(savedPending.snapshot.lines[0].item_name, "Hidden Rate ITEM-001");
+	assert.equal(savedPending.snapshot.lines[0].actual_qty, 9);
+	assert.equal(savedPending.snapshot.lines[0].rate, 12.5);
+
+	const afterReload = createCounter({
+		stored: savedPending,
+		showRates: false,
+		salesControls: true,
+		context,
+		lookup: () => response(200, {
+			status: "failed",
+			client_voucher_id: "hidden-1",
+			error: { message: "Stopped on hidden-rate basket." },
+		}),
+		submit: () => { throw new Error("should not resubmit automatically"); },
+	});
+	await flush();
+	assert.equal(afterReload.rowCount, 100);
+	assert.equal(afterReload.rowName(0), "Hidden Rate ITEM-001");
+	assert.equal(afterReload.stored, null);
+	assert.equal(afterReload.status, "Stopped on hidden-rate basket.");
+}
+
+async function reloadPendingNeedsReviewScenario() {
+	const context = {
+		default_warehouse: "WH-DEFAULT",
+		default_price_list: "PL-DEFAULT",
+		warehouses: [{ name: "WH-DEFAULT", warehouse_name: "Default" }, { name: "WH-ALT", warehouse_name: "Alt" }],
+		customers: [{ name: "CUST-1", customer_name: "Customer 1" }],
+		modes_of_payment: [{ name: "Cash" }, { name: "Card" }],
+	};
+	const items = Array.from({ length: 100 }, (_, index) => ({
+		item_code: "ITEM-" + String(index + 1).padStart(3, "0"),
+		qty: 1,
+		uom: "Nos",
+		rate: 10,
+	}));
+	const pending = {
+		payload: {
+			client_voucher_id: "review-sale-1",
+			warehouse: "WH-ALT",
+			customer: "CUST-2",
+			price_list: "PL-DEFAULT",
+			payment_mode: "Card",
+			printer_type: "a4",
+			items,
+		},
+		accepted: true,
+	};
+	let lookupCount = 0;
+	const screen = createCounter({
+		stored: pending,
+		salesControls: true,
+		context,
+		lookup: () => {
+			lookupCount += 1;
+			if (lookupCount === 1) {
+				return response(200, { status: "pending", client_voucher_id: "review-sale-1", pending_age_seconds: 1 });
+			}
+			return response(200, {
+				status: "needs_review",
+				client_voucher_id: "review-sale-1",
+				error: { message: "Needs supervisor review." },
+			});
+		},
+		submit: () => { throw new Error("needs_review recovery must not repost"); },
+	});
+	await flush();
+	assert.equal(lookupCount, 2);
+	assert.equal(screen.status, "Needs supervisor review.");
+	assert.deepEqual(screen.stored, pending);
+	assert.equal(screen.rowCount, 100);
+	assert.equal(screen.warehouseValue, "WH-ALT");
+	assert.equal(screen.customerValue, "CUST-2");
+	assert.equal(screen.paymentModeValue, "Card");
+	assert.equal(screen.printerTypeValue, "a4");
+	assert.equal(screen.clearDisabled, true);
+	assert.equal(screen.searchDisabled, true);
+	assert.equal(screen.warehouseDisabled, true);
+	assert.equal(screen.paymentModeDisabled, true);
+	assert.equal(screen.rowQtyDisabled(0), true);
+	assert.equal(screen.submitDisabled, false);
+}
+
 async function main() {
 	if (scenario === "recovery") await recoveryScenario();
+	else if (scenario === "reload-pending-failed") await reloadPendingFailedScenario();
+	else if (scenario === "reload-hidden-rates") await reloadHiddenRatesSnapshotScenario();
+	else if (scenario === "reload-pending-needs-review") await reloadPendingNeedsReviewScenario();
+	else if (scenario === "rejected-recovery") await rejectedRecoveryScenario();
+	else if (scenario === "needs-review-409") await needsReview409Scenario();
+	else if (scenario === "idempotency-conflict-409") await idempotencyConflict409Scenario();
+	else if (scenario === "unstructured-4xx") await unstructured4xxScenario();
+	else if (scenario === "round-money") roundMoneyBatch();
 	else if (scenario === "sync-print") await syncPrintScenario();
 	else if (scenario === "queued-print") await queuedPrintScenario();
+	else if (scenario === "queued-printer-recovery") await queuedPrinterRecoveryScenario();
 	else throw new Error("unknown scenario: " + scenario);
 	console.log("PASS " + scenario);
 }
@@ -803,8 +1513,93 @@ class TestCounterCoreRegression(unittest.TestCase):
 	def test_recovery_status_throttle_keeps_original_sale_identity(self):
 		self.run_counter_scenario("recovery")
 
+	def test_reload_pending_failed_rehydrates_basket_and_resubmits(self):
+		self.run_counter_scenario("reload-pending-failed")
+
+	def test_reload_hidden_rates_restores_snapshot_metadata(self):
+		self.run_counter_scenario("reload-hidden-rates")
+
+	def test_reload_pending_needs_review_keeps_basket_and_selections(self):
+		self.run_counter_scenario("reload-pending-needs-review")
+
+	def test_definitively_rejected_recovery_post_unfreezes_the_sale(self):
+		self.run_counter_scenario("rejected-recovery")
+
 	def test_sync_print_rejection_keeps_basket_and_replays_sale_id(self):
 		self.run_counter_scenario("sync-print")
 
 	def test_queued_print_rejection_keeps_recovery_entry_and_replays_sale_id(self):
 		self.run_counter_scenario("queued-print")
+
+	def test_recovered_receipt_uses_the_pending_sale_printer_type(self):
+		self.run_counter_scenario("queued-printer-recovery")
+
+	def test_needs_review_409_keeps_recovery_record_and_frozen_basket(self):
+		self.run_counter_scenario("needs-review-409")
+
+	def test_idempotency_conflict_409_unfreezes_and_rotates_voucher_id(self):
+		self.run_counter_scenario("idempotency-conflict-409")
+
+	def test_unstructured_4xx_and_unknown_409_preserve_pending_state(self):
+		self.run_counter_scenario("unstructured-4xx")
+
+	def test_round_money_matches_pinned_frappe_reference_across_methods(self):
+		node = shutil.which("node")
+		self.assertIsNotNone(node, "Node.js is required to execute the counter core regression harness")
+		gap_defects_path = Path(__file__).resolve().parents[4] / "tools" / "verify" / "packs" / "erpnext" / "gap_defects.py"
+		spec = importlib.util.spec_from_file_location("gap_defects_ref", gap_defects_path)
+		gap_defects = importlib.util.module_from_spec(spec)
+		spec.loader.exec_module(gap_defects)
+
+		values = [
+			76054837.835, -76054837.835,
+			76054837.845, -76054837.845,
+			1.005, -1.005, 2.675, -2.675, 1.00499999999, -1.00499999999,
+			1.0049999999999, 2.6749999999999, 0.005, -0.005, 0.015, -0.015,
+			0.0, 2.5, 3.5, -2.5, -3.5,
+			10000000.005, 10000000.015, 999999999999.995, 45035996273704.96,
+			1e13 + 0.125, 1e13 + 0.375, 2e13 + 0.125, 2e13 + 0.375,
+			1e14 + 0.5, 1e14 + 1.5, 9007199254740991.0,
+		]
+		rng = random.Random(42)
+		for exp in range(0, 14):
+			base = 10 ** exp
+			for _ in range(10):
+				offset = rng.choice([0.005, 0.015, 0.025, 0.035, 0.125, 0.375, 0.5, 0.00499999999, 0.0049999999999])
+				val = base + rng.randint(0, 999) + offset
+				values.extend([val, -val])
+
+		cases = [
+			[value, precision, method]
+			for value in values
+			for precision in (0, 1, 2, 3, 4)
+			for method in gap_defects.ROUNDING_METHODS
+		]
+		source = Path(__file__).resolve().parents[1] / "public" / "js" / "counter_core.js"
+		with tempfile.TemporaryDirectory() as directory:
+			harness = Path(directory) / "counter_core_regression.cjs"
+			harness.write_text(COUNTER_CORE_REGRESSION_JS, encoding="utf-8")
+			result = subprocess.run(
+				[node, str(harness), str(source), "round-money"],
+				input=json.dumps(cases),
+				capture_output=True,
+				text=True,
+				timeout=15,
+				check=False,
+			)
+		if result.returncode:
+			self.fail(f"round-money harness failed: {result.stderr}\n{result.stdout}")
+		stdout_lines = result.stdout.splitlines()
+		got = json.loads(stdout_lines[0].removesuffix("PASS round-money"))
+		for (value, precision, method), actual in zip(cases, got, strict=True):
+			expected = gap_defects.pinned_flt(value, precision, rounding_method=method)
+			if expected == 0.0:
+				self.assertEqual(actual, 0.0, f"{method}({value!r}, {precision})")
+			else:
+				self.assertEqual(
+					(actual, math.copysign(1.0, actual)),
+					(expected, math.copysign(1.0, expected)),
+					f"{method}({value!r}, {precision})",
+				)
+		idx = cases.index([76054837.835, 2, gap_defects.BANKERS_ROUNDING])
+		self.assertEqual(got[idx], 76054837.84)

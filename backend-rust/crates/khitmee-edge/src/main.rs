@@ -6,6 +6,7 @@
 mod auth;
 mod config;
 mod metrics;
+mod oracle_admission;
 mod proxy;
 mod router;
 #[cfg(test)]
@@ -22,12 +23,13 @@ use khitmee_core::DirectLedgerEngine;
 use khitmee_profit::DirectProfitEngine;
 use khitmee_proto::{LedgerEngine, ProfitEngine, ReadEngine};
 use khitmee_read::{DirectReadEngine, counter::CounterReadConfig};
-use sqlx::Executor;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
+use sqlx::{Executor, MySqlPool};
 use tracing_subscriber::EnvFilter;
 
 use crate::config::EdgeConfig;
 use crate::metrics::EdgeMetrics;
+use crate::oracle_admission::OracleAdmission;
 use crate::router::{AppState, build_router};
 
 async fn build_mysql_connect_options(config: &EdgeConfig) -> anyhow::Result<(MySqlConnectOptions, &'static str)> {
@@ -57,20 +59,10 @@ async fn build_mysql_connect_options(config: &EdgeConfig) -> anyhow::Result<(MyS
     Ok((opts, "tcp"))
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env().add_directive("info".parse()?))
-        .json()
-        .init();
-
-    let config = Arc::new(EdgeConfig::from_env()?);
-    let search_only_sessions = config.search_only;
-    let (connect_opts, db_transport) = build_mysql_connect_options(&config).await?;
-
-    let pool = MySqlPoolOptions::new()
-        .max_connections(config.db_pool_max)
-        .min_connections(4)
+fn db_pool(connect_opts: MySqlConnectOptions, limit: u32, search_only_sessions: bool) -> MySqlPool {
+    MySqlPoolOptions::new()
+        .max_connections(limit)
+        .min_connections(limit.min(4))
         .acquire_timeout(Duration::from_secs(10))
         .idle_timeout(Duration::from_secs(300))
         .after_connect(move |conn, _meta| {
@@ -83,7 +75,43 @@ async fn main() -> anyhow::Result<()> {
                 Ok(())
             })
         })
-        .connect_lazy_with(connect_opts);
+        .connect_lazy_with(connect_opts)
+}
+
+fn db_pools(
+    config: &EdgeConfig,
+    connect_opts: MySqlConnectOptions,
+    reserve_counter: bool,
+) -> (MySqlPool, MySqlPool) {
+    if reserve_counter
+        && config.db_pool_max >= 3
+        && !config.search_only
+        && !config.scheduler_only
+        && !config.scheduler_enabled
+    {
+        let counter = db_pool(connect_opts.clone(), 1, false);
+        let general = db_pool(connect_opts, config.db_pool_max - 1, false);
+        (general, counter)
+    } else {
+        let shared = db_pool(connect_opts, config.db_pool_max, config.search_only);
+        (shared.clone(), shared)
+    }
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env().add_directive("info".parse()?))
+        .json()
+        .init();
+
+    let config = Arc::new(EdgeConfig::from_env()?);
+    let (connect_opts, db_transport) = build_mysql_connect_options(&config).await?;
+    let (pool, counter_pool) = db_pools(
+        &config,
+        connect_opts,
+        config::env_bool("KHITMEE_DB_COUNTER_RESERVE").unwrap_or(false),
+    );
 
     let http_client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -92,10 +120,10 @@ async fn main() -> anyhow::Result<()> {
         .timeout(Duration::from_secs(125))
         .build()?;
 
-    let ledger: Arc<dyn LedgerEngine> = Arc::new(DirectLedgerEngine::new(
-        pool.clone(),
-        config.stock_lock_protocol,
-    ));
+    let ledger: Arc<dyn LedgerEngine> = Arc::new(
+        DirectLedgerEngine::new(pool.clone(), config.stock_lock_protocol)
+            .with_fastpath_bin_first(config.fastpath_bin_first),
+    );
     let mut read_cfg = CounterReadConfig::default();
     if let Ok(ep) = std::env::var("KHITMEE_PRINT_ENDPOINT") {
         read_cfg.print_endpoint = ep;
@@ -108,9 +136,32 @@ async fn main() -> anyhow::Result<()> {
     }
     read_cfg.redis_url = Some(config.redis_cache_url.clone());
     read_cfg.db_name = Some(config.db_name.clone());
-    let read: Arc<dyn ReadEngine> = Arc::new(DirectReadEngine::with_config(pool.clone(), read_cfg));
-    let profit: Arc<dyn ProfitEngine> = Arc::new(DirectProfitEngine::new(pool.clone()));
+    let read: Arc<dyn ReadEngine> = Arc::new(DirectReadEngine::with_config(
+        counter_pool.clone(),
+        read_cfg,
+    ));
+    let profit: Arc<dyn ProfitEngine> = Arc::new(DirectProfitEngine::new(pool));
     let metrics = Arc::new(EdgeMetrics::default());
+
+    if config.scheduler_only {
+        let mut ticker = tokio::time::interval(Duration::from_secs(config.scheduler_interval_secs));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tracing::info!(
+            interval_secs = config.scheduler_interval_secs,
+            "khitmee-edge scheduler-only loop listening"
+        );
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    metrics.scheduler_ticks_total.fetch_add(1, Ordering::Relaxed);
+                    if let Err(err) = profit.tick_dirty_rebuilder().await {
+                        tracing::warn!(error = %err, "scheduler dirty-rebuilder tick failed");
+                    }
+                }
+                _ = shutdown_signal() => return Ok(()),
+            }
+        }
+    }
 
     // Lightweight Tokio background scheduler replacing the 96 MiB Python `scheduler` container.
     if config.scheduler_enabled {
@@ -132,14 +183,16 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
+    let counter_pool_max = counter_pool.options().get_max_connections();
     let state = AppState {
         config: Arc::clone(&config),
-        pool,
+        pool: counter_pool,
         ledger,
         read,
         profit,
         http_client,
         metrics,
+        oracle_admission: Arc::new(OracleAdmission::from_config(&config)),
         db_transport,
     };
 
@@ -192,6 +245,7 @@ async fn main() -> anyhow::Result<()> {
         sites_dir = %config.sites_dir.display(),
         oracle_url = %config.oracle_url,
         db_pool_max = config.db_pool_max,
+        counter_pool_max,
         "khitmee-edge starting"
     );
 
@@ -245,9 +299,8 @@ mod tests {
     use khitmee_proto::StockLockProtocol;
     use std::path::PathBuf;
 
-    #[tokio::test]
-    async fn mysql_connect_options_defaults_to_tcp_without_socket() {
-        let cfg = EdgeConfig {
+    fn test_config() -> EdgeConfig {
+        EdgeConfig {
             bind_addr: "127.0.0.1:8088".parse().unwrap(),
             edge_socket: None,
             db_socket: None,
@@ -259,14 +312,57 @@ mod tests {
             oracle_url: "http://127.0.0.1:8000".to_string(),
             redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
             stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
             scheduler_enabled: false,
+            scheduler_only: false,
             scheduler_interval_secs: 60,
             ignore_csrf: false,
             parity_internal_enabled: false,
             parity_token: None,
             max_body_bytes: 50 * 1024 * 1024,
             search_only: false,
-        };
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 30,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 8,
+            oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
+            oracle_admission_retry_after_secs: 5,
+        }
+    }
+
+    #[tokio::test]
+    async fn counter_reservation_shares_or_partitions_the_connection_budget() {
+        let mut cfg = test_config();
+        cfg.db_pool_max = 3;
+        let (general, counter) = db_pools(&cfg, MySqlConnectOptions::new(), true);
+        assert_eq!(general.options().get_max_connections(), 2);
+        assert_eq!(counter.options().get_max_connections(), 1);
+        general.close().await;
+        assert!(!counter.is_closed());
+
+        for (limit, enabled, search_only, scheduler_only, scheduler_enabled) in [
+            (3, false, false, false, false),
+            (2, true, false, false, false),
+            (3, true, true, false, false),
+            (3, true, false, true, true),
+            (3, true, false, false, true),
+        ] {
+            cfg.db_pool_max = limit;
+            cfg.search_only = search_only;
+            cfg.scheduler_only = scheduler_only;
+            cfg.scheduler_enabled = scheduler_enabled;
+            let (general, counter) = db_pools(&cfg, MySqlConnectOptions::new(), enabled);
+            assert_eq!(general.options().get_max_connections(), limit);
+            general.close().await;
+            assert!(counter.is_closed());
+        }
+    }
+
+    #[tokio::test]
+    async fn mysql_connect_options_defaults_to_tcp_without_socket() {
+        let cfg = test_config();
         let (_opts, transport) = build_mysql_connect_options(&cfg).await.unwrap();
         assert_eq!(transport, "tcp");
     }

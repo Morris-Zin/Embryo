@@ -1,0 +1,79 @@
+{
+  "code_level_mechanism": {
+    "foreground_pool_max": 2,
+    "implication": "with the embedded scheduler and a two-connection foreground pool, dirty-slice work can occupy every foreground connection and then wait for a connection that cannot be released; even when the acquisition times out, the retry is minute-periodic and aligns with the observed convoys",
+    "nested_pool_use": "dirty-slice expansion then holds another connection while load_site_profit_flags acquires through the same pool",
+    "scheduler_lock_connection": "process_dirty_slices holds the MariaDB GET_LOCK connection"
+  },
+  "conclusion": "overlapping native writes were correlated with the convoys but were not the independent cause. The necessary confounder was embedded dirty-range scheduler database work sharing the two-connection foreground pool.",
+  "created_at_utc": "2026-12-13T00:14:59.993366Z",
+  "embedded_scheduler_disabled_controls": [
+    {
+      "analysis_artifact": {
+        "bytes": 14688,
+        "path": "docs/verification/wave3-cashier-throughput/w3t-noscheddiag-r35-20261212T234153Z-analysis.json",
+        "sha256": "18aa2ed2539bc759aecb25d00a710610ea65c30dcbf8c4e835f99135e45af653"
+      },
+      "completed": 145,
+      "edge_avg_latency_ms": 31.762,
+      "max_observed_backlog": 7,
+      "run_id": "w3t-noscheddiag-r35-20261212T234153Z",
+      "sale10_p95_ms": 205.0,
+      "scheduler_ticks_total": 0,
+      "search_p95_ms": 60.0,
+      "started": 145
+    },
+    {
+      "analysis_artifact": {
+        "bytes": 16723,
+        "path": "docs/verification/wave3-cashier-throughput/w3t-noschedbase-r35-20261212T234754Z-analysis.json",
+        "sha256": "9ebf7bfa602c3ebe73040d061cdb54cc54a592e41ad868437721a3de91680c4d"
+      },
+      "completed": 145,
+      "edge_avg_latency_ms": 30.346,
+      "max_observed_backlog": 7,
+      "run_id": "w3t-noschedbase-r35-20261212T234754Z",
+      "sale10_p95_ms": 170.0,
+      "scheduler_ticks_total": 0,
+      "search_p95_ms": 60.0,
+      "started": 145
+    }
+  ],
+  "isolated_scheduler_diagnostic": {
+    "analysis_artifact": {
+      "bytes": 14330,
+      "path": "docs/verification/wave3-cashier-throughput/w3t-isosched2-r35-20261213T000615Z-analysis.json",
+      "sha256": "985f296891443d10bbe68a6f0cc0a53972e0f0f390b80e2ee5c8df3e80b9f09c"
+    },
+    "caveat": "diagnostic only: the service was recreated during the run while its minimum viable pool size was established, so container-restart-sensitive proof uses later clean ABBA arms",
+    "completed": 145,
+    "edge_avg_latency_ms": 31.922,
+    "max_observed_backlog": 7,
+    "run_id": "w3t-isosched2-r35-20261213T000615Z",
+    "sale10_p95_ms": 164.0,
+    "scheduler_ticks_total": 0,
+    "search_p95_ms": 62.0,
+    "started": 145
+  },
+  "purpose": "correct the Phase 1 bottleneck attribution after the native-write admission candidate was falsified",
+  "scheduler_enabled_write_admission_screen": {
+    "analysis_artifact": {
+      "bytes": 18932,
+      "path": "docs/verification/wave3-cashier-throughput/w3t-screen2preauth-r35-20261212T232425Z-analysis.json",
+      "sha256": "bdbfedd667b9b2c52ba9c1127c38bc93885747d6a0b71d7a873ff06cc45bf215"
+    },
+    "completed": 354,
+    "edge_avg_latency_ms": 905.26,
+    "edge_log_evidence": [
+      "scheduler dirty-rebuilder tick failed ... pool timed out while waiting for an open connection",
+      "lane=\"dirty_slices\" ... pool timed out while waiting for an open connection"
+    ],
+    "max_observed_backlog": 11,
+    "run_id": "w3t-screen2preauth-r35-20261212T232425Z",
+    "sale10_p95_ms": 7382.0,
+    "scheduler_ticks_total": 10,
+    "search_p95_ms": 7529.0,
+    "started": 354
+  },
+  "schema_version": 1
+}

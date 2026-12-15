@@ -33,6 +33,10 @@ pub struct ReportFilterDef {
     #[serde(default)]
     pub mandatory: bool,
     #[serde(default)]
+    pub depends_on: String,
+    #[serde(default)]
+    pub mandatory_depends_on: String,
+    #[serde(default)]
     pub wildcard_filter: bool,
     /// Hidden filters still carry defaults and route values into the report run;
     /// only the filter bar skips them (Frappe keeps them in `query_report.filters`).
@@ -263,17 +267,37 @@ impl ErpClient {
             }),
         )?;
         let mut meta = parse_report_metadata_doc(&doc);
-        if meta.filters.is_empty() && matches!(meta.report_type.as_str(), "Script Report" | "Query Report") {
-            let script_payload = crate::views::retry_when_busy(|| self.get_report_script(report_name))?;
+        if meta.filters.is_empty()
+            && matches!(meta.report_type.as_str(), "Script Report" | "Query Report")
+        {
+            let script_payload =
+                crate::views::retry_when_busy(|| self.get_report_script(report_name))?;
             if let Some(script) = script_payload.get("script").and_then(Value::as_str) {
                 meta.grouped_filters = script.contains("fieldtype: \"Break\"")
                     || script.contains("fieldtype: 'Break'")
                     || script.contains("\"fieldtype\": \"Break\"");
                 let mut boot = None;
-                meta.filters = parse_script_report_filters(script, |pointer| {
-                    let boot = boot.get_or_insert_with(|| self.desk_boot().ok());
-                    boot.as_ref().and_then(|boot| boot.pointer(pointer).cloned())
-                });
+                let financial_statements = script
+                    .contains("$.extend({}, erpnext.financial_statements")
+                    .then(|| {
+                        self.asset_text("assets/erpnext/js/financial_statements.js")
+                            .ok()
+                    })
+                    .flatten();
+                meta.filters = parse_script_report_filters_with_inheritance(
+                    script,
+                    financial_statements.as_deref(),
+                    |pointer| {
+                        let boot = boot.get_or_insert_with(|| self.desk_boot().ok());
+                        boot.as_ref()
+                            .and_then(|boot| boot.pointer(pointer).cloned())
+                    },
+                );
+                if let Some(index) = accounting_dimension_insertion_index(script) {
+                    if let Some(dimensions) = self.accounting_dimensions() {
+                        apply_accounting_dimension_filters(&mut meta.filters, &dimensions, index);
+                    }
+                }
             }
         }
         Ok(meta)
@@ -285,6 +309,18 @@ impl ErpClient {
             "frappe.desk.query_report.get_script",
             &json!({ "report_name": report_name }),
         )
+    }
+
+    fn accounting_dimensions(&self) -> Option<Vec<Value>> {
+        self.post_method(
+            "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
+            &json!({}),
+        )
+        .ok()?
+        .as_array()?
+        .first()?
+        .as_array()
+        .cloned()
     }
 
     /// Best-effort Company prefill: the user's default Company, or the only Company on the site.
@@ -618,6 +654,16 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
                         .or_else(|| item.get("reqd"))
                         .map(value_as_bool)
                         .unwrap_or(false);
+                    let depends_on = item
+                        .get("depends_on")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let mandatory_depends_on = item
+                        .get("mandatory_depends_on")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
                     let wildcard_filter = item
                         .get("wildcard_filter")
                         .map(value_as_bool)
@@ -630,6 +676,8 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
                         options,
                         default_value,
                         mandatory,
+                        depends_on,
+                        mandatory_depends_on,
                         wildcard_filter,
                         hidden,
                         link_search_filters: Vec::new(),
@@ -676,9 +724,22 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
     }
 }
 
-pub fn dashboard_filter_definitions(bundle: &Value, boot: &Value) -> Vec<ReportFilterDef> {
+pub struct DashboardFilterDef {
+    pub filter: ReportFilterDef,
+    pub read_only: bool,
+}
+
+pub fn dashboard_filter_definitions(bundle: &Value, boot: &Value) -> Vec<DashboardFilterDef> {
     let script = bundle.as_str().or_else(|| bundle["script"].as_str()).unwrap_or_default();
-    let filters = parse_script_report_filters(script, |pointer| boot.pointer(pointer).cloned());
+    let filters: Vec<_> = script_report_filter_objects(script).into_iter().filter_map(|object| {
+        let filter = parse_js_filter_object(object, &mut |pointer| boot.pointer(pointer).cloned())?;
+        let read_only = extract_js_prop_value(object, "dashboard_config")
+            .and_then(|config| extract_balanced_block(config, '{', '}'))
+            .and_then(|config| extract_js_scalar_prop(config, "read_only"))
+            .or_else(|| extract_js_scalar_prop(object, "read_only"))
+            .is_some_and(|value| matches!(value.as_str(), "1" | "true"));
+        Some(DashboardFilterDef { filter, read_only })
+    }).collect();
     if !filters.is_empty() { return filters; }
     let mut bundle = bundle.clone();
     if let Some(fields) = bundle.get_mut("filters").and_then(Value::as_array_mut) {
@@ -688,25 +749,270 @@ pub fn dashboard_filter_definitions(bundle: &Value, boot: &Value) -> Vec<ReportF
             }
         }
     }
-    parse_report_metadata_doc(&bundle).filters
+    parse_report_metadata_doc(&bundle).filters.into_iter().map(|filter| {
+        let read_only = bundle["filters"].as_array().into_iter().flatten()
+            .find(|field| field["fieldname"].as_str() == Some(filter.fieldname.as_str()))
+            .and_then(|field| field.get("read_only")).is_some_and(value_as_bool);
+        DashboardFilterDef { filter, read_only }
+    }).collect()
 }
 
 /// Extracts declarative `filters: [ { ... }, ... ]` definitions from a Frappe Script Report JS file.
 /// `boot` looks up a JSON pointer in `frappe.boot`; it is only called for
 /// defaults that Desk evaluates from boot data (sysdefaults, fiscal year).
+#[cfg(test)]
 fn parse_script_report_filters(
     script: &str,
+    boot: impl FnMut(&str) -> Option<Value>,
+) -> Vec<ReportFilterDef> {
+    parse_script_report_filters_with_inheritance(script, None, boot)
+}
+
+fn parse_script_report_filters_with_inheritance(
+    script: &str,
+    financial_statements: Option<&str>,
     mut boot: impl FnMut(&str) -> Option<Value>,
 ) -> Vec<ReportFilterDef> {
+    let inherits_financial_statements =
+        script.contains("$.extend({}, erpnext.financial_statements");
+    let mut filters = if inherits_financial_statements {
+        financial_statements
+            .map(|source| financial_statement_base_filters(source, &mut boot))
+            .unwrap_or_default()
+    } else {
+        script_report_filter_objects(script)
+            .into_iter()
+            .filter_map(|object| parse_js_filter_object(object, &mut boot))
+            .collect()
+    };
+    apply_script_filter_mutations(script, &mut filters, &mut boot);
+    filters
+}
+
+fn accounting_dimension_insertion_index(script: &str) -> Option<usize> {
+    let start = script.find("erpnext.utils.add_dimensions(")?;
+    let invocation = &script[start + "erpnext.utils.add_dimensions".len()..];
+    let arguments = extract_balanced_block(invocation, '(', ')')?;
+    let inner = &arguments[1..arguments.len() - 1];
+    inner.rsplit_once(',')?.1.trim().parse().ok()
+}
+
+fn apply_accounting_dimension_filters(
+    filters: &mut Vec<ReportFilterDef>,
+    dimensions: &[Value],
+    index: usize,
+) {
+    let mut dimension_names = Vec::new();
+    for dimension in dimensions {
+        let Some(fieldname) = dimension.get("fieldname").and_then(Value::as_str) else {
+            continue;
+        };
+        let document_type = dimension
+            .get("document_type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if fieldname.is_empty() || document_type.is_empty() {
+            continue;
+        }
+        dimension_names.push(document_type.to_owned());
+        if filters.iter().any(|filter| filter.fieldname == fieldname) {
+            continue;
+        }
+        let label = dimension
+            .get("label")
+            .and_then(Value::as_str)
+            .filter(|label| !label.is_empty())
+            .unwrap_or(document_type)
+            .to_owned();
+        filters.insert(
+            index.min(filters.len()),
+            ReportFilterDef {
+                fieldname: fieldname.to_owned(),
+                label,
+                fieldtype: "MultiSelectList".to_owned(),
+                options: document_type.to_owned(),
+                default_value: String::new(),
+                mandatory: false,
+                depends_on: String::new(),
+                mandatory_depends_on: String::new(),
+                wildcard_filter: false,
+                hidden: false,
+                link_search_filters: Vec::new(),
+            },
+        );
+    }
+    if let Some(group_by_dimension) = filters
+        .iter_mut()
+        .find(|filter| filter.fieldname == "group_by_dimension")
+    {
+        let mut options = vec![
+            String::new(),
+            "Cost Center".to_owned(),
+            "Project".to_owned(),
+        ];
+        options.extend(
+            dimension_names
+                .into_iter()
+                .filter(|name| name != "Cost Center" && name != "Project"),
+        );
+        group_by_dimension.options = options.join("\n");
+    }
+}
+
+fn financial_statement_base_filters(
+    source: &str,
+    boot: &mut impl FnMut(&str) -> Option<Value>,
+) -> Vec<ReportFilterDef> {
+    let Some(function_start) = source.find("function get_filters") else {
+        return Vec::new();
+    };
+    let Some(function_open) = source[function_start..]
+        .find('{')
+        .map(|index| function_start + index)
+    else {
+        return Vec::new();
+    };
+    let Some(function) = extract_balanced_block(&source[function_open..], '{', '}') else {
+        return Vec::new();
+    };
+    let Some(assignment) = function.find("let filters") else {
+        return Vec::new();
+    };
+    let Some(array_start) = function[assignment..]
+        .find('[')
+        .map(|index| assignment + index)
+    else {
+        return Vec::new();
+    };
+    let Some(array) = extract_balanced_block(&function[array_start..], '[', ']') else {
+        return Vec::new();
+    };
+    let mut filters = object_literals(array)
+        .into_iter()
+        .filter_map(|object| parse_js_filter_object(object, boot))
+        .collect::<Vec<_>>();
+    if source.contains("x.default = fiscal_year") {
+        if let Some(fiscal_year) = boot("/current_fiscal_year/0")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|value| !value.is_empty())
+        {
+            for filter in filters.iter_mut().filter(|filter| {
+                matches!(
+                    filter.fieldname.as_str(),
+                    "from_fiscal_year" | "to_fiscal_year"
+                ) && filter.default_value.is_empty()
+            }) {
+                filter.default_value = fiscal_year.clone();
+            }
+        }
+    }
+    if source.contains("period_start_date: fy.year_start_date") {
+        for (fieldname, index) in [("period_start_date", 1), ("period_end_date", 2)] {
+            if let Some(date) = boot(&format!("/current_fiscal_year/{index}"))
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .filter(|value| !value.is_empty())
+            {
+                if let Some(filter) = filters
+                    .iter_mut()
+                    .find(|filter| filter.fieldname == fieldname && filter.default_value.is_empty())
+                {
+                    filter.default_value = date;
+                }
+            }
+        }
+    }
+    filters
+}
+
+fn apply_script_filter_mutations(
+    script: &str,
+    filters: &mut Vec<ReportFilterDef>,
+    boot: &mut impl FnMut(&str) -> Option<Value>,
+) {
+    for (position, _) in script.match_indices("filters") {
+        if !matches!(
+            script[..position].chars().next_back(),
+            Some('.' | '\'' | '"')
+        ) {
+            continue;
+        }
+        let after = &script[position + "filters".len()..];
+        let operation = ["\"].push", "'].push", ".push"]
+            .into_iter()
+            .find(|prefix| after.starts_with(prefix))
+            .map(|prefix| ("push", prefix.len()))
+            .or_else(|| {
+                ["\"].splice", "'].splice", ".splice"]
+                    .into_iter()
+                    .find(|prefix| after.starts_with(prefix))
+                    .map(|prefix| ("splice", prefix.len()))
+            });
+        let Some((operation, prefix_len)) = operation else {
+            continue;
+        };
+        let invocation = &after[prefix_len..];
+        let Some(open) = invocation.find('(') else {
+            continue;
+        };
+        let Some(arguments) = extract_balanced_block(&invocation[open..], '(', ')') else {
+            continue;
+        };
+        if operation == "push" {
+            for object in object_literals(arguments) {
+                if let Some(filter) = parse_js_filter_object(object, boot) {
+                    filters.push(filter);
+                }
+            }
+        } else {
+            let inner = &arguments[1..arguments.len() - 1];
+            let mut parts = inner.split(',').map(str::trim);
+            let (Some(start), Some(delete_count)) = (
+                parts.next().and_then(|value| value.parse::<usize>().ok()),
+                parts.next().and_then(|value| value.parse::<usize>().ok()),
+            ) else {
+                continue;
+            };
+            if start <= filters.len() {
+                let end = start.saturating_add(delete_count).min(filters.len());
+                filters.drain(start..end);
+            }
+        }
+    }
+}
+
+fn object_literals(block: &str) -> Vec<&str> {
+    let mut objects = Vec::new();
+    let bytes = block.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if let Some(obj_block) = extract_balanced_block(&block[i..], '{', '}') {
+                objects.push(obj_block);
+                i += obj_block.len();
+                continue;
+            }
+        }
+        i += 1;
+    }
+    objects
+}
+
+fn script_report_filter_objects(script: &str) -> Vec<&str> {
     let Some(array_slice) = script.match_indices("filters").find_map(|(start, key)| {
         let before = &script[..start];
         let after = &script[start + key.len()..];
         let quoted = before.ends_with(['"', '\'']);
-        let after = if quoted { after.strip_prefix(['"', '\''])? } else { after };
+        let after = if quoted {
+            after.strip_prefix(['"', '\''])?
+        } else {
+            after
+        };
         if before.ends_with(|ch: char| ch.is_alphanumeric() || ch == '_') {
             return None;
         }
-        after.trim_start().strip_prefix(':')
+        after
+            .trim_start()
+            .strip_prefix(':')
             .map(str::trim_start)
             .filter(|value| value.starts_with('['))
     }) else {
@@ -716,22 +1022,7 @@ fn parse_script_report_filters(
         return Vec::new();
     };
 
-    let mut defs = Vec::new();
-    let bytes = array_block.as_bytes();
-    let mut i = 1;
-    while i < bytes.len() {
-        if bytes[i] == b'{' {
-            if let Some(obj_block) = extract_balanced_block(&array_block[i..], '{', '}') {
-                if let Some(def) = parse_js_filter_object(obj_block, &mut boot) {
-                    defs.push(def);
-                }
-                i += obj_block.len();
-                continue;
-            }
-        }
-        i += 1;
-    }
-    defs
+    object_literals(array_block)
 }
 
 fn extract_balanced_block(text: &str, open: char, close: char) -> Option<&str> {
@@ -778,21 +1069,25 @@ fn parse_js_filter_object(
     let label = extract_js_prop(obj, "label").unwrap_or_else(|| humanize_fieldname(&fieldname));
     let fieldtype = extract_js_prop(obj, "fieldtype").unwrap_or_else(|| "Data".to_owned());
     let hidden = extract_js_bool_prop(obj, "hidden");
-    let options = extract_js_prop(obj, "options").or_else(|| {
-        let options = extract_js_prop_value(obj, "options")?;
-        if !options.starts_with('[') {
-            return None;
-        }
-        let array = extract_balanced_block(options, '[', ']')?;
-        let values = array.split('}').filter_map(|entry| extract_js_prop(entry, "value"))
-            .collect::<Vec<_>>();
-        (!values.is_empty()).then(|| values.join("\n"))
-    }).unwrap_or_default();
+    let options = extract_js_prop(obj, "options")
+        .or_else(|| {
+            let options = extract_js_prop_value(obj, "options")?;
+            if options.starts_with('[') {
+                let array = extract_balanced_block(options, '[', ']')?;
+                let values = extract_js_array_values(array);
+                return (!values.is_empty()).then(|| values.join("\n"));
+            }
+            options_expression(options, boot)
+        })
+        .unwrap_or_default();
     let default_value = extract_js_prop(obj, "default")
+        .or_else(|| extract_js_array_default(obj))
         .or_else(|| extract_js_scalar_prop(obj, "default"))
         .or_else(|| default_expression(extract_js_prop_value(obj, "default")?, &fieldtype, boot))
         .unwrap_or_default();
     let mandatory = extract_js_bool_prop(obj, "reqd") || extract_js_bool_prop(obj, "mandatory");
+    let depends_on = extract_js_prop(obj, "depends_on").unwrap_or_default();
+    let mandatory_depends_on = extract_js_prop(obj, "mandatory_depends_on").unwrap_or_default();
     let wildcard_filter = extract_js_bool_prop(obj, "wildcard_filter");
     let link_search_filters = match fieldtype.as_str() {
         "Link" | "Dynamic Link" => parse_link_get_query(obj, &options).unwrap_or_default(),
@@ -806,10 +1101,129 @@ fn parse_js_filter_object(
         options,
         default_value,
         mandatory,
+        depends_on,
+        mandatory_depends_on,
         wildcard_filter,
         hidden,
         link_search_filters,
     })
+}
+
+fn extract_js_array_values(array: &str) -> Vec<String> {
+    js_array_items(array)
+        .into_iter()
+        .filter_map(|item| {
+            let item = item.trim();
+            if item.starts_with('{') {
+                extract_js_prop(item, "value")
+            } else {
+                parse_js_string_literal(item)
+            }
+        })
+        .collect()
+}
+
+fn extract_js_array_default(obj: &str) -> Option<String> {
+    let expression = extract_js_prop_value(obj, "default")?;
+    if !expression.starts_with('[') {
+        return None;
+    }
+    let array = extract_balanced_block(expression, '[', ']')?;
+    extract_js_array_values(array).into_iter().next()
+}
+
+fn js_array_items(array: &str) -> Vec<&str> {
+    let inner = array
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(array);
+    let mut items = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, ch) in inner.char_indices() {
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(ch, '\'' | '"' | '`') {
+            quote = Some(ch);
+        } else if matches!(ch, '[' | '{' | '(') {
+            depth += 1;
+        } else if matches!(ch, ']' | '}' | ')') {
+            depth = depth.saturating_sub(1);
+        } else if ch == ',' && depth == 0 {
+            let item = inner[start..index].trim();
+            if !item.is_empty() {
+                items.push(item);
+            }
+            start = index + 1;
+        }
+    }
+    let item = inner[start..].trim();
+    if !item.is_empty() {
+        items.push(item);
+    }
+    items
+}
+
+fn parse_js_string_literal(text: &str) -> Option<String> {
+    let text = text.trim();
+    let first_ch = text
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, '\'' | '"' | '`'))?;
+    let mut result = String::new();
+    let mut escaped = false;
+    for ch in text[first_ch.len_utf8()..].chars() {
+        if escaped {
+            match ch {
+                'n' => result.push('\n'),
+                't' => result.push('\t'),
+                _ => result.push(ch),
+            }
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == first_ch {
+            return Some(result);
+        } else {
+            result.push(ch);
+        }
+    }
+    None
+}
+
+fn options_expression(
+    expression: &str,
+    boot: &mut impl FnMut(&str) -> Option<Value>,
+) -> Option<String> {
+    if expression.starts_with("erpnext.financial_statements.get_accounting_dimension_options()") {
+        return Some("\nCost Center\nProject".to_owned());
+    }
+    if !expression.starts_with("erpnext.get_presentation_currency_list()") {
+        return None;
+    }
+    let docs = boot("/docs")?;
+    let mut values = vec![String::new()];
+    values.extend(docs.as_array()?.iter().filter_map(|doc| {
+        (doc.get("doctype").and_then(Value::as_str) == Some(":Currency"))
+            .then(|| {
+                doc.get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .filter(|name| !name.is_empty())
+    }));
+    Some(values.join("\n"))
 }
 
 fn report_filter_reference(expression: &str) -> Option<&str> {
@@ -949,19 +1363,37 @@ fn default_expression(
     fieldtype: &str,
     boot: &mut impl FnMut(&str) -> Option<Value>,
 ) -> Option<String> {
+    if expression.starts_with("erpnext.utils.get_fiscal_year(frappe.datetime.get_today())")
+        || expression
+            .starts_with("erpnext.utils.get_fiscal_year(frappe.datetime.get_today(), false")
+    {
+        return boot("/current_fiscal_year/0")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|value| !value.is_empty());
+    }
     if fieldtype == "Date" {
         if expression.starts_with("frappe.datetime.get_today()") {
             return Some("frappe.datetime.get_today()".to_owned());
         }
         // erpnext.utils.get_fiscal_year(frappe.datetime.get_today(), true)[1|2]:
         // Desk reads today's fiscal year; boot carries it as [name, start, end].
-        if let Some(rest) = expression.strip_prefix("erpnext.utils.get_fiscal_year(frappe.datetime.get_today(), true)[") {
-            let index = rest.split_once(']')?.0.trim().parse::<usize>().ok().filter(|index| *index <= 2)?;
+        if let Some(rest) = expression
+            .strip_prefix("erpnext.utils.get_fiscal_year(frappe.datetime.get_today(), true)[")
+        {
+            let index = rest
+                .split_once(']')?
+                .0
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|index| *index <= 2)?;
             return boot(&format!("/current_fiscal_year/{index}"))
                 .and_then(|value| value.as_str().map(str::to_owned))
                 .filter(|value| !value.is_empty());
         }
-        if let Some(rest) = expression.strip_prefix("frappe.datetime.add_months(frappe.datetime.get_today(),") {
+        if let Some(rest) =
+            expression.strip_prefix("frappe.datetime.add_months(frappe.datetime.get_today(),")
+        {
             let offset = rest.split_once(')')?.0.trim().parse::<i32>().ok()?;
             return Some(format!("frappe.datetime.add_months({offset})"));
         }
@@ -970,7 +1402,11 @@ fn default_expression(
         if let Some(expression) = expression.strip_prefix("frappe.boot.sysdefaults.") {
             let (key, branches) = expression.split_once('?')?;
             let key = key.trim();
-            if key.is_empty() || !key.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'_') {
+            if key.is_empty()
+                || !key
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_')
+            {
                 return None;
             }
             let (enabled, disabled) = branches.split_once(':')?;
@@ -2023,6 +2459,167 @@ frappe.query_reports["Gross Profit"] = {
         assert_eq!(
             parse_fiscal_year_response(&wrapped_object).map(|range| range.end_date),
             Some("2026-12-31".to_owned())
+        );
+    }
+
+    #[test]
+    fn financial_statement_reports_inherit_real_erpnext_filters() {
+        const FINANCIAL_STATEMENTS: &str =
+            include_str!("testdata/financial_reports/financial_statements.js");
+        const PROFIT_AND_LOSS: &str =
+            include_str!("testdata/financial_reports/profit_and_loss_statement.js");
+        const BALANCE_SHEET: &str = include_str!("testdata/financial_reports/balance_sheet.js");
+        const CASH_FLOW: &str = include_str!("testdata/financial_reports/cash_flow.js");
+        const CONSOLIDATED: &str =
+            include_str!("testdata/financial_reports/consolidated_financial_statement.js");
+
+        let boot = json!({
+            "current_fiscal_year": ["2026", "2026-01-01", "2026-12-31"],
+            "user": {"defaults": {"company": "Khitmee Distribution"}},
+            "docs": [
+                {"doctype": ":Currency", "name": "MMK"},
+                {"doctype": ":Currency", "name": "USD"},
+                {"doctype": ":Company", "name": "Khitmee Distribution"}
+            ]
+        });
+        let parse = |script| {
+            parse_script_report_filters_with_inheritance(
+                script,
+                Some(FINANCIAL_STATEMENTS),
+                |pointer| boot.pointer(pointer).cloned(),
+            )
+        };
+
+        let filters = parse(PROFIT_AND_LOSS);
+        let names: Vec<_> = filters
+            .iter()
+            .map(|filter| filter.fieldname.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "company",
+                "finance_book",
+                "filter_based_on",
+                "period_start_date",
+                "period_end_date",
+                "from_fiscal_year",
+                "to_fiscal_year",
+                "periodicity",
+                "presentation_currency",
+                "cost_center",
+                "project",
+                "group_by_dimension",
+                "report_template",
+                "show_account_details",
+                "selected_view",
+                "accumulated_values",
+                "include_default_book_entries",
+                "show_zero_values"
+            ]
+        );
+        let by_name = |name: &str| {
+            filters
+                .iter()
+                .find(|filter| filter.fieldname == name)
+                .unwrap()
+        };
+        assert_eq!(by_name("company").default_value, "Khitmee Distribution");
+        assert!(by_name("company").mandatory);
+        assert_eq!(by_name("filter_based_on").default_value, "Fiscal Year");
+        assert_eq!(
+            by_name("filter_based_on").options,
+            "Fiscal Year\nDate Range"
+        );
+        assert_eq!(by_name("from_fiscal_year").default_value, "2026");
+        assert_eq!(by_name("to_fiscal_year").default_value, "2026");
+        assert_eq!(by_name("period_start_date").default_value, "2026-01-01");
+        assert_eq!(by_name("period_end_date").default_value, "2026-12-31");
+        assert_eq!(by_name("periodicity").default_value, "Yearly");
+        assert_eq!(
+            by_name("periodicity").options,
+            "Monthly\nQuarterly\nHalf-Yearly\nYearly"
+        );
+        assert_eq!(by_name("presentation_currency").options, "\nMMK\nUSD");
+        assert_eq!(
+            by_name("period_start_date").depends_on,
+            "eval:doc.filter_based_on == 'Date Range'"
+        );
+        assert_eq!(
+            by_name("period_start_date").mandatory_depends_on,
+            "eval:doc.filter_based_on == 'Date Range'"
+        );
+        assert_eq!(
+            by_name("from_fiscal_year").depends_on,
+            "eval:doc.filter_based_on == 'Fiscal Year'"
+        );
+        assert_eq!(by_name("selected_view").options, "Report\nGrowth\nMargin");
+        assert_eq!(by_name("selected_view").default_value, "Report");
+
+        assert_eq!(
+            accounting_dimension_insertion_index(PROFIT_AND_LOSS),
+            Some(10)
+        );
+        let mut with_dimensions = filters.clone();
+        apply_accounting_dimension_filters(
+            &mut with_dimensions,
+            &[
+                json!({"fieldname": "department", "label": "Department", "document_type": "Department"}),
+            ],
+            10,
+        );
+        assert_eq!(with_dimensions[10].fieldname, "department");
+        assert_eq!(with_dimensions[10].fieldtype, "MultiSelectList");
+        assert_eq!(with_dimensions[10].options, "Department");
+        assert_eq!(
+            with_dimensions
+                .iter()
+                .find(|filter| filter.fieldname == "group_by_dimension")
+                .unwrap()
+                .options,
+            "\nCost Center\nProject\nDepartment"
+        );
+
+        let balance_sheet = parse(BALANCE_SHEET);
+        assert!(balance_sheet
+            .iter()
+            .any(|filter| filter.fieldname == "presentation_currency"));
+        assert!(balance_sheet
+            .iter()
+            .any(|filter| filter.fieldname == "show_zero_values"));
+
+        let cash_flow = parse(CASH_FLOW);
+        assert!(!cash_flow
+            .iter()
+            .any(|filter| filter.fieldname == "presentation_currency"));
+        assert!(cash_flow
+            .iter()
+            .any(|filter| filter.fieldname == "cost_center"));
+        assert!(cash_flow
+            .iter()
+            .any(|filter| filter.fieldname == "show_opening_and_closing_balance"));
+
+        let consolidated =
+            parse_script_report_filters(CONSOLIDATED, |pointer| boot.pointer(pointer).cloned());
+        let consolidated_by_name = |name: &str| {
+            consolidated
+                .iter()
+                .find(|filter| filter.fieldname == name)
+                .unwrap()
+        };
+        assert_eq!(
+            consolidated_by_name("filter_based_on").default_value,
+            "Fiscal Year"
+        );
+        assert_eq!(
+            consolidated_by_name("from_fiscal_year").default_value,
+            "2026"
+        );
+        assert_eq!(consolidated_by_name("to_fiscal_year").default_value, "2026");
+        assert!(consolidated_by_name("period_start_date").hidden);
+        assert_eq!(
+            consolidated_by_name("report").default_value,
+            "Balance Sheet"
         );
     }
 

@@ -2249,12 +2249,69 @@ class TestInvoicePageOracleParity(unittest.TestCase):
 			list(invoice_batches.iter_invoice_detail_batches(filters, export_scope=object(), _empty_span_session=session))
 			self.assertEqual(keys.call_args.kwargs, {"count_rows": False})
 
+	def test_export_day_scan_requires_an_active_repeatable_read_transaction(self):
+		db = types.SimpleNamespace()
+		session = (db, object(), 73, "reader")
+		with patch.object(invoice_batches, "_invoice_read_session", return_value=session) as read:
+			db.sql = lambda sql: [(73, 1, "REPEATABLE-READ")]
+			self.assertIs(invoice_batches._export_read_session(), session)
+			for rows in ([], [(74, 1, "REPEATABLE-READ")], [(73, 0, "REPEATABLE-READ")], [(73, 1, "READ-COMMITTED")]):
+				db.sql = lambda sql, rows=rows: rows
+				self.assertIsNone(invoice_batches._export_read_session())
+			read.side_effect = [session, None]
+			with self.assertRaisesRegex(RuntimeError, "lost the original read view"):
+				invoice_batches._export_read_session()
+
+	def test_sparse_export_days_keep_phase_bounds_and_fall_back_on_unexpected_dates(self):
+		class DateQuery(FakeQBQuery):
+			def distinct(self):
+				return self
+
+			def limit(self, amount):
+				self.row_limit = amount
+				return self
+
+		invoice = FakeQBTable("Sales Invoice")
+		start, middle, end = date(2024, 2, 28), date(2024, 2, 29), date(2024, 3, 1)
+		query = DateQuery(invoice)
+		session = object()
+		with (
+			patch.object(invoice_batches, "_same_invoice_read_session", return_value=True) as same_session,
+			patch.object(invoice_batches, "_query_invoice_keys") as fetch,
+		):
+			def days(phase):
+				return list(invoice_batches._invoice_days(query, invoice, {}, phase, start, end, session))
+
+			fetch.return_value = [{"posting_date": start}, {"posting_date": end}]
+			self.assertEqual(days(1), [end, start])
+			probe, phase = fetch.call_args.args
+			self.assertEqual((probe.row_limit, phase), (367, 1))
+			bounds, main = probe.wheres[-1].value
+			self.assertEqual(bounds.value, ("posting_date", start, end))
+			self.assertEqual(main.value, ("is_return", 0))
+			fetch.return_value = []
+			self.assertEqual(days(0), [])
+			_, linked = fetch.call_args.args[0].wheres[-1].value
+			self.assertEqual(linked.value[1].kind, "isnotnull")
+			for invalid in (None, [None], [{}], [{"posting_date": "2024-02-29"}],
+			                [{"posting_date": date(2024, 2, 27)}], [{"posting_date": end}] * 367):
+				fetch.return_value = invalid
+				self.assertEqual(days(1), [end, middle, start])
+			fetch.return_value = [{"posting_date": start}, {"posting_date": end}]
+			same_session.side_effect = [True, True, False]
+			with self.assertRaisesRegex(RuntimeError, "traversal lost the export read view"):
+				days(1)
+			same_session.side_effect = [True, False]
+			with self.assertRaisesRegex(RuntimeError, "lost the export read view"):
+				days(1)
+
 	def test_direct_csv_batch_never_receives_held_page_session(self):
 		filters = {"group_by": "Invoice"}
 		snapshot = object()
 		batch_size = invoice_batches.EXPORT_INVOICE_BATCH_SIZE
 		with (
 			patch.object(fast_gross_profit, "validate_date_range"),
+			patch.object(invoice_batches, "_export_read_session", return_value=object()) as read_session,
 			patch.object(invoice_batches, "_invoice_keys", return_value=[]) as keys,
 			patch.object(invoice_batches, "_render_selected_invoices", return_value=[]) as render,
 		):
@@ -2263,7 +2320,9 @@ class TestInvoicePageOracleParity(unittest.TestCase):
 				_direct_csv=True, _empty_span_session=object(),
 			))
 
-		keys.assert_called_once_with(filters, None, count_rows=False, batch_size=batch_size)
+		keys.assert_called_once_with(
+			filters, None, count_rows=False, batch_size=batch_size, export_session=read_session.return_value,
+		)
 		render.assert_called_once_with(
 			filters, [], export_scope=None, batch_size=batch_size, ledger_snapshot=snapshot, _direct_csv=True,
 		)

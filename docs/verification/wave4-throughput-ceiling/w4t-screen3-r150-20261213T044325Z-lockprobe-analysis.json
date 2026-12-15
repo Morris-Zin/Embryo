@@ -1,0 +1,694 @@
+{
+  "source_lockprobe": "/srv/khitmee-w4-throughput/runs/w4t-screen3-r150-20261213T044325Z-lockprobe.jsonl",
+  "method": "0.2s information_schema InnoDB lock-wait samples; SQL fingerprints classify Rust tagged batches versus Python ERP/hook statements; blank blockers are inferred only when the same transaction id exposes a fingerprint in another sample. PROCESSLIST host fields are not used because localhost/name-resolution aliasing makes them unreliable.",
+  "poll_rows_with_waits": 329,
+  "wait_row_observations": 671,
+  "distinct_transactions": 308,
+  "distinct_wait_episodes": 364,
+  "requesting_fingerprint_counts": {
+    "rust_lock_batch": 471,
+    "python_item_lock": 90,
+    "sle_insert_unknown": 88,
+    "series_unknown": 22
+  },
+  "blocking_fingerprint_counts": {
+    "blank": 381,
+    "rust_lock_batch": 107,
+    "select_other": 77,
+    "python_item_lock": 26,
+    "sle_insert_unknown": 22,
+    "rust_latest_sle": 10,
+    "python_accounts_query": 9,
+    "python_bin_update": 8,
+    "python_sle_update": 7,
+    "gl_insert_unknown": 6,
+    "python_sle_count": 5,
+    "python_purchase_query": 4,
+    "update_other": 4,
+    "insert_other": 3,
+    "rust_lock_bin": 1,
+    "other": 1
+  },
+  "inferred_participant_weighted_samples": [
+    {
+      "participants": [
+        "rust",
+        "unknown-sql"
+      ],
+      "samples": 191
+    },
+    {
+      "participants": [
+        "rust",
+        "python"
+      ],
+      "samples": 130
+    },
+    {
+      "participants": [
+        "rust",
+        "rust"
+      ],
+      "samples": 82
+    },
+    {
+      "participants": [
+        "rust",
+        "unattributed"
+      ],
+      "samples": 68
+    },
+    {
+      "participants": [
+        "unknown-sql",
+        "unattributed"
+      ],
+      "samples": 46
+    },
+    {
+      "participants": [
+        "unknown-sql",
+        "unknown-sql"
+      ],
+      "samples": 36
+    },
+    {
+      "participants": [
+        "python",
+        "rust"
+      ],
+      "samples": 36
+    },
+    {
+      "participants": [
+        "python",
+        "unknown-sql"
+      ],
+      "samples": 34
+    },
+    {
+      "participants": [
+        "unknown-sql",
+        "python"
+      ],
+      "samples": 28
+    },
+    {
+      "participants": [
+        "python",
+        "python"
+      ],
+      "samples": 14
+    },
+    {
+      "participants": [
+        "python",
+        "unattributed"
+      ],
+      "samples": 6
+    }
+  ],
+  "inferred_participant_episodes": [
+    {
+      "participants": [
+        "rust",
+        "unknown-sql"
+      ],
+      "episodes": 123
+    },
+    {
+      "participants": [
+        "rust",
+        "python"
+      ],
+      "episodes": 74
+    },
+    {
+      "participants": [
+        "rust",
+        "rust"
+      ],
+      "episodes": 43
+    },
+    {
+      "participants": [
+        "rust",
+        "unattributed"
+      ],
+      "episodes": 34
+    },
+    {
+      "participants": [
+        "unknown-sql",
+        "unknown-sql"
+      ],
+      "episodes": 23
+    },
+    {
+      "participants": [
+        "unknown-sql",
+        "unattributed"
+      ],
+      "episodes": 18
+    },
+    {
+      "participants": [
+        "python",
+        "unknown-sql"
+      ],
+      "episodes": 16
+    },
+    {
+      "participants": [
+        "unknown-sql",
+        "python"
+      ],
+      "episodes": 16
+    },
+    {
+      "participants": [
+        "python",
+        "rust"
+      ],
+      "episodes": 8
+    },
+    {
+      "participants": [
+        "python",
+        "python"
+      ],
+      "episodes": 7
+    },
+    {
+      "participants": [
+        "python",
+        "unattributed"
+      ],
+      "episodes": 2
+    }
+  ],
+  "lock_object_weighted_samples": [
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "samples": 503
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X",
+        "supremum pseudo-record"
+      ],
+      "samples": 18
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabSeries`",
+        "PRIMARY",
+        "X",
+        "'MAT-PRE-2026-'"
+      ],
+      "samples": 8
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabSeries`",
+        "PRIMARY",
+        "X",
+        "'ACC-PINV-2026-'"
+      ],
+      "samples": 8
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabSeries`",
+        "PRIMARY",
+        "X",
+        "'ACC-SINV-2026-'"
+      ],
+      "samples": 6
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA42B00BA26, 'bc0e27021f'"
+      ],
+      "samples": 6
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA4F9019173, '8bec52318c'"
+      ],
+      "samples": 6
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA52B00DFE8, '27a15937e1'"
+      ],
+      "samples": 6
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00260'"
+      ],
+      "samples": 5
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-01412'"
+      ],
+      "samples": 4
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00010'"
+      ],
+      "samples": 4
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA41805CF80, '45996eaa12'"
+      ],
+      "samples": 4
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA51F061AA2, '1a80cd4344'"
+      ],
+      "samples": 4
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA5830E5576, '56d43504f5'"
+      ],
+      "samples": 4
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA5DE047DF3, 'c0b8f45934'"
+      ],
+      "samples": 4
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA37105F2FC, '2640fc3c67'"
+      ],
+      "samples": 3
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA38307208C, 'd433050835'"
+      ],
+      "samples": 3
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00024'"
+      ],
+      "samples": 3
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00648'"
+      ],
+      "samples": 3
+    },
+    {
+      "object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00032'"
+      ],
+      "samples": 3
+    }
+  ],
+  "longest_episodes": [
+    {
+      "samples": 12,
+      "span_seconds": 3.298,
+      "inferred_participants": [
+        "python",
+        "rust"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "python_item_lock",
+      "blocking_fingerprint": "rust_lock_batch"
+    },
+    {
+      "samples": 11,
+      "span_seconds": 3.06,
+      "inferred_participants": [
+        "rust",
+        "python"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "python_item_lock"
+    },
+    {
+      "samples": 11,
+      "span_seconds": 3.06,
+      "inferred_participants": [
+        "rust",
+        "rust"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "rust_lock_batch"
+    },
+    {
+      "samples": 8,
+      "span_seconds": 1.903,
+      "inferred_participants": [
+        "rust",
+        "unknown-sql"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 7,
+      "span_seconds": 1.459,
+      "inferred_participants": [
+        "rust",
+        "rust"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "rust_lock_batch"
+    },
+    {
+      "samples": 6,
+      "span_seconds": 0.476,
+      "inferred_participants": [
+        "unknown-sql",
+        "unattributed"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA42B00BA26, 'bc0e27021f'"
+      ],
+      "requesting_fingerprint": "sle_insert_unknown",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 6,
+      "span_seconds": 2.818,
+      "inferred_participants": [
+        "python",
+        "python"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "python_item_lock",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 6,
+      "span_seconds": 2.818,
+      "inferred_participants": [
+        "rust",
+        "python"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 6,
+      "span_seconds": 2.818,
+      "inferred_participants": [
+        "rust",
+        "python"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 6,
+      "span_seconds": 1.459,
+      "inferred_participants": [
+        "rust",
+        "unknown-sql"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 6,
+      "span_seconds": 0.518,
+      "inferred_participants": [
+        "unknown-sql",
+        "unattributed"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA4F9019173, '8bec52318c'"
+      ],
+      "requesting_fingerprint": "sle_insert_unknown",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 5,
+      "span_seconds": 3.545,
+      "inferred_participants": [
+        "rust",
+        "unknown-sql"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "select_other"
+    },
+    {
+      "samples": 5,
+      "span_seconds": 1.381,
+      "inferred_participants": [
+        "rust",
+        "unknown-sql"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 4,
+      "span_seconds": 0.712,
+      "inferred_participants": [
+        "rust",
+        "unattributed"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 4,
+      "span_seconds": 0.913,
+      "inferred_participants": [
+        "rust",
+        "unknown-sql"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 4,
+      "span_seconds": 0.695,
+      "inferred_participants": [
+        "python",
+        "rust"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "python_item_lock",
+      "blocking_fingerprint": "rust_lock_batch"
+    },
+    {
+      "samples": 4,
+      "span_seconds": 0.674,
+      "inferred_participants": [
+        "rust",
+        "unattributed"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 4,
+      "span_seconds": 0.91,
+      "inferred_participants": [
+        "rust",
+        "unknown-sql"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "rust_lock_batch",
+      "blocking_fingerprint": "blank"
+    },
+    {
+      "samples": 4,
+      "span_seconds": 0.665,
+      "inferred_participants": [
+        "python",
+        "rust"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabItem`",
+        "PRIMARY",
+        "X",
+        "'KM-00001'"
+      ],
+      "requesting_fingerprint": "python_item_lock",
+      "blocking_fingerprint": "rust_lock_batch"
+    },
+    {
+      "samples": 4,
+      "span_seconds": 0.243,
+      "inferred_participants": [
+        "unknown-sql",
+        "python"
+      ],
+      "lock_object": [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP",
+        "0x99BB9AA41805CF80, '45996eaa12'"
+      ],
+      "requesting_fingerprint": "sle_insert_unknown",
+      "blocking_fingerprint": "blank"
+    }
+  ]
+}

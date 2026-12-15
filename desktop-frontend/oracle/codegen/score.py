@@ -14,7 +14,7 @@ from statistics import mean
 
 from generate import ADJUSTMENTS, ADJUSTMENT_STEPS, BUTTONS, CHROME, FIELDS, MULTILINE, palette
 from spec import FRONTEND, HERE, STATES, THEMES, normalize_sample, read_json, write_json
-from structure_codegen import structural_kinds
+from structure_codegen import bound_text_node, structural_kinds
 
 THRESHOLD = 0.98
 BLUR = 1.5
@@ -278,25 +278,13 @@ def score_case(process, request, reference, output, passes, sample, prior=None):
     }, best if best != zero else None
 
 
-def structured_input_text(node: dict | None) -> str | None:
-    if node is None:
-        return None
-    if node.get("tag") in ("input", "textarea", "select"):
-        return node.get("text") or ""
-    for child in node.get("children", []):
-        value = structured_input_text(child)
-        if value is not None:
-            return value
-    return None
-
-
 def preview_value(name: str, preview: dict, sample: dict) -> str:
     if name == "check":
         return preview["label"] or preview["text"]
-    if sample.get("structure") and sample.get("input") is not None:
-        value = structured_input_text(sample["structure"])
-        if value is not None:
-            return value
+    if sample.get("structure"):
+        node = bound_text_node(sample["structure"])
+        if node is not None:
+            return node.get("text") or ""
     text = preview["text"]
     label = preview["label"]
     if sample.get("input") is None and label:

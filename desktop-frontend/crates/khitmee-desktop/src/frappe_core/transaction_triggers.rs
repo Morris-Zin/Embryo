@@ -598,12 +598,8 @@ fn has_taxes(doc: &Value, settings: &TransactionSettings<'_>) -> bool {
         })
 }
 
-fn refresh_address(
-    client: &ErpClient,
-    doc: &mut Value,
-    field: &str,
-    display: &str,
-    settings: &TransactionSettings<'_>,
+pub(super) fn refresh_address_display(
+    client: &ErpClient, doc: &mut Value, field: &str, display: &str,
 ) -> Result<(), String> {
     let address = txt(doc.get(field));
     if address.is_empty() {
@@ -619,6 +615,17 @@ fn refresh_address(
             };
         }
     }
+    Ok(())
+}
+
+fn refresh_address(
+    client: &ErpClient,
+    doc: &mut Value,
+    field: &str,
+    display: &str,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    refresh_address_display(client, doc, field, display)?;
     let (billing, shipping) = match field {
         "customer_address" | "shipping_address_name" => ("customer_address", "shipping_address_name"),
         "supplier_address" => ("supplier_address", "supplier_address"),
@@ -1337,7 +1344,7 @@ pub(super) fn select_item(
     let tax_map = doc["items"][index]["item_tax_rate"].clone();
     add_taxes_from_item_tax_template(&mut doc, &tax_map, settings);
     apply_product_discount(client, &mut doc, &fields)?;
-    conversion_factor_fields(Some(client), &mut doc, index, &precision, settings);
+    conversion_factor_fields(Some(client), &mut doc, index, &precision, settings, &mut None);
     stock_uom_rate(&mut doc, index);
     calculate_transaction_totals(&doc, settings).map(Some)
 }
@@ -1348,6 +1355,7 @@ fn conversion_factor_fields(
     index: usize,
     precision: &TransactionPrecision<'_>,
     settings: &TransactionSettings<'_>,
+    warning: &mut Option<String>,
 ) {
     let Some(item) = item_mut(doc, index) else {
         return;
@@ -1368,7 +1376,15 @@ fn conversion_factor_fields(
         "total_weight",
         num(item.get("stock_qty")) * num(item.get("weight_per_unit")),
     );
-    refresh_shipping_for_weight(client, doc, settings);
+    if let Some(message) = refresh_shipping_for_weight(client, doc, settings) {
+        match warning {
+            Some(previous) => {
+                previous.push('\n');
+                previous.push_str(&message);
+            }
+            None => *warning = Some(message),
+        }
+    }
 }
 
 pub(super) fn refresh_shipping_for_weight(
@@ -1578,7 +1594,7 @@ pub(super) fn apply_item_trigger_with_feedback(
                 } else {
                     index
                 };
-                conversion_factor_fields(client, &mut doc, index, &precision, settings);
+                conversion_factor_fields(client, &mut doc, index, &precision, settings, warning);
                 if let Some(client) = client {
                     apply_price_list(client, &mut doc, Some(index), settings)?;
                 }
@@ -1600,7 +1616,7 @@ pub(super) fn apply_item_trigger_with_feedback(
                 }
                 return calculate_transaction_totals(&doc, settings).map(|doc| (doc, Some(index)));
             } else {
-                conversion_factor_fields(client, &mut doc, index, &precision, settings);
+                conversion_factor_fields(client, &mut doc, index, &precision, settings, warning);
                 stock_uom_rate(&mut doc, index);
             }
         }
@@ -1618,7 +1634,7 @@ pub(super) fn apply_item_trigger_with_feedback(
             return Ok((doc, Some(index)));
         }
         "conversion_factor" => {
-            conversion_factor_fields(client, &mut doc, index, &precision, settings);
+            conversion_factor_fields(client, &mut doc, index, &precision, settings, warning);
             if let Some(client) = client {
                 apply_price_list(client, &mut doc, Some(index), settings)?;
             }
@@ -1644,7 +1660,7 @@ pub(super) fn apply_item_trigger_with_feedback(
                         .cloned()
                         .unwrap_or(json!(1));
                 }
-                conversion_factor_fields(Some(client), &mut doc, index, &precision, settings);
+                conversion_factor_fields(Some(client), &mut doc, index, &precision, settings, warning);
                 apply_price_list(client, &mut doc, Some(index), settings)?;
             }
             stock_uom_rate(&mut doc, index);

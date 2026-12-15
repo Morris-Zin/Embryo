@@ -390,6 +390,69 @@ def asset_for_node(node: dict, assets: dict[str, str]) -> str | None:
     return filename
 
 
+def scaled_dimension(value: float, total: float, dim: str) -> str:
+    """Position or size as a fraction of the containing surface dimension."""
+    if not total or total <= 0:
+        return length(value)
+    fraction = round(value / total, 4)
+    if fraction == 0:
+        return "0px"
+    if abs(fraction - 1) < 0.0005:
+        return f"parent.{dim}"
+    return f"parent.{dim} * {fraction:g}"
+
+
+def is_label_node(node: dict) -> bool:
+    return node.get("tag") == "label" or "control-label" in set((node.get("className") or "").split())
+
+
+def first_display_text(node: dict) -> dict | None:
+    if (node.get("text") or "").strip() and not is_label_node(node)             and node.get("tag") not in ("input", "textarea", "select"):
+        return node
+    for child in node.get("children", []):
+        found = first_display_text(child)
+        if found is not None:
+            return found
+    return None
+
+
+def label_bottom(node: dict) -> float:
+    bottom = 0.0
+    if is_label_node(node):
+        rect = node.get("rect") or [0, 0, 0, 0]
+        bottom = max(bottom, number(rect[1]) + number(rect[3]))
+    for child in node.get("children", []):
+        bottom = max(bottom, label_bottom(child))
+    return bottom
+
+
+def node_at_path(tree: dict, path: tuple[int, ...]) -> dict | None:
+    node = tree
+    for index in path:
+        children = node.get("children", [])
+        if index >= len(children):
+            return None
+        node = children[index]
+    return node
+
+
+def unstacked_shift_target(tree: dict, input_path: tuple[int, ...]) -> tuple[tuple[int, ...], float] | None:
+    """Topmost input ancestor below the captured label row, and its lift distance."""
+    threshold = label_bottom(tree)
+    if threshold <= 0:
+        return None
+    root_rect = tree.get("rect") or [0, 0, 0, 0]
+    for depth in range(1, len(input_path) + 1):
+        prefix = input_path[:depth]
+        node = node_at_path(tree, prefix)
+        if node is None:
+            return None
+        rect = node.get("rect") or [0, 0, 0, 0]
+        if number(rect[1]) >= threshold and number(rect[1]) > number(root_rect[1]):
+            return prefix, number(rect[1]) - number(root_rect[1])
+    return None
+
+
 def render_text(node: dict, keys: list[tuple[str, str]], indent: str, bind_text: bool) -> list[str]:
     text = node.get("text") or ""
     classes = set((node.get("className") or "").split())
@@ -409,6 +472,10 @@ def render_text(node: dict, keys: list[tuple[str, str]], indent: str, bind_text:
     x = number(text_rect[0] - rect[0])
     y = number(text_rect[1] - rect[1])
     height = max(1, number(text_rect[3]))
+    node_width = number(rect[2])
+    node_height = number(rect[3])
+    x_expr = scaled_dimension(x, node_width, "width")
+    y_expr = scaled_dimension(y, node_height, "height")
     # An inline range already locates the visible glyph run. Let the renderer
     # place it on one line even when its glyph advances are slightly wider.
     single_line = node.get("textRect") and height < (box.get("fontSize") or 14) * 1.6
@@ -435,19 +502,23 @@ def render_text(node: dict, keys: list[tuple[str, str]], indent: str, bind_text:
     wrap = "no-wrap" if single_line or box.get("whiteSpace") in ("nowrap", "pre") else "word-wrap"
     overflow = "elide" if box.get("textOverflow") == "ellipsis" else "clip"
     content = slint_string(text)
+    label_node = is_label_node(node)
     if bind_text:
         content = "root.text"
-    elif node.get("tag") == "label" or "control-label" in classes:
-        content = f'root.label != "" ? root.label : {content}'
+    elif label_node:
+        content = "root.label"
+    width_expr = scaled_dimension(width, node_width, "width")
     lines = [
         f"{indent}Text {{",
-        f"{indent}    x: {length(x)} + root.adjustment.left;",
-        f"{indent}    y: {length(y)} + root.adjustment.top;",
-        f"{indent}    width: {'max(self.preferred-width, ' + length(width) + ')' if single_line else length(width)};",
-        f"{indent}    height: max(1px, {length(height)});",
+        f"{indent}    x: ({x_expr}) + root.adjustment.left;",
+        f"{indent}    y: ({y_expr}) + root.adjustment.top;",
+        f"{indent}    width: {'max(self.preferred-width, ' + width_expr + ')' if single_line else width_expr};",
+        f"{indent}    height: max(1px, {scaled_dimension(height, node_height, 'height')});",
         f"{indent}    text: {content};",
         f"{indent}    color: {color_expression};",
     ]
+    if label_node:
+        lines.append(f'{indent}    visible: root.label != "";')
     if family:
         lines.append(f"{indent}    font-family: {slint_string(family)};")
     lines += [
@@ -489,19 +560,29 @@ def render_icon(node: dict, keys: list[tuple[str, str]], assets: dict[str, str],
 
 def render_node(node: dict, keys: list[tuple[str, str]], assets: dict[str, str], indent: str,
                 parent_rect: list[float], bind_path: tuple[int, ...] | None, *,
-                is_root: bool = False, paint_only: bool = False, bottom_rule: str | None = None) -> list[str]:
+                is_root: bool = False, paint_only: bool = False, bottom_rule: str | None = None,
+                parent_size: tuple[float, float] = (0, 0),
+                unstacked: tuple[tuple[int, ...], float] | None = None) -> list[str]:
     rect = node.get("rect") or [0, 0, 0, 0]
     x = number(rect[0] - parent_rect[0])
     y = number(rect[1] - parent_rect[1])
     width = max(0.25, number(rect[2]))
     height = max(0.25, number(rect[3]))
+    parent_width, parent_height = parent_size
     box = node.get("box") or {}
+    x_out = scaled_dimension(x, parent_width, "width")
+    y_out = scaled_dimension(y, parent_height, "height")
+    if unstacked and node.get("_path") == unstacked[0]:
+        y_out = f'(root.label == "" ? 0px : {y_out})'
+    width_out = "parent.width" if is_root else scaled_dimension(width, parent_width, "width")
+    height_out = "parent.height" if is_root else scaled_dimension(height, parent_height, "height")
     lines = [f"{indent}Rectangle {{"]
     lines += [
-        f"{indent}    x: {length(x)};", f"{indent}    y: {length(y)};",
-        f"{indent}    width: {'parent.width' if is_root else length(width)};",
-        f"{indent}    height: {'parent.height' if is_root else length(height)};",
+        f"{indent}    x: {x_out};", f"{indent}    y: {y_out};",
+        f"{indent}    width: {width_out};",
+        f"{indent}    height: {height_out};",
     ]
+    own_size = (number(rect[2]), number(rect[3]))
     visible = presence_expression(node, keys)
     if visible:
         lines.append(f"{indent}    visible: {visible};")
@@ -573,13 +654,19 @@ def render_node(node: dict, keys: list[tuple[str, str]], assets: dict[str, str],
         content_origin = [
             rect[0] + padding[3], rect[1] + padding[0],
         ]
+        content_size = (
+            max(0.0, number(rect[2]) - padding[1] - padding[3]),
+            max(0.0, number(rect[3]) - padding[0] - padding[2]),
+        )
         for child in children:
-            lines.extend(render_node(child, keys, assets, indent + "            ", content_origin, bind_path))
+            lines.extend(render_node(child, keys, assets, indent + "            ", content_origin, bind_path,
+                                     parent_size=content_size, unstacked=unstacked))
         lines.append(f"{indent}        }}")
         lines.append(f"{indent}    }}")
     else:
         for child in children:
-            lines.extend(render_node(child, keys, assets, indent + "    ", rect, bind_path))
+            lines.extend(render_node(child, keys, assets, indent + "    ", rect, bind_path,
+                                     parent_size=own_size, unstacked=unstacked))
     lines.append(f"{indent}}}")
     return lines
 
@@ -594,6 +681,13 @@ def first_input(node: dict) -> dict | None:
         if found is not None:
             return found
     return None
+
+
+def bound_text_node(node: dict | None) -> dict | None:
+    if node is None:
+        return None
+    input_node = first_input(node)
+    return input_node if input_node is not None else first_display_text(node)
 
 
 def live_surfaces(specs: dict) -> str:
@@ -681,7 +775,9 @@ def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tup
             continue
         usable.append(kind)
         input_node = first_input(tree)
-        bind_path = input_node["_path"] if input_node is not None else None
+        bound = bound_text_node(tree)
+        bind_path = bound["_path"] if bound is not None else None
+        shift = unstacked_shift_target(tree, input_node["_path"]) if input_node is not None else None
         lines = [
             f"export component {component_name(kind)} inherits Rectangle {{",
             "    in property <bool> dark: false;",
@@ -697,7 +793,9 @@ def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tup
         # can control the outer geometry.
         root_rect = tree.get("rect") or [0, 0, 1, 1]
         root_copy = {**tree, "rect": [0, 0, root_rect[2], root_rect[3]]}
-        lines.extend(render_node(root_copy, keys, assets, "    ", [0, 0], bind_path, is_root=True))
+        lines.extend(render_node(root_copy, keys, assets, "    ", [0, 0], bind_path, is_root=True,
+                                 parent_size=(number(root_rect[2]), number(root_rect[3])),
+                                 unstacked=shift))
         lines.append("}")
         components.append("\n".join(lines))
     if usable:

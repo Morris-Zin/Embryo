@@ -38,8 +38,11 @@ fn item_stock_levels_page_and_add_stock_entry_draft_like_desk() {
             state.desk_loads.form_extras = Some(Default::default());
         }
         let app = &fixture.app;
+        assert!(spawn_form_operation(app, &fixture.desk.borrow(), || (), |_, _, _, _| {}));
         item_stock::load_panel(app, &fixture.state.borrow(), &fixture.desk.borrow(), 0);
-        events.until("initial stock levels", || !app.get_frappe_form_busy());
+        events.until("stock levels requested while the form was busy", || {
+            fixture.state.borrow().desk_loads.form_extras.as_ref().unwrap().item_stock_loaded
+        });
         assert_eq!(fixture.state.borrow().desk_loads.form_extras.as_ref().unwrap().item_stock_rows.len(), 20);
         app.invoke_frappe_dashboard_create("Stock Entry".into(), "item_stock_more".into());
         events.until("more stock levels", || !app.get_frappe_form_busy());
@@ -55,6 +58,10 @@ fn item_stock_levels_page_and_add_stock_entry_draft_like_desk() {
         app.set_item_stock_dialog_open(false);
         app.invoke_frappe_dashboard_create("Stock Entry".into(), "item_stock_add:Warehouse 20".into());
         assert!(app.get_item_stock_dialog_open());
+        app.invoke_item_stock_dialog_search("target".into());
+        assert!(!app.get_link_popup_open());
+        item_stock::select_target(app, "Warehouse 1".into());
+        assert_eq!(app.get_item_stock_selected_target(), "Warehouse 20");
         app.invoke_item_stock_dialog_save();
         assert!(app.get_item_stock_dialog_error().contains("greater than zero"));
         app.invoke_item_stock_dialog_edit("qty".into(), "2".into());

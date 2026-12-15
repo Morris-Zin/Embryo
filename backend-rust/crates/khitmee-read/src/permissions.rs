@@ -518,6 +518,7 @@ mod tests {
                     brand: "B".into(),
                     barcode: "".into(),
                     barcode_text: "".into(),
+                    barcodes: vec![],
                     uom_conversions: vec![],
                 },
                 CatalogSourceRow {
@@ -529,6 +530,7 @@ mod tests {
                     brand: "B".into(),
                     barcode: "".into(),
                     barcode_text: "".into(),
+                    barcodes: vec![],
                     uom_conversions: vec![],
                 },
             ],

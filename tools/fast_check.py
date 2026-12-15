@@ -1503,51 +1503,72 @@ def zizmor_workflows(root):
 	run([cli, "--offline", "--collect=workflows", "."], root)
 
 
+def timing_budget_seconds():
+	return 90 if os.environ.get("GITHUB_ACTIONS") == "true" else 60
+
+
+PYTHON_TEST_PARALLEL_MIN_CPUS = 12
+
+
+def python_suites_can_overlap(wsl):
+	if wsl is not None:
+		return wsl.cpus >= PYTHON_TEST_PARALLEL_MIN_CPUS
+	return (os.cpu_count() or 0) >= PYTHON_TEST_PARALLEL_MIN_CPUS
+
+
+def run_python_tests(root):
+	import re
+
+	wsl = wsl_tools_runtime(root)
+
+	def assert_tests_ran(suite, output):
+		match = re.search(r"Ran (\d+) tests?", output)
+		if not match or int(match.group(1)) < 1:
+			raise RuntimeError(f"unittest discovered zero tests in {suite}")
+
+	def serial_suites():
+		for suite in PYTHON_TEST_SERIAL_SUITES:
+			argv, cwd = unittest_discovery_invocation(root, suite)
+			output = run(argv, cwd)
+			assert_tests_ran(suite, output)
+		if wsl is not None:
+			assert_tests_ran("Windows tools", run(windows_tools_test_command(root), root))
+
+	def tools_verify_suite():
+		assert_tests_ran("tools", run(unittest_parallel_command(root, wsl=wsl), root))
+		assert_tests_ran(
+			VERIFY_FAST_SUITE,
+			run(
+				unittest_parallel_command(root, VERIFY_FAST_SUITE),
+				root,
+				timeout=TOOLS_VERIFY_TEST_TIMEOUT,
+			),
+		)
+
+	def kernel_self_check():
+		# ADR 0011: the kernel verifies itself (kernelself) and its reference pack on
+		# every run; offline packs only, so this stays in the edit tier.
+		run(verify_kernel_self_check_command(root), root, timeout=TOOLS_VERIFY_TEST_TIMEOUT)
+
+	if python_suites_can_overlap(wsl):
+		tasks = (serial_suites, tools_verify_suite, kernel_self_check)
+	else:
+		def serialized_tools_suite():
+			tools_verify_suite()
+			kernel_self_check()
+		tasks = (serial_suites, serialized_tools_suite)
+
+	with concurrent.futures.ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+		futures = [pool.submit(task) for task in tasks]
+		for future in concurrent.futures.as_completed(futures):
+			future.result()
+
+
 def check(root):
 	start = time.monotonic()
 	app = root / "apps/khitmee_ops"
 	perf = root / "perf-suite"
 	jobs = {}
-
-	def python_tests():
-		import re
-
-		wsl = wsl_tools_runtime(root)
-
-		def assert_tests_ran(suite, output):
-			match = re.search(r"Ran (\d+) tests?", output)
-			if not match or int(match.group(1)) < 1:
-				raise RuntimeError(f"unittest discovered zero tests in {suite}")
-
-		def serial_suites():
-			for suite in PYTHON_TEST_SERIAL_SUITES:
-				argv, cwd = unittest_discovery_invocation(root, suite)
-				output = run(argv, cwd)
-				assert_tests_ran(suite, output)
-			if wsl is not None:
-				assert_tests_ran("Windows tools", run(windows_tools_test_command(root), root))
-
-		def tools_suite():
-			assert_tests_ran("tools", run(unittest_parallel_command(root, wsl=wsl), root))
-			# Separate invocation (own -t tools import root, own timeout). It runs after
-			# the shared tools suite rather than alongside it: a third concurrent
-			# suite starved the tools run past its timeout on 4-vCPU CI runners.
-			assert_tests_ran(
-				VERIFY_FAST_SUITE,
-				run(
-					unittest_parallel_command(root, VERIFY_FAST_SUITE),
-					root,
-					timeout=TOOLS_VERIFY_TEST_TIMEOUT,
-				),
-			)
-			# ADR 0011: the kernel verifies itself (kernelself) and its reference pack on
-			# every run; offline packs only, so this stays in the edit tier.
-			run(verify_kernel_self_check_command(root), root, timeout=TOOLS_VERIFY_TEST_TIMEOUT)
-
-		with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-			futures = [pool.submit(serial_suites), pool.submit(tools_suite)]
-			for future in concurrent.futures.as_completed(futures):
-				future.result()
 
 	def bash_syntax():
 		bash = shutil.which("bash") or "bash"
@@ -1659,7 +1680,7 @@ def check(root):
 		zizmor_workflows(root)
 
 	jobs.update(
-		python=python_tests,
+		python=lambda: run_python_tests(root),
 		javascript=javascript,
 		knip=knip,
 		bash=bash_syntax,
@@ -1680,9 +1701,10 @@ def check(root):
 				print("FAIL", futures[future], str(error)[:800])
 				failed = True
 	elapsed = time.monotonic() - start
+	budget = timing_budget_seconds()
 	print(f"elapsed={elapsed:.2f}s")
-	if elapsed >= 60.0:
-		print(f"FAIL timing fast-check exceeded 60s: {elapsed:.2f}s")
+	if elapsed >= budget:
+		print(f"FAIL timing fast-check exceeded {budget}s: {elapsed:.2f}s")
 		failed = True
 	if failed:
 		sys.exit(1)

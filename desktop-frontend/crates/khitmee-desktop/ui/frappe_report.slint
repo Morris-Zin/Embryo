@@ -104,7 +104,7 @@ component ReportFilterInput inherits FocusScope {
     }
     input := TextInput {
         x: 8px;
-        width: parent.width - 16px - (root.date ? 22px : 0px);
+        width: parent.width - 16px;
         height: parent.height;
         single-line: true;
         color: Theme.text;
@@ -113,7 +113,12 @@ component ReportFilterInput inherits FocusScope {
         font-weight: Theme.font-weight-medium;
         vertical-alignment: center;
         accessible-role: none;
-        changed has-focus => { if (self.has-focus) { root.focused(); } }
+        changed has-focus => {
+            if (self.has-focus) {
+                root.focused();
+                if (root.date) { root.open-picker(); }
+            }
+        }
         key-pressed(event) => {
             if (root.link-list-visible && event.text == Key.DownArrow) { root.navigate(1); return accept; }
             if (root.link-list-visible && event.text == Key.UpArrow) { root.navigate(-1); return accept; }
@@ -134,24 +139,6 @@ component ReportFilterInput inherits FocusScope {
         vertical-alignment: center;
         overflow: elide;
         accessible-role: none;
-    }
-    if root.date: Rectangle {
-        x: parent.width - 26px;
-        width: 22px;
-        height: parent.height;
-        accessible-role: button;
-        accessible-label: "Choose " + root.label;
-        accessible-action-default => { root.open-picker(); }
-        Image {
-            width: 14px;
-            height: 14px;
-            source: @image-url("icons/calendar.svg");
-            colorize: FrappeTokens.placeholder;
-        }
-        TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.open-picker(); }
-        }
     }
     function open-picker() {
         // Open on the field's date, or today; Slint strings cannot be sliced, so Rust parses.
@@ -219,6 +206,7 @@ export component FrappeReportPanel inherits Rectangle {
     property <bool> filters-expanded: false;
     property <bool> background-report: root.status-message == "This is a background report";
     in property <string> report-type: "Query Report";
+    in property <bool> uses-local-excel;
     in property <string> meta-subtitle: "";
     in property <bool> is-loading: false;
     in property <string> error-message: "";
@@ -460,7 +448,7 @@ export component FrappeReportPanel inherits Rectangle {
                         VerticalLayout {
                             ReportActionButton { text: "Clear Filters"; clicked => { root.clear-filters-clicked(); } }
                             ReportActionButton { text: "Export CSV"; enabled: root.row-count > 0; clicked => { root.export-csv-clicked(); } }
-                            ReportActionButton { text: "Export XLSX"; enabled: root.row-count > 0; clicked => { root.export-xlsx-clicked(); } }
+                            ReportActionButton { text: root.uses-local-excel ? "Export Excel TSV" : "Export XLSX"; enabled: root.row-count > 0; clicked => { root.export-xlsx-clicked(); } }
                             ReportActionButton { text: "Print"; enabled: root.row-count > 0; clicked => { root.print-clicked(); } }
                         }
                     }
@@ -1354,6 +1342,7 @@ export component FrappeReportView inherits Rectangle {
     in property <string> module-title: "Reports";
     in property <string> report-name: "Report";
     in property <string> report-type: "Query Report";
+    in property <bool> uses-local-excel;
     in property <string> meta-subtitle: "";
     in property <bool> is-loading: false;
     in property <string> error-message: "";
@@ -1429,6 +1418,7 @@ export component FrappeReportView inherits Rectangle {
             report-name: root.report-name;
             desk-path: root.desk-path;
             report-type: root.report-type;
+            uses-local-excel: root.uses-local-excel;
             meta-subtitle: root.meta-subtitle;
             is-loading: root.is-loading;
             error-message: root.error-message;

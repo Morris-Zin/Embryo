@@ -1,0 +1,4 @@
+2026-12-13T01:05:31Z rust_oracle_diff start
+2026-12-13T01:05:43Z rust_oracle_diff rc=0 perf_parity start
+2026-12-13T01:05:51Z perf_parity rc=0 cargo_test start
+2026-12-13T01:06:09Z cargo_test rc=0 done

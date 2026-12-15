@@ -1,0 +1,9 @@
+2026-12-12T08:52:15Z reset idx=1 arm=baseline
+2026-12-12T08:52:53Z run_start idx=1 arm=baseline
+2026-12-12T09:03:26Z run_done idx=1 arm=baseline rc=99 runid=w2t-abba1baseline-r100-20261212T085253Z rc=99
+2026-12-12T09:03:26Z reset idx=2 arm=candidate
+2026-12-12T09:04:07Z run_start idx=2 arm=candidate
+2026-12-12T09:14:38Z run_done idx=2 arm=candidate rc=99 runid=w2t-abba2candidate-r100-20261212T090407Z rc=99
+2026-12-12T09:14:38Z reset idx=3 arm=candidate
+2026-12-12T09:15:17Z run_start idx=3 arm=candidate
+2026-12-12T09:17:21Z sequence_aborted_after_first_pair rate=100 reason=deterministic_terminal_stock_rejections_in_both_arms; pivoting_to_rate_85

@@ -1,0 +1,86 @@
+{
+  "created_at_utc": "2026-12-13T00:39:59.650777Z",
+  "event_window": {
+    "first": "2026-12-13T00:34:47.758Z",
+    "last": "2026-12-13T00:39:58.978Z"
+  },
+  "full_duration_schedule_counts": {
+    "derivation": "same deterministic seed/rate/duration as the completed first candidate arm in this ABBA sequence",
+    "sale10": 514,
+    "searches": 681
+  },
+  "nearest_rank_failure_thresholds": {
+    "sale10_slow_at_or_over_1500ms": 26,
+    "searches_at_or_over_300ms": 35
+  },
+  "observed_when_stopped": {
+    "sale10_completed": 270,
+    "sale10_slow_at_or_over_1500ms": 40,
+    "searches_at_or_over_300ms": 56,
+    "searches_completed": 343,
+    "vouchers_completed": 441
+  },
+  "reason": "strict search p95 failure is mathematically certain; stopping avoids spending the shared timed window after the result is decided",
+  "result": "fail",
+  "run_id": "w3t-abba2baseline-r85-20261213T003442Z",
+  "scheduler_pool_timeout_examples": [
+    {
+      "fields": {
+        "error": "Database error: pool timed out while waiting for an open connection",
+        "lane": "dirty_slices",
+        "message": "scheduled work failed"
+      },
+      "level": "WARN",
+      "target": "khitmee_profit::scheduler",
+      "timestamp": "2026-12-13T00:37:42.177435Z"
+    },
+    {
+      "fields": {
+        "error": "Database error: pool timed out while waiting for an open connection",
+        "message": "scheduler dirty-rebuilder tick failed"
+      },
+      "level": "WARN",
+      "target": "khitmee_edge",
+      "timestamp": "2026-12-13T00:37:42.186897Z"
+    },
+    {
+      "fields": {
+        "error": "Database error: pool timed out while waiting for an open connection",
+        "lane": "dirty_slices",
+        "message": "scheduled work failed"
+      },
+      "level": "WARN",
+      "target": "khitmee_profit::scheduler",
+      "timestamp": "2026-12-13T00:38:42.177005Z"
+    },
+    {
+      "fields": {
+        "error": "Database error: pool timed out while waiting for an open connection",
+        "message": "scheduler dirty-rebuilder tick failed"
+      },
+      "level": "WARN",
+      "target": "khitmee_edge",
+      "timestamp": "2026-12-13T00:38:42.177051Z"
+    },
+    {
+      "fields": {
+        "error": "Database error: pool timed out while waiting for an open connection",
+        "lane": "dirty_slices",
+        "message": "scheduled work failed"
+      },
+      "level": "WARN",
+      "target": "khitmee_profit::scheduler",
+      "timestamp": "2026-12-13T00:39:42.177558Z"
+    },
+    {
+      "fields": {
+        "error": "Database error: pool timed out while waiting for an open connection",
+        "message": "scheduler dirty-rebuilder tick failed"
+      },
+      "level": "WARN",
+      "target": "khitmee_edge",
+      "timestamp": "2026-12-13T00:39:42.193625Z"
+    }
+  ],
+  "schema_version": 1
+}

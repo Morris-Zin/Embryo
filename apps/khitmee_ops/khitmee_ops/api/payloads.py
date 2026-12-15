@@ -16,6 +16,8 @@ def public_item_row(row):
 	"""Return only the counter-safe Item fields, dropping every cost, valuation and supplier field."""
 	source = row or {}
 	result = {fieldname: source.get(fieldname) for fieldname in PUBLIC_ITEM_FIELDS}
+	if source.get("uom"):
+		result["uom"] = source["uom"]
 	result["barcode"] = result["barcode"] or ""
 	result["rate"] = result["rate"] or 0
 	result["actual_qty"] = result["actual_qty"] or 0

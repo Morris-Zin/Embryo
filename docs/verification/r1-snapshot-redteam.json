@@ -1,0 +1,2922 @@
+{
+  "schema": "khitmee-r1-snapshot-redteam-v1",
+  "generated_at": "2026-12-13T09:05:00Z",
+  "branch": "t3/r1h-snapshot-redteam",
+  "target_branch": "t3/n1-sb-ignore-closing",
+  "target_commit": "caf14a50",
+  "adr": "docs/adr/0022-edge-stock-balance-prefix-snapshots.md",
+  "environment": {
+    "db_fixture": "Private MariaDB restored cleanly from khitmee-perf; zero shared DBs touched",
+    "scope": "Company=Khitmee, Warehouse=Shop 1 - KMD, ignore_closing_balance=1, 1d (2026-12-12..2026-12-13) and 30d (2026-11-13..2026-12-13)",
+    "edge_db_pool_max": 2,
+    "cargo_build_jobs": 1
+  },
+  "summary": {
+    "live_cases_total": 23,
+    "live_cases_byte_identical": 21,
+    "live_cases_with_p0": 2,
+    "p0_case_ids": [
+      "8c_tamper_flip_payload",
+      "7a_rounding_method_commercial"
+    ],
+    "live_comparisons_total": 50,
+    "live_comparisons_byte_identical": 47,
+    "live_comparisons_rust_handler": 49,
+    "live_comparisons_fallback_handler": 1,
+    "fallback_comparisons": [
+      {
+        "case_id": "8c_tamper_flip_payload",
+        "shape": "sb_30d_shop1_ignore_closing",
+        "fallback_reason": "unknown_edge_case"
+      }
+    ],
+    "p0_findings_count": 2,
+    "p1_findings_count": 6,
+    "offline_unit_tests_passed": "5/5 in tools/test_r1_snapshot_redteam.py"
+  },
+  "p0_findings": [
+    {
+      "id": "P0-1",
+      "title": "Unverified LZ4 payload corruption in .ksb snapshots is served with handler=rust and HTTP 200",
+      "severity": "P0",
+      "live_case_id": "8c_tamper_flip_payload",
+      "shape": "sb_1d_shop1_ignore_closing",
+      "handler": "rust",
+      "http_status": 200,
+      "code_locations": [
+        "backend-rust/crates/khitmee-profit/src/stock_snapshot.rs:45-52 (StockSnapshotHeader has no payload digest)",
+        "backend-rust/crates/khitmee-profit/src/stock_snapshot.rs:340-366 (try_read_verified_snapshot checks header/stamp/length/bincode only)",
+        "backend-rust/crates/khitmee-profit/src/stock_snapshot.rs:444 (write_snapshot_atomic uses default lz4_flex::frame::FrameEncoder::new without block/content checksums)"
+      ],
+      "mechanism": "StockSnapshotHeader omits any payload checksum or SHA-256, and FrameEncoder::new uses default FrameInfo without LZ4 content/block checksums. Flipping a byte inside a literal run of an LZ4 block keeps the frame length, uncompressed_bytes count, and bincode string lengths valid, so try_read_verified_snapshot decodes and serves corrupted item/value data with status=200 and handler=rust. (On 30d, flipping inside LZ4 control metadata triggered a decode error and fell back to Oracle with fallback_reason=unknown_edge_case.)",
+      "live_diff": {
+        "offset": 57,
+        "left_len": 3826391,
+        "right_len": 3827432,
+        "left_snippet": "ge\":{\"result\":[{\"item_code\":\"KM-00001\",\"warehouse\":\"Shop 1 - KMD\",\"item_group\":\"Beverages\",\"comp",
+        "right_snippet": "ge\":{\"result\":[{\"item_code\":\"KM-j0001\",\"warehouse\":\"Shop 1 - KMD\",\"item_group\":\"Beverages\",\"comp"
+      },
+      "repro_script": "tools/repro_p0_lz4_payload_tamper.py",
+      "repro_result": "test p0_flipped_byte_in_lz4_payload_must_be_rejected ... FAILED (returned Some([StockSnapshotRow { item_code: \"KM-10001\", ... }]))"
+    },
+    {
+      "id": "P0-2",
+      "title": "Commercial rounding mode diverges from Frappe _round_away_from_zero ULP midpoint rule (handler=rust, HTTP 200)",
+      "severity": "P0",
+      "live_case_id": "7a_rounding_method_commercial",
+      "shapes": [
+        "sb_1d_shop1_ignore_closing",
+        "sb_30d_shop1_ignore_closing"
+      ],
+      "handler": "rust",
+      "http_status": 200,
+      "code_locations": [
+        "backend-rust/crates/khitmee-profit/src/rounding.rs:59-61 (RoundingMethod::Commercial)",
+        "backend-rust/crates/khitmee-profit/src/rounding.rs:94-101 (decimal_round_f64 uses Decimal::from_f64 without Frappe math.ulp guard)"
+      ],
+      "mechanism": "When System Settings.rounding_method changes to Commercial, the snapshot stamp correctly misses and triggers a full scan (no stale snapshot served), but Edge compute parity fails in rounding.rs: Frappe _round_away_from_zero checks math.ulp(abs(num)) on IEEE-754 binary representations just below .5 (e.g. 194.3865 / 476.7705) whereas rust_decimal::Decimal::from_f64 rounds the shortest exact decimal up by +0.001.",
+      "live_diffs": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_value": "opening_val:194.386",
+          "edge_value": "opening_val:194.387"
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_value": "out_val:476.77",
+          "edge_value": "out_val:476.771"
+        }
+      ],
+      "repro_script": "tools/repro_p0_commercial_rounding.py",
+      "repro_result": "test p0_commercial_rounding_matches_frappe_ulp_boundary ... FAILED (left: (194.387, 476.771), right: (194.386, 476.77))"
+    }
+  ],
+  "p1_findings": [
+    {
+      "id": "P1-1",
+      "title": "Pooled MariaDB transaction poisoning on client disconnect/abort causes HTTP 500 (MariaDB error 1568)",
+      "severity": "P1",
+      "type": "live_failure",
+      "code_location": "backend-rust/crates/khitmee-profit/src/stock_balance.rs:1969-1974",
+      "mechanism": "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ and START TRANSACTION WITH CONSISTENT SNAPSHOT are executed via raw sqlx queries on a checked-out PoolConnection without an sqlx::Transaction or Drop rollback guard. If the HTTP request future is cancelled before COMMIT/ROLLBACK, the dirty transaction returns to sqlx::MySqlPool and causes later requests on that connection to fail with HTTP 500.",
+      "live_evidence": "khitmee-r1h-redteam-khitmee-edge-1 log at 2026-12-13T08:42:16.600901Z and 2026-12-13T08:42:34.815979Z: status=500, error=\"error returned from database: 1568 (25001): Transaction characteristics can't be changed while a transaction is in progress\""
+    },
+    {
+      "id": "P1-2",
+      "title": "covering_prefix_digest_raw_sql blind spots: in-place SLE updates, docstatus < 2 omission, and 32-bit BIT_XOR(CRC32) collisions",
+      "severity": "P1",
+      "type": "digest_blind_spot",
+      "code_location": "backend-rust/crates/khitmee-profit/src/stock_balance.rs:873-888",
+      "mechanism": "Digest hashes only CONCAT(warehouse, \"|\", posting_date, \"|\", name) with BIT_XOR(CRC32(...)) and filters only company, is_cancelled = 0, warehouse, and posting_date <= D. In-place updates to actual_qty, valuation_rate, stock_value, stock_value_difference, item_code, posting_datetime, creation, voucher_no, or docstatus=2 (while is_cancelled=0) preserve (count, digest) if day_state/completed_repost are untouched. 32-bit BIT_XOR(CRC32) is also vulnerable to ~2^16 birthday collisions and 4-row XOR cancellation.",
+      "offline_tests": [
+        "tools/test_r1_snapshot_redteam.py::TestSnapshotDigestRedteam::test_bit_xor_crc32_4_row_cancellation_collision",
+        "tools/test_r1_snapshot_redteam.py::TestSnapshotDigestRedteam::test_inplace_sle_update_blind_spot_preserves_stamp",
+        "tools/test_r1_snapshot_redteam.py::TestSnapshotDigestRedteam::test_repost_unix_timestamp_granularity_and_sle_docstatus_omission"
+      ]
+    },
+    {
+      "id": "P1-3",
+      "title": "completed_repost_digest truncates modified to 1s (UNIX_TIMESTAMP) and uses 32-bit BIT_XOR(CRC32)",
+      "severity": "P1",
+      "type": "digest_blind_spot",
+      "code_location": "backend-rust/crates/khitmee-profit/src/stock_balance.rs:940-949",
+      "mechanism": "CRC32(CONCAT(name, \"|\", UNIX_TIMESTAMP(modified))) discards sub-second DATETIME(6) precision in MariaDB, hiding rapid sub-second repost updates, and inherits 32-bit BIT_XOR(CRC32) collisions.",
+      "offline_test": "tools/test_r1_snapshot_redteam.py::TestSnapshotDigestRedteam::test_repost_unix_timestamp_granularity_and_sle_docstatus_omission"
+    },
+    {
+      "id": "P1-4",
+      "title": "day_state_digest uses 32-bit BIT_XOR(CRC32) without collision resistance",
+      "severity": "P1",
+      "type": "digest_weakness",
+      "code_location": "backend-rust/crates/khitmee-profit/src/stock_balance.rs:1004-1019",
+      "mechanism": "BIT_XOR(CRC32(CONCAT(posting_date, \"|\", dirty_generation, \"|\", built_generation))) gives only 32 bits of digest state (~2^16 birthday collision bound)."
+    },
+    {
+      "id": "P1-5",
+      "title": "tabItem watermark (COUNT(*), MAX(modified)) is blind to non-timestamp-bumping updates",
+      "severity": "P1",
+      "type": "stamp_blind_spot",
+      "code_location": "backend-rust/crates/khitmee-profit/src/stock_balance.rs:1040-1044",
+      "mechanism": "Stamp ignores non-timestamp updates (frappe.db.set_value(..., update_modified=False) or direct SQL UPDATE on item_name, item_group, stock_uom) where item_count is unchanged and modified <= max_modified.",
+      "offline_test": "tools/test_r1_snapshot_redteam.py::TestSnapshotDigestRedteam::test_item_catalog_max_modified_blind_spot_contract"
+    },
+    {
+      "id": "P1-6",
+      "title": "Pre-transaction TOCTOU reads (warehouse tree, numeric settings, currency, site_now) run before START TRANSACTION WITH CONSISTENT SNAPSHOT",
+      "severity": "P1",
+      "type": "concurrency_toctou",
+      "code_location": "backend-rust/crates/khitmee-profit/src/stock_balance.rs:2417-2442 vs 1969-1974",
+      "mechanism": "load_numeric_settings, warehouse_range, warehouse_descendants, company_currency, and site_now execute prior to acquiring the REPEATABLE READ snapshot. A concurrent warehouse tree move or precision change between those reads and START TRANSACTION mixes pre-commit metadata with post-commit SLEs.",
+      "offline_test": "tools/test_r1_snapshot_redteam.py::TestSnapshotDigestRedteam::test_pre_tx_warehouse_and_settings_reads_precede_consistent_snapshot"
+    }
+  ],
+  "digest_strength_review": {
+    "bit_xor_crc32_collisions": {
+      "affected_queries": [
+        "covering_prefix_digest_raw_sql (stock_balance.rs:873-888)",
+        "completed_repost_digest (stock_balance.rs:940-949)",
+        "day_state_digest (stock_balance.rs:1004-1019)"
+      ],
+      "assessment": "Weak (non-cryptographic 32-bit CRC32 combined via commutative XOR). Birthday collisions occur at ~2^16 rows; arbitrary 4-row sets can satisfy CRC32(a) ^ CRC32(b) ^ CRC32(c) ^ CRC32(d) == 0 while preserving row count if symmetric edits cancel."
+    },
+    "count_and_digest_blind_spots": [
+      "In-place SLE mutations preserving (warehouse, posting_date, name) leave covering_prefix_digest_raw_sql identical.",
+      "Omission of docstatus < 2 in covering_prefix_digest_raw_sql allows docstatus=2 + is_cancelled=0 rows to preserve the digest while disappearing from live scans.",
+      "UNIX_TIMESTAMP(modified) in completed_repost_digest ignores sub-second DATETIME(6) fractional changes.",
+      "tabItem (COUNT(*), MAX(modified)) ignores updates preserving item_count with modified <= max_modified."
+    ],
+    "ignored_fields_affecting_output": {
+      "sle_fields": [
+        "actual_qty",
+        "valuation_rate",
+        "stock_value",
+        "stock_value_difference",
+        "qty_after_transaction",
+        "item_code",
+        "posting_datetime",
+        "creation",
+        "voucher_no",
+        "voucher_type",
+        "batch_no",
+        "serial_no",
+        "serial_and_batch_bundle",
+        "docstatus"
+      ],
+      "item_fields": [
+        "item_name",
+        "item_group",
+        "stock_uom",
+        "update_modified=False edits"
+      ],
+      "snapshot_payload": "Raw uncompressed bincode payload bytes inside the LZ4 frame are unauthenticated (P0-1).",
+      "pre_tx_scope_and_settings": "warehouse lft/rgt, company currency, and System Settings numeric_settings read before REPEATABLE READ snapshot start (P1-6)."
+    }
+  },
+  "adr_0022_safety_properties": [
+    {
+      "property": "Read-only KHITMEE_STOCK_SNAPSHOT_DIR graceful fallback without error",
+      "status": "PROVEN",
+      "cases": [
+        "9a_readonly_cold",
+        "9b_readonly_warm_and_advance"
+      ],
+      "evidence": "Edge served exact Oracle-matching bytes with handler=rust across both cold mount and warm read-only mount with a new tail Stock Entry."
+    },
+    {
+      "property": "Untrusted snapshot file rejection (truncate, header corrupt, cross-scope swap)",
+      "status": "PROVEN",
+      "cases": [
+        "8a_tamper_truncate",
+        "8b_tamper_flip_header",
+        "8d_tamper_swap_scopes",
+        "8e_tamper_mtime"
+      ],
+      "evidence": "Truncated, header-flipped, and scope-swapped .ksb files were rejected fail-closed and rebuilt from live DB; mtime change remained safely usable."
+    },
+    {
+      "property": "Full payload integrity verification on .ksb read",
+      "status": "BROKEN (P0-1)",
+      "cases": [
+        "8c_tamper_flip_payload"
+      ],
+      "evidence": "Flipping one byte in LZ4 payload literal data returned HTTP 200 handler=rust with corrupted item_code KM-j0001 instead of KM-00001."
+    },
+    {
+      "property": "Backdated SLE, cancellation, and Stock Reconciliation invalidation & parity",
+      "status": "PROVEN",
+      "cases": [
+        "1a_backdated_material_receipt",
+        "1b_backdated_material_transfer",
+        "2_cancel_stock_entry",
+        "4_stock_reconciliation"
+      ],
+      "evidence": "All 4 cases invalidated snapshots cleanly and matched Oracle byte-for-byte with handler=rust."
+    },
+    {
+      "property": "Repost Item Valuation Queued / Failed / Completed handling",
+      "status": "PROVEN",
+      "cases": [
+        "3a_riv_queued",
+        "3b_riv_failed",
+        "3c_riv_completed"
+      ],
+      "evidence": "Queued, Failed, and Completed RIV states produced identical bytes on Edge (handler=rust) and Oracle."
+    },
+    {
+      "property": "Master metadata, warehouse tree, and float_precision stamp invalidation",
+      "status": "PROVEN (normal saves); PARTIAL (rounding_method P0-2, update_modified=False P1-5)",
+      "cases": [
+        "5_item_master_change",
+        "6a_warehouse_tree_move_in",
+        "6b_warehouse_tree_move_out",
+        "7a_rounding_method_commercial",
+        "7b_float_precision_2",
+        "7c_float_precision_4"
+      ],
+      "evidence": "Stamps invalidated on Item save, Warehouse tree move, float_precision, and rounding_method; Commercial rounding itself diverged (P0-2)."
+    },
+    {
+      "property": "Scheduler-independent read-time stamp protection when scheduler stopped",
+      "status": "PROVEN (for normal committed mutations)",
+      "cases": [
+        "10_scheduler_stopped"
+      ],
+      "evidence": "With khitmee-scheduler stopped and existing .ksb timestamps untouched on disk, Item edit + backdated Stock Entry bypassed stale snapshots via read-time SQL stamp check and matched Oracle byte-for-byte."
+    },
+    {
+      "property": "Concurrent tail commits vs warm snapshot read consistency",
+      "status": "PROVEN (with pre-tx metadata TOCTOU note P1-6)",
+      "cases": [
+        "11_concurrency"
+      ],
+      "evidence": "6 warm snapshot reads racing concurrent committed Stock Entries returned status=200 handler=rust with zero errors and exact post-burst parity; P1-1 pool leak seen on aborted client connection."
+    }
+  ],
+  "live_matrix": [
+    {
+      "case_id": "0_baseline_warm",
+      "title": "Baseline warm snapshot hit before mutations",
+      "reason": "Warm snapshot hit on Shop 1 1d (2026-11-25) and 30d (2026-10-26)",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826401,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 10356.725,
+          "edge_ms": 198.711,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837078,
+          "edge_bytes": 3837080,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 10383.689,
+          "edge_ms": 725.659,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797149226.58
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797149227.327
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797149189.64
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797149227.745
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ]
+    },
+    {
+      "case_id": "8a_tamper_truncate",
+      "title": "Snapshot tampering: truncate .ksb files",
+      "reason": "Truncated .ksb rejected fail-closed; fell back to full live scan and recaptured",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826402,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 10690.98,
+          "edge_ms": 19215.671,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837077,
+          "edge_bytes": 3837080,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 16867.731,
+          "edge_ms": 1013.551,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_3b9c69fb9346_2026-10-25.ksb",
+          "size": 426152,
+          "mtime": 1797149825.961
+        },
+        {
+          "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+          "size": 425400,
+          "mtime": 1797149826.848
+        },
+        {
+          "name": "42c7f300ce6f_3b9c69fb9346_2026-11-24.ksb",
+          "size": 424997,
+          "mtime": 1797149827.402
+        },
+        {
+          "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+          "size": 424139,
+          "mtime": 1797149827.74
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797149813.347
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797149814.223
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797149825.724
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797149815.073
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+          "size": 424643,
+          "mtime": 1797149815.976
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-24.ksb",
+          "size": 423923,
+          "mtime": 1797149816.459
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+          "size": 423227,
+          "mtime": 1797149816.74
+        },
+        {
+          "name": "42c7f300ce6f_eb7306c59d01_2026-10-25.ksb",
+          "size": 428764,
+          "mtime": 1797149841.831
+        }
+      ]
+    },
+    {
+      "case_id": "8b_tamper_flip_header",
+      "title": "Snapshot tampering: flip bytes in JSON header",
+      "reason": "Corrupted JSON header rejected fail-closed; full live scan and recapture",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826402,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 11563.055,
+          "edge_ms": 18897.649,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837078,
+          "edge_bytes": 3837081,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 10724.916,
+          "edge_ms": 17178.228,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797149902.91
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797149843.704
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797149874.988
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797149843.706
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ]
+    },
+    {
+      "case_id": "8c_tamper_flip_payload",
+      "title": "Snapshot tampering: flip bytes in LZ4 payload",
+      "reason": "Corrupted LZ4 frame rejected fail-closed; full live scan and recapture",
+      "all_byte_identical": false,
+      "p0_detected": true,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": false,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3827442,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "eec118c1e64283269ebf97a5dd5fecbab52c8187f6794b3cc0ff024a0252d7f1",
+          "first_diff": {
+            "offset": 57,
+            "left_len": 3826391,
+            "right_len": 3827432,
+            "left_snippet": "ge\":{\"result\":[{\"item_code\":\"KM-00001\",\"warehouse\":\"Shop 1 - KMD\",\"item_group\":\"Beverages\",\"comp",
+            "right_snippet": "ge\":{\"result\":[{\"item_code\":\"KM-j0001\",\"warehouse\":\"Shop 1 - KMD\",\"item_group\":\"Beverages\",\"comp"
+          },
+          "oracle_ms": 10378.715,
+          "edge_ms": 243.794,
+          "passed": false
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "fallback",
+          "fallback_reason": "unknown_edge_case",
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837078,
+          "edge_bytes": 3837078,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 10785.475,
+          "edge_ms": 11271.225,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797149902.969
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797149902.97
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797149902.97
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797149902.971
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ]
+    },
+    {
+      "case_id": "8d_tamper_swap_scopes",
+      "title": "Snapshot tampering: overwrite Shop 1 .ksb with another scope's .ksb",
+      "reason": "Stamp mismatch (descendants/sle_count/digest) rejected fail-closed",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826402,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 10296.748,
+          "edge_ms": 17488.863,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837076,
+          "edge_bytes": 3837081,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 10189.018,
+          "edge_ms": 17297.386,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797149992.319
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 428110,
+          "mtime": 1797149936.434
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797149964.819
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 428110,
+          "mtime": 1797149936.434
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ]
+    },
+    {
+      "case_id": "8e_tamper_mtime",
+      "title": "Snapshot tampering: backdate file mtime to 2020-01-01",
+      "reason": "Content verified against live DB stamp regardless of mtime; warm hit succeeds",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826401,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 10943.659,
+          "edge_ms": 231.554,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837077,
+          "edge_bytes": 3837080,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 10911.248,
+          "edge_ms": 672.927,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1577836800.0
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1577836800.0
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1577836800.0
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1577836800.0
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ]
+    },
+    {
+      "case_id": "9a_readonly_cold",
+      "title": "Read-only KHITMEE_STOCK_SNAPSHOT_DIR (empty)",
+      "reason": "Read-through snapshot write skipped non-fatally on EROFS; HTTP 200 byte-identical",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826402,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 10536.577,
+          "edge_ms": 17063.902,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837078,
+          "edge_bytes": 3837081,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 10824.581,
+          "edge_ms": 17556.476,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797149226.58
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797149227.327
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797149189.64
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797149227.745
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ]
+    },
+    {
+      "case_id": "9b_readonly_warm_and_advance",
+      "title": "Read-only KHITMEE_STOCK_SNAPSHOT_DIR (warm 2026-10-26 + advance write attempt)",
+      "reason": "Warm hit works and advance write to 2026-11-25 skips non-fatally on EROFS",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826401,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 10414.457,
+          "edge_ms": 844.609,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837078,
+          "edge_bytes": 3837080,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 10281.218,
+          "edge_ms": 705.145,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797149226.58
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797149227.327
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797149189.64
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797149227.745
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ]
+    },
+    {
+      "case_id": "7a_rounding_method_commercial",
+      "title": "System Settings: rounding_method -> Commercial Rounding",
+      "reason": "Stamp rounding_method mismatch forces miss; Edge recomputes with new rounding_method",
+      "all_byte_identical": false,
+      "p0_detected": true,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": false,
+          "oracle_bytes": 3826414,
+          "edge_bytes": 3826404,
+          "oracle_masked_sha256": "ae974445e838e7ec3f5a70ce1a983eb578f8683d5aec9e1793b2dc6e3d2c1e84",
+          "edge_masked_sha256": "0ba3536afa59bf64bbfb8cfa0c698ae26625391eae97a2354a83917323d12a5c",
+          "first_diff": {
+            "offset": 98181,
+            "left_len": 3826406,
+            "right_len": 3826393,
+            "left_snippet": "ng_qty\":9.0,\"opening_val\":194.386,\"in_qty\":0.0,\"in_val\":0.0,\"out_qty\":0.0,\"out_val\":0.0,\"bal_qty",
+            "right_snippet": "ng_qty\":9.0,\"opening_val\":194.387,\"in_qty\":0.0,\"in_val\":0.0,\"out_qty\":0.0,\"out_val\":0.0,\"bal_qty"
+          },
+          "oracle_ms": 10841.396,
+          "edge_ms": 17742.836,
+          "passed": false
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": false,
+          "oracle_bytes": 3837089,
+          "edge_bytes": 3837084,
+          "oracle_masked_sha256": "cc4a2c104fb5bac22b3d2325721e18bac4b3ea93c7f0059bfd06b327438927f9",
+          "edge_masked_sha256": "af4ef34ca3a1d1c8f51e0f84ff4205ea9897a20801cf8b1ecbe047bde31a5b9c",
+          "first_diff": {
+            "offset": 19643,
+            "left_len": 3837081,
+            "right_len": 3837073,
+            "left_snippet": ",\"out_qty\":45.0,\"out_val\":476.77,\"bal_qty\":500.0,\"bal_val\":5463.517,\"val_rate\":10.927,\"reserved_",
+            "right_snippet": ",\"out_qty\":45.0,\"out_val\":476.771,\"bal_qty\":500.0,\"bal_val\":5463.517,\"val_rate\":10.927,\"reserved"
+          },
+          "oracle_ms": 10356.752,
+          "edge_ms": 17560.144,
+          "passed": false
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437628,
+          "mtime": 1797150165.759
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797149227.327
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435831,
+          "mtime": 1797150137.822
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797149227.745
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ]
+    },
+    {
+      "case_id": "7b_float_precision_2",
+      "title": "System Settings: float_precision -> 2 (warm snapshot reused)",
+      "reason": "Unrounded IEEE-754 snapshot rows rounded post-load with live float_precision=2",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3795786,
+          "edge_bytes": 3795788,
+          "oracle_masked_sha256": "b3fc2ef32791cc74ea26b26349a79338f57b9ef5debb9e8fc7957e6984110e38",
+          "edge_masked_sha256": "b3fc2ef32791cc74ea26b26349a79338f57b9ef5debb9e8fc7957e6984110e38",
+          "first_diff": null,
+          "oracle_ms": 10807.2,
+          "edge_ms": 205.982,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3803461,
+          "edge_bytes": 3803463,
+          "oracle_masked_sha256": "f58bc23311fc3ee8896ba4ce8333072f521f0c0d05db84f7f9ab68a4ec69b1d5",
+          "edge_masked_sha256": "f58bc23311fc3ee8896ba4ce8333072f521f0c0d05db84f7f9ab68a4ec69b1d5",
+          "first_diff": null,
+          "oracle_ms": 10506.34,
+          "edge_ms": 690.124,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797149226.58
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797149227.327
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797149189.64
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797149227.745
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ]
+    },
+    {
+      "case_id": "7c_float_precision_4",
+      "title": "System Settings: float_precision -> 4 (warm snapshot reused)",
+      "reason": "Unrounded IEEE-754 snapshot rows rounded post-load with live float_precision=4",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3850750,
+          "edge_bytes": 3850752,
+          "oracle_masked_sha256": "fcb052b2f2d377b086b7842f4ce29f3d2ffc244d40a471410cec0ef4bad0afbd",
+          "edge_masked_sha256": "fcb052b2f2d377b086b7842f4ce29f3d2ffc244d40a471410cec0ef4bad0afbd",
+          "first_diff": null,
+          "oracle_ms": 10122.528,
+          "edge_ms": 212.662,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3863777,
+          "edge_bytes": 3863779,
+          "oracle_masked_sha256": "20002cc07587512b69200b4461a7240ba42eb42d97b281029fc8cfec5d242ac9",
+          "edge_masked_sha256": "20002cc07587512b69200b4461a7240ba42eb42d97b281029fc8cfec5d242ac9",
+          "first_diff": null,
+          "oracle_ms": 10555.705,
+          "edge_ms": 688.887,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797149226.58
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797149227.327
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797149189.64
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797149227.745
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ]
+    },
+    {
+      "case_id": "5_item_master_change",
+      "title": "Item master change (item_name, item_group; stock_uom probe)",
+      "reason": "tabItem MAX(modified) stamp mismatch invalidated snapshot; UOM_REJECTED:Default Unit of Measure for Item KM-00001 cannot be changed directly because you have already made some transaction(s) with another UOM. You will need to create a new Item to use a different Default UOM.",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826403,
+          "edge_bytes": 3826406,
+          "oracle_masked_sha256": "c7e6416f4608ee302e80bc5214ece7f700be2267f6dc625ab6efb8afafdc1b5a",
+          "edge_masked_sha256": "c7e6416f4608ee302e80bc5214ece7f700be2267f6dc625ab6efb8afafdc1b5a",
+          "first_diff": null,
+          "oracle_ms": 10851.643,
+          "edge_ms": 17537.208,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837082,
+          "edge_bytes": 3837084,
+          "oracle_masked_sha256": "e562be9847c1ba9f613a47530b4a93ad90eddb73df32499a0b734dbb9f3e120e",
+          "edge_masked_sha256": "e562be9847c1ba9f613a47530b4a93ad90eddb73df32499a0b734dbb9f3e120e",
+          "first_diff": null,
+          "oracle_ms": 10362.166,
+          "edge_ms": 16633.954,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797149209.448
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797149209.943
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797149210.343
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797149210.548
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797149215.993
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797149216.388
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797149216.641
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797149216.783
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437664,
+          "mtime": 1797150273.834
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797149227.327
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435861,
+          "mtime": 1797150246.824
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797149227.745
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797149237.052
+        }
+      ],
+      "stock_uom_erpnext_check": "UOM_REJECTED:Default Unit of Measure for Item KM-00001 cannot be changed directly because you have already made some transaction(s) with another UOM. You will need to create a new Item to use a different Default UOM."
+    },
+    {
+      "case_id": "6a_warehouse_tree_move_in",
+      "title": "Warehouse tree: move child warehouse with SLEs into group scope",
+      "reason": "Scope descendants hash changed -> old snapshot ignored, new scope captured; SHOP1_GROUP_REJECTED:Warehouses with existing transaction can not be converted to group.",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_rt_group_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826747,
+          "edge_bytes": 3826750,
+          "oracle_masked_sha256": "98aa9dfac24be0b6ee5d04acea7ba1850218e2e6f3c4c237e2de75b830a957d2",
+          "edge_masked_sha256": "98aa9dfac24be0b6ee5d04acea7ba1850218e2e6f3c4c237e2de75b830a957d2",
+          "first_diff": null,
+          "oracle_ms": 10872.895,
+          "edge_ms": 20576.642,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_rt_group_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837426,
+          "edge_bytes": 3837429,
+          "oracle_masked_sha256": "06d20d1f14556b1c23f37d011d9e1915e95af622adfdb63c85b849f6b48f4bcb",
+          "edge_masked_sha256": "06d20d1f14556b1c23f37d011d9e1915e95af622adfdb63c85b849f6b48f4bcb",
+          "first_diff": null,
+          "oracle_ms": 10474.521,
+          "edge_ms": 17846.093,
+          "passed": true
+        },
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826401,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 10567.135,
+          "edge_ms": 236.918,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837078,
+          "edge_bytes": 3837080,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 10258.633,
+          "edge_ms": 906.017,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797150426.655
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797150427.154
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797150427.555
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797150427.778
+        },
+        {
+          "name": "42c7f300ce6f_4a5857c0d405_2026-10-26.ksb",
+          "size": 437731,
+          "mtime": 1797150527.619
+        },
+        {
+          "name": "42c7f300ce6f_4a5857c0d405_2026-11-25.ksb",
+          "size": 435945,
+          "mtime": 1797150499.282
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797150433.625
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797150434.145
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797150434.481
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797150434.694
+        },
+        {
+          "name": "42c7f300ce6f_70d4728cb019_2026-10-26.ksb",
+          "size": 437663,
+          "mtime": 1797150436.539
+        },
+        {
+          "name": "42c7f300ce6f_70d4728cb019_2026-11-25.ksb",
+          "size": 435866,
+          "mtime": 1797150450.518
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+          "size": 974,
+          "mtime": 1797150434.712
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+          "size": 975,
+          "mtime": 1797150434.725
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797150444.624
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797150445.464
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797150446.104
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797150446.426
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797150457.605
+        }
+      ],
+      "pre_move_warm": [
+        {
+          "shape": "sb_1d_rt_group_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826401,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 11837.214,
+          "edge_ms": 1293.3,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_rt_group_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837077,
+          "edge_bytes": 3837080,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 13450.657,
+          "edge_ms": 1145.323,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "case_id": "6b_warehouse_tree_move_out",
+      "title": "Warehouse tree: move child warehouse out of group scope",
+      "reason": "Scope descendants changed back -> matches original scope cleanly",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_rt_group_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826401,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 11259.407,
+          "edge_ms": 225.905,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_rt_group_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837078,
+          "edge_bytes": 3837079,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 10552.75,
+          "edge_ms": 811.16,
+          "passed": true
+        },
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826399,
+          "edge_bytes": 3826401,
+          "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "first_diff": null,
+          "oracle_ms": 10901.086,
+          "edge_ms": 186.131,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837078,
+          "edge_bytes": 3837080,
+          "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "first_diff": null,
+          "oracle_ms": 10880.765,
+          "edge_ms": 833.524,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428110,
+          "mtime": 1797150426.655
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428288,
+          "mtime": 1797150427.154
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-25.ksb",
+          "size": 427257,
+          "mtime": 1797150427.555
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+          "size": 427257,
+          "mtime": 1797150427.778
+        },
+        {
+          "name": "42c7f300ce6f_4a5857c0d405_2026-10-26.ksb",
+          "size": 437731,
+          "mtime": 1797150527.619
+        },
+        {
+          "name": "42c7f300ce6f_4a5857c0d405_2026-11-25.ksb",
+          "size": 435945,
+          "mtime": 1797150499.282
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400707,
+          "mtime": 1797150433.625
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408057,
+          "mtime": 1797150434.145
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407805,
+          "mtime": 1797150434.481
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407108,
+          "mtime": 1797150434.694
+        },
+        {
+          "name": "42c7f300ce6f_70d4728cb019_2026-10-26.ksb",
+          "size": 437663,
+          "mtime": 1797150436.539
+        },
+        {
+          "name": "42c7f300ce6f_70d4728cb019_2026-11-25.ksb",
+          "size": 435866,
+          "mtime": 1797150450.518
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+          "size": 974,
+          "mtime": 1797150434.712
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+          "size": 975,
+          "mtime": 1797150434.725
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437635,
+          "mtime": 1797150444.624
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436886,
+          "mtime": 1797150445.464
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435838,
+          "mtime": 1797150446.104
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435838,
+          "mtime": 1797150446.426
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425181,
+          "mtime": 1797150457.605
+        }
+      ]
+    },
+    {
+      "case_id": "1a_backdated_material_receipt",
+      "title": "Backdated Material Receipt (MAT-STE-2026-08217, 2026-10-20 <= D)",
+      "reason": "Read-time dirty range + sle_count/digest caught mutation before scheduler; scheduler then invalidated snapshots >= 2026-10-20",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826397,
+          "edge_bytes": 3826401,
+          "oracle_masked_sha256": "39db231e4ad1a7e7ae9c06daeb9e230b88a4ba46bb76ca9ab53c5224458f2134",
+          "edge_masked_sha256": "39db231e4ad1a7e7ae9c06daeb9e230b88a4ba46bb76ca9ab53c5224458f2134",
+          "first_diff": null,
+          "oracle_ms": 12849.501,
+          "edge_ms": 17938.153,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837078,
+          "edge_bytes": 3837081,
+          "oracle_masked_sha256": "bc7c915e6f8cfd24f6060f225e2d979d1ea0065d94da30b252c89b065ab35662",
+          "edge_masked_sha256": "bc7c915e6f8cfd24f6060f225e2d979d1ea0065d94da30b252c89b065ab35662",
+          "first_diff": null,
+          "oracle_ms": 11096.414,
+          "edge_ms": 17872.933,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [],
+      "voucher": "MAT-STE-2026-08217",
+      "snapshots_after_scheduler": []
+    },
+    {
+      "case_id": "1b_backdated_material_transfer",
+      "title": "Backdated Material Transfer (MAT-STE-2026-08219, 2026-10-21 <= D)",
+      "reason": "Dirty range + SLE stamp mismatch forces full live scan",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826390,
+          "edge_bytes": 3826393,
+          "oracle_masked_sha256": "4fd19c6e85381abb5ea3d738c15e4c4095d2cecf2cdd9ceb1fded4823566ccec",
+          "edge_masked_sha256": "4fd19c6e85381abb5ea3d738c15e4c4095d2cecf2cdd9ceb1fded4823566ccec",
+          "first_diff": null,
+          "oracle_ms": 10588.027,
+          "edge_ms": 17326.681,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837079,
+          "edge_bytes": 3837082,
+          "oracle_masked_sha256": "287f63f4e39f150db90632a2f8d01431fc528c0cc43f09e21c5a2df86cf794a5",
+          "edge_masked_sha256": "287f63f4e39f150db90632a2f8d01431fc528c0cc43f09e21c5a2df86cf794a5",
+          "first_diff": null,
+          "oracle_ms": 10949.68,
+          "edge_ms": 17566.855,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428128,
+          "mtime": 1797151268.636
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400731,
+          "mtime": 1797151274.719
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408081,
+          "mtime": 1797151275.201
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+          "size": 999,
+          "mtime": 1797151275.217
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437657,
+          "mtime": 1797151506.179
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435859,
+          "mtime": 1797151477.832
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425205,
+          "mtime": 1797151295.608
+        }
+      ],
+      "voucher": "MAT-STE-2026-08219"
+    },
+    {
+      "case_id": "2_cancel_stock_entry",
+      "title": "Cancel submitted Stock Entry (MAT-STE-2026-08220, 2026-10-20 <= D)",
+      "reason": "Cancel creates dirty range and sets is_cancelled=1 on SLEs, failing stamp check",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826390,
+          "edge_bytes": 3826393,
+          "oracle_masked_sha256": "4fd19c6e85381abb5ea3d738c15e4c4095d2cecf2cdd9ceb1fded4823566ccec",
+          "edge_masked_sha256": "4fd19c6e85381abb5ea3d738c15e4c4095d2cecf2cdd9ceb1fded4823566ccec",
+          "first_diff": null,
+          "oracle_ms": 11347.88,
+          "edge_ms": 18579.409,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837079,
+          "edge_bytes": 3837082,
+          "oracle_masked_sha256": "287f63f4e39f150db90632a2f8d01431fc528c0cc43f09e21c5a2df86cf794a5",
+          "edge_masked_sha256": "287f63f4e39f150db90632a2f8d01431fc528c0cc43f09e21c5a2df86cf794a5",
+          "first_diff": null,
+          "oracle_ms": 10992.606,
+          "edge_ms": 17682.714,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428128,
+          "mtime": 1797151268.636
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400731,
+          "mtime": 1797151274.719
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408081,
+          "mtime": 1797151275.201
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+          "size": 999,
+          "mtime": 1797151275.217
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437659,
+          "mtime": 1797151759.448
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435858,
+          "mtime": 1797151730.521
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425205,
+          "mtime": 1797151295.608
+        }
+      ],
+      "cancelled_voucher": "MAT-STE-2026-08220"
+    },
+    {
+      "case_id": "3a_riv_queued",
+      "title": "Repost Item Valuation left Queued (7i645r126s)",
+      "reason": "Blocking RIV (status=Queued, posting_date <= D) rejects snapshot in compute_live_snapshot_stamp",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826390,
+          "edge_bytes": 3826393,
+          "oracle_masked_sha256": "4fd19c6e85381abb5ea3d738c15e4c4095d2cecf2cdd9ceb1fded4823566ccec",
+          "edge_masked_sha256": "4fd19c6e85381abb5ea3d738c15e4c4095d2cecf2cdd9ceb1fded4823566ccec",
+          "first_diff": null,
+          "oracle_ms": 11091.209,
+          "edge_ms": 18615.052,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837079,
+          "edge_bytes": 3837082,
+          "oracle_masked_sha256": "287f63f4e39f150db90632a2f8d01431fc528c0cc43f09e21c5a2df86cf794a5",
+          "edge_masked_sha256": "287f63f4e39f150db90632a2f8d01431fc528c0cc43f09e21c5a2df86cf794a5",
+          "first_diff": null,
+          "oracle_ms": 10948.635,
+          "edge_ms": 17826.205,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428130,
+          "mtime": 1797151868.61
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428313,
+          "mtime": 1797151869.053
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400731,
+          "mtime": 1797151875.241
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408081,
+          "mtime": 1797151875.689
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407829,
+          "mtime": 1797151876.029
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407133,
+          "mtime": 1797151876.18
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.194
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.205
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437653,
+          "mtime": 1797151888.123
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436900,
+          "mtime": 1797151888.888
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435863,
+          "mtime": 1797151889.485
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435864,
+          "mtime": 1797151889.742
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425205,
+          "mtime": 1797151900.682
+        }
+      ],
+      "riv": "7i645r126s"
+    },
+    {
+      "case_id": "3b_riv_failed",
+      "title": "Repost Item Valuation left Failed (7i645r126s)",
+      "reason": "Blocking RIV (status=Failed, posting_date <= D) rejects snapshot",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826390,
+          "edge_bytes": 3826393,
+          "oracle_masked_sha256": "4fd19c6e85381abb5ea3d738c15e4c4095d2cecf2cdd9ceb1fded4823566ccec",
+          "edge_masked_sha256": "4fd19c6e85381abb5ea3d738c15e4c4095d2cecf2cdd9ceb1fded4823566ccec",
+          "first_diff": null,
+          "oracle_ms": 11305.78,
+          "edge_ms": 17816.386,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837079,
+          "edge_bytes": 3837082,
+          "oracle_masked_sha256": "287f63f4e39f150db90632a2f8d01431fc528c0cc43f09e21c5a2df86cf794a5",
+          "edge_masked_sha256": "287f63f4e39f150db90632a2f8d01431fc528c0cc43f09e21c5a2df86cf794a5",
+          "first_diff": null,
+          "oracle_ms": 10934.85,
+          "edge_ms": 18382.714,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428130,
+          "mtime": 1797151868.61
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428313,
+          "mtime": 1797151869.053
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400731,
+          "mtime": 1797151875.241
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408081,
+          "mtime": 1797151875.689
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407829,
+          "mtime": 1797151876.029
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407133,
+          "mtime": 1797151876.18
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.194
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.205
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437653,
+          "mtime": 1797151888.123
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436900,
+          "mtime": 1797151888.888
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435863,
+          "mtime": 1797151889.485
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435864,
+          "mtime": 1797151889.742
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425205,
+          "mtime": 1797151900.682
+        }
+      ],
+      "riv": "7i645r126s"
+    },
+    {
+      "case_id": "3c_riv_completed",
+      "title": "Repost Item Valuation Completed (7i645r126s)",
+      "reason": "RIV completion trigger inserts dirty range and completed_repost_count/watermark/digest change",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826390,
+          "edge_bytes": 3826393,
+          "oracle_masked_sha256": "4fd19c6e85381abb5ea3d738c15e4c4095d2cecf2cdd9ceb1fded4823566ccec",
+          "edge_masked_sha256": "4fd19c6e85381abb5ea3d738c15e4c4095d2cecf2cdd9ceb1fded4823566ccec",
+          "first_diff": null,
+          "oracle_ms": 11035.704,
+          "edge_ms": 18029.557,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837079,
+          "edge_bytes": 3837081,
+          "oracle_masked_sha256": "287f63f4e39f150db90632a2f8d01431fc528c0cc43f09e21c5a2df86cf794a5",
+          "edge_masked_sha256": "287f63f4e39f150db90632a2f8d01431fc528c0cc43f09e21c5a2df86cf794a5",
+          "first_diff": null,
+          "oracle_ms": 10535.595,
+          "edge_ms": 17555.056,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428130,
+          "mtime": 1797151868.61
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428313,
+          "mtime": 1797151869.053
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400731,
+          "mtime": 1797151875.241
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408081,
+          "mtime": 1797151875.689
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407829,
+          "mtime": 1797151876.029
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407133,
+          "mtime": 1797151876.18
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.194
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.205
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437653,
+          "mtime": 1797151888.123
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+          "size": 436900,
+          "mtime": 1797151888.888
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435863,
+          "mtime": 1797151889.485
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+          "size": 435864,
+          "mtime": 1797151889.742
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425205,
+          "mtime": 1797151900.682
+        }
+      ],
+      "riv": "7i645r126s"
+    },
+    {
+      "case_id": "4_stock_reconciliation",
+      "title": "Stock Reconciliation dated <= D (MAT-RECO-2026-00001, 2026-10-20)",
+      "reason": "Dirty range + RIV + SLE stamp mismatch forces full live scan before and after repost",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826389,
+          "edge_bytes": 3826393,
+          "oracle_masked_sha256": "c8c8932bfc2258bb8da431bcca8f7f666e168caf070eb3c6331eabf4a3dee1e4",
+          "edge_masked_sha256": "c8c8932bfc2258bb8da431bcca8f7f666e168caf070eb3c6331eabf4a3dee1e4",
+          "first_diff": null,
+          "oracle_ms": 10511.237,
+          "edge_ms": 16882.315,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837080,
+          "edge_bytes": 3837083,
+          "oracle_masked_sha256": "a3432dcb743c9f0ab445e0ae96d3b687969fbf636a2e1ff749c2a033acb32799",
+          "edge_masked_sha256": "a3432dcb743c9f0ab445e0ae96d3b687969fbf636a2e1ff749c2a033acb32799",
+          "first_diff": null,
+          "oracle_ms": 11096.403,
+          "edge_ms": 17297.641,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428130,
+          "mtime": 1797151868.61
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428313,
+          "mtime": 1797151869.053
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400731,
+          "mtime": 1797151875.241
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408081,
+          "mtime": 1797151875.689
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407829,
+          "mtime": 1797151876.029
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407133,
+          "mtime": 1797151876.18
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.194
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.205
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437653,
+          "mtime": 1797152182.984
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435863,
+          "mtime": 1797152153.024
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425205,
+          "mtime": 1797151900.682
+        }
+      ],
+      "voucher": "MAT-RECO-2026-00001",
+      "before_repost_complete": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826390,
+          "edge_bytes": 3826393,
+          "oracle_masked_sha256": "6d12f9a9ba5c5461b0c34e04b8aae1f870d48734cb01d8c4ec08acd5e255b8a0",
+          "edge_masked_sha256": "6d12f9a9ba5c5461b0c34e04b8aae1f870d48734cb01d8c4ec08acd5e255b8a0",
+          "first_diff": null,
+          "oracle_ms": 10772.219,
+          "edge_ms": 17832.522,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837079,
+          "edge_bytes": 3837081,
+          "oracle_masked_sha256": "0eb169abb7f82c803ae1cf5bc14ef0c47fca411b1e0d753d09540bbc29340de8",
+          "edge_masked_sha256": "0eb169abb7f82c803ae1cf5bc14ef0c47fca411b1e0d753d09540bbc29340de8",
+          "first_diff": null,
+          "oracle_ms": 10968.675,
+          "edge_ms": 17622.649,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "case_id": "10_scheduler_stopped",
+      "title": "Scheduler stopped while Item + backdated Stock Entry (MAT-STE-2026-08221) commit",
+      "reason": "Snapshots stayed on disk (not deleted by stopped scheduler), yet read-time stamp checks rejected stale snapshot",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826393,
+          "edge_bytes": 3826396,
+          "oracle_masked_sha256": "ae66fde4f92d3efa6e2af0e8cda34ef6ab9a8629c094210699b41ebeff29bf54",
+          "edge_masked_sha256": "ae66fde4f92d3efa6e2af0e8cda34ef6ab9a8629c094210699b41ebeff29bf54",
+          "first_diff": null,
+          "oracle_ms": 11743.732,
+          "edge_ms": 17792.083,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837083,
+          "edge_bytes": 3837086,
+          "oracle_masked_sha256": "01560e6ab045fc222c5ece4b65d7a2fd37d4efa03a593b56f639b6eeebc410d1",
+          "edge_masked_sha256": "01560e6ab045fc222c5ece4b65d7a2fd37d4efa03a593b56f639b6eeebc410d1",
+          "first_diff": null,
+          "oracle_ms": 10394.095,
+          "edge_ms": 17758.139,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428130,
+          "mtime": 1797151868.61
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428313,
+          "mtime": 1797151869.053
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400731,
+          "mtime": 1797151875.241
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408081,
+          "mtime": 1797151875.689
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407829,
+          "mtime": 1797151876.029
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407133,
+          "mtime": 1797151876.18
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.194
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.205
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437662,
+          "mtime": 1797152395.317
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435860,
+          "mtime": 1797152366.895
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425205,
+          "mtime": 1797151900.682
+        }
+      ],
+      "snapshots_before": [
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-10-26.ksb",
+          "size": 428130,
+          "mtime": 1797151868.61
+        },
+        {
+          "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+          "size": 428313,
+          "mtime": 1797151869.053
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-10-25.ksb",
+          "size": 400731,
+          "mtime": 1797151875.241
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+          "size": 408081,
+          "mtime": 1797151875.689
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-11-24.ksb",
+          "size": 407829,
+          "mtime": 1797151876.029
+        },
+        {
+          "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+          "size": 407133,
+          "mtime": 1797151876.18
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.194
+        },
+        {
+          "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+          "size": 999,
+          "mtime": 1797151876.205
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437662,
+          "mtime": 1797152395.317
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435860,
+          "mtime": 1797152366.895
+        },
+        {
+          "name": "42c7f300ce6f_e3fa1974cc6e_2026-10-25.ksb",
+          "size": 425205,
+          "mtime": 1797151900.682
+        }
+      ],
+      "snapshots_on_disk_unchanged": true
+    },
+    {
+      "case_id": "11_concurrency",
+      "title": "Concurrent tail voucher posting during warm snapshot requests",
+      "reason": "Single REPEATABLE READ consistent snapshot isolates stamp check + tail scan from concurrent commits; pre-tx warehouse_range TOCTOU noted separately",
+      "all_byte_identical": true,
+      "p0_detected": false,
+      "comparisons": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3826391,
+          "edge_bytes": 3826393,
+          "oracle_masked_sha256": "e9f884f6ac7de7b9d157a412fe04bd0ba2b1cb299f36ab9d5337071dca7d9aa0",
+          "edge_masked_sha256": "e9f884f6ac7de7b9d157a412fe04bd0ba2b1cb299f36ab9d5337071dca7d9aa0",
+          "first_diff": null,
+          "oracle_ms": 11006.75,
+          "edge_ms": 796.266,
+          "passed": true
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "oracle_status": 200,
+          "edge_status": 200,
+          "handler": "rust",
+          "fallback_reason": null,
+          "byte_identical_masked": true,
+          "oracle_bytes": 3837082,
+          "edge_bytes": 3837083,
+          "oracle_masked_sha256": "f3501064f6dabd45ca86480a46ea164436e27cc75924d4143cb1e0aaf9cf8b59",
+          "edge_masked_sha256": "f3501064f6dabd45ca86480a46ea164436e27cc75924d4143cb1e0aaf9cf8b59",
+          "first_diff": null,
+          "oracle_ms": 10885.658,
+          "edge_ms": 766.665,
+          "passed": true
+        }
+      ],
+      "snapshots_after": [
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+          "size": 437654,
+          "mtime": 1797152618.958
+        },
+        {
+          "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+          "size": 435861,
+          "mtime": 1797152591.29
+        }
+      ],
+      "concurrent_burst": [
+        {
+          "iter": 0,
+          "status": 200,
+          "handler": "rust",
+          "ms": 840.477,
+          "masked_sha256": "cf76f6dfb3e9e6b50dbec88c78db402d5d1096d969d388c66276516e0614b5a6"
+        },
+        {
+          "iter": 1,
+          "status": 200,
+          "handler": "rust",
+          "ms": 898.012,
+          "masked_sha256": "2824bdb8c01a438a6e6b4119b43902b4f9a397ff7a0433ab55f8f89ac4b66142"
+        },
+        {
+          "iter": 2,
+          "status": 200,
+          "handler": "rust",
+          "ms": 904.703,
+          "masked_sha256": "f3501064f6dabd45ca86480a46ea164436e27cc75924d4143cb1e0aaf9cf8b59"
+        },
+        {
+          "iter": 3,
+          "status": 200,
+          "handler": "rust",
+          "ms": 891.005,
+          "masked_sha256": "f3501064f6dabd45ca86480a46ea164436e27cc75924d4143cb1e0aaf9cf8b59"
+        },
+        {
+          "iter": 4,
+          "status": 200,
+          "handler": "rust",
+          "ms": 792.237,
+          "masked_sha256": "f3501064f6dabd45ca86480a46ea164436e27cc75924d4143cb1e0aaf9cf8b59"
+        },
+        {
+          "iter": 5,
+          "status": 200,
+          "handler": "rust",
+          "ms": 788.957,
+          "masked_sha256": "f3501064f6dabd45ca86480a46ea164436e27cc75924d4143cb1e0aaf9cf8b59"
+        }
+      ],
+      "concurrent_writer_errors": []
+    }
+  ]
+}

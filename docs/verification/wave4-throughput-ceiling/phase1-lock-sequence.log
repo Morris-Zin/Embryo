@@ -1,0 +1,6 @@
+lock_acquired 2026-12-13T04:18:55Z run_id=w4t-screen1-r100-20261213T041308Z
+lock_release verifier_start 2026-12-13T04:29:16Z run_id=w4t-screen1-r100-20261213T041308Z
+lock_acquired 2026-12-13T04:31:48Z run_id=w4t-screen2-r120-20261213T043148Z
+lock_release verifier_start 2026-12-13T04:42:08Z run_id=w4t-screen2-r120-20261213T043148Z
+lock_acquired 2026-12-13T04:43:25Z run_id=w4t-screen3-r150-20261213T044325Z
+lock_release verifier_start 2026-12-13T04:53:46Z run_id=w4t-screen3-r150-20261213T044325Z

@@ -1,0 +1,315 @@
+{
+  "site": "bench-loadtest.localhost",
+  "edge_url": "http://khitmee-edge:8088",
+  "mode": "rollback",
+  "report_session_mode": "reuse",
+  "voucher_oracle": "Python voucher API, edge bridge disabled, pre-rollback SQL readback",
+  "voucher_response_scope": "internal rollback payload adapted to Frappe envelope",
+  "sections": [
+    "search",
+    "voucher"
+  ],
+  "cases": [
+    {
+      "section": "voucher",
+      "case": "pos_cash_10L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 815.7,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "pos_cash_50L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 810.6,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "pos_cash_200L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2653.1,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "price_override_rounding_4L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 140.2,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "credit_sale_3L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 110.8,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "voucher",
+      "case": "direct_transfer_3L",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 146.2,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:KM-00001",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 368.7,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:%",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2.2,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:_",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1.9,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:definitely-no-such-item-xyz",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1.6,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:Angkor Best Beverage 00001",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2.3,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:Beverages",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2.6,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:Angkor Best",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2.4,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:8850000000010",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2.3,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:aNGKOR bEST bEVERAGE 00001",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1.7,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:\u1019\u101b\u103e\u102d\u101e\u1031\u102c\u1000\u102f\u1014\u103a\u1015\u1005\u1039\u1005\u100a\u103a\u1038",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1.3,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:\u1019\u103c\u1014\u103a\u1019\u102c",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1.3,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:\u1040\u1041\u1042",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 5.5,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "search:___no_such_item___",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1.7,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "limit:0",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2.4,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "limit:-3",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1.6,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "limit:'2.9'",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 1.9,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "limit:'invalid'",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2.2,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    },
+    {
+      "section": "search",
+      "case": "limit:99",
+      "handled_by": "rust",
+      "fallback_reason": null,
+      "elapsed_ms": 2.7,
+      "passed": true,
+      "diff_count": 0,
+      "diffs": [],
+      "execution_claim": "native_match"
+    }
+  ],
+  "passed": true,
+  "execution_claim_counts": {
+    "native_match": 24
+  },
+  "persisted_write_check": {
+    "before": {
+      "tabSales Invoice": 360719,
+      "tabStock Entry": 16609,
+      "tabKhitmee Idempotency Log": 770,
+      "tabGL Entry": 2979039,
+      "tabStock Ledger Entry": 1237352,
+      "tabUser": 7,
+      "tabUser Permission": 0
+    },
+    "after": {
+      "tabSales Invoice": 360719,
+      "tabStock Entry": 16609,
+      "tabKhitmee Idempotency Log": 770,
+      "tabGL Entry": 2979039,
+      "tabStock Ledger Entry": 1237352,
+      "tabUser": 7,
+      "tabUser Permission": 0
+    },
+    "deltas": {
+      "tabSales Invoice": 0,
+      "tabStock Entry": 0,
+      "tabKhitmee Idempotency Log": 0,
+      "tabGL Entry": 0,
+      "tabStock Ledger Entry": 0,
+      "tabUser": 0,
+      "tabUser Permission": 0
+    },
+    "missing_tables": [],
+    "persisted_writes": 0,
+    "ok": true
+  },
+  "total_elapsed_s": 7.529
+}

@@ -5,79 +5,118 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 	<title>Khitmee Sales Counter</title>
 	<link rel="stylesheet" href="/assets/khitmee_ops/css/counter.css?v={{ asset_versions["css/counter.css"] }}">
+	<link rel="stylesheet" href="/assets/khitmee_ops/css/invoice.css?v={{ asset_versions["css/invoice.css"] }}">
 	<script>window.csrf_token = "{{ csrf_token }}";</script>
 	<script defer src="/assets/khitmee_ops/js/counter_core.js?v={{ asset_versions["js/counter_core.js"] }}"></script>
 	<script defer src="/assets/khitmee_ops/js/print_bridge.js?v={{ asset_versions["js/print_bridge.js"] }}"></script>
 	<script defer src="/assets/khitmee_ops/js/sales_counter.js?v={{ asset_versions["js/sales_counter.js"] }}"></script>
 </head>
 <body>
-	<main class="counter-app" aria-labelledby="page-title">
-		<header class="counter-header">
-			<div>
-				<p class="eyebrow">Khitmee Ops</p>
-				<h1 id="page-title">Sales Counter</h1>
-			</div>
-			<nav class="mode-nav" aria-label="Counter mode">
-				<a class="active" aria-current="page" href="/khitmee_sales">Sales</a>
-				<a href="/khitmee_transfer">Transfer</a>
-			</nav>
+	<main class="counter-app invoice" aria-labelledby="page-title">
+		<header class="app-bar">
+			<strong>Khitmee</strong>
+			<span>Sales Counter</span>
+			<span id="cashier-user"></span>
 		</header>
+		<nav class="module-rail" aria-label="Counter mode">
+			<a aria-current="page" href="/khitmee_sales">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2zM9 9h6m-6 4h6"/></svg>
+				Sales
+			</a>
+			<a href="/khitmee_transfer">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18l-4-4m4 14H3l4 4M21 7l-4 4M3 17l4-4"/></svg>
+				Transfer
+			</a>
+		</nav>
 
-		<form id="counter-form" class="counter-grid">
-			<section class="panel controls-panel" aria-labelledby="sale-details-heading">
-				<h2 id="sale-details-heading">Sale details</h2>
-				<div class="field-grid">
-					<label>Shop warehouse
-						<select id="warehouse" required autocomplete="off"></select>
-					</label>
-					<label>Customer
-						<input id="customer-search" type="search" autocomplete="off" placeholder="Filter customers…">
-						<select id="customer" required autocomplete="off"></select>
-						<button type="button" id="customer-more" class="secondary-button" hidden>Load more customers</button>
-					</label>
-					<label>Payment mode
-						<select id="payment-mode" autocomplete="off"></select>
-					</label>
-					<input type="hidden" id="price-list">
-					<fieldset class="print-toggle">
-						<legend>Print format</legend>
-						<label><input type="radio" name="printer_type" value="voucher" checked> <span>Voucher 80mm</span></label>
-						<label><input type="radio" name="printer_type" value="a4"> <span>Canon A4</span></label>
-					</fieldset>
-				</div>
-			</section>
+		<form id="counter-form" class="invoice-form">
+			<div class="invoice-toolbar">
+				<button type="button" id="clear-lines">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v5M5 3v18h8m1-18v5h5M9 12h3m-3 4h2m5-1 6 6m0-6-6 6"/></svg>
+					Clear lines
+				</button>
+				<button type="button" data-focus="item-search">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+					Find item
+				</button>
+				<button type="button" data-focus="customer-search">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2z"/></svg>
+					Customer
+				</button>
+				<button type="button" data-focus="payment-mode">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg>
+					Payment
+				</button>
+				<button type="button" data-focus="printer_type">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8V3h12v5m0 9h3V8H3v9h3m0-4h12v8H6zM17 11h1"/></svg>
+					Print format
+				</button>
+				<h1 id="page-title">Sale Invoice</h1>
+			</div>
 
-			<section class="panel scan-panel" aria-labelledby="scan-heading">
-				<h2 id="scan-heading">Scan or search</h2>
-				<label class="scan-label">Barcode / item search <kbd>F2</kbd>
-					<input id="item-search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" placeholder="Scan barcode or type item name…">
+			<section class="invoice-fields" aria-label="Sale details">
+				<label>Shop warehouse
+					<select id="warehouse" required autocomplete="off"></select>
 				</label>
-				<ul id="search-results" class="search-results" role="listbox" aria-label="Item search results" hidden></ul>
+				<label>Customer search
+					<input id="customer-search" type="search" autocomplete="off" placeholder="Filter customers…">
+				</label>
+				<div class="customer-field">
+					<label for="customer">Customer</label>
+					<select id="customer" required autocomplete="off" aria-describedby="customer-reset-hint"></select>
+					<button type="button" id="customer-more" aria-label="Load more customers" hidden>Load more</button>
+				</div>
+				<label>Price list
+					<output id="price-list"></output>
+				</label>
 			</section>
+			<div class="entry-row">
+				<div class="invoice-scan">
+					<label for="item-search" class="visually-hidden">Barcode or item search</label>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8V4h4m12 0h4v4M2 16v4h4m12 0h4v-4M6 8v8m4-8v8m3-8v8m5-8v8"/></svg>
+					<input id="item-search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" placeholder="Scan barcode or find item…">
+					<kbd>F2</kbd>
+					<ul id="search-results" class="search-results" role="listbox" aria-label="Item search results" hidden></ul>
+				</div>
+				<small id="customer-reset-hint" hidden>Clear the basket to change customers.</small>
+			</div>
 
-			<section class="panel lines-panel" aria-labelledby="lines-heading">
-				<div class="lines-heading-row">
-					<h2 id="lines-heading">Lines</h2>
-					<button type="button" id="clear-lines" class="secondary-button">Clear</button>
-				</div>
-				<div class="table-scroll" role="region" aria-label="Sale lines" tabindex="0">
-					<table class="lines-table">
-						<thead>
-							<tr><th>Item</th><th>Qty</th><th>UOM</th><th class="numeric">Rate</th><th class="numeric">Amount</th><th><span class="visually-hidden">Actions</span></th></tr>
-						</thead>
-						<tbody id="lines-body"></tbody>
-					</table>
-				</div>
-			</section>
+			<div class="table-scroll" role="region" aria-label="Sale lines" tabindex="0">
+				<table class="invoice-table">
+					<thead>
+						<tr>
+							<th scope="col">No.</th>
+							<th scope="col">Item code</th>
+							<th scope="col">Item name</th>
+							<th scope="col">Quantity</th>
+							<th scope="col">Unit</th>
+							<th scope="col" class="numeric">Price</th>
+							<th scope="col" class="numeric">Amount</th>
+							<th scope="col"><span class="visually-hidden">Remove</span></th>
+						</tr>
+					</thead>
+					<tbody id="lines-body"></tbody>
+				</table>
+				<p class="empty-invoice">No items on this invoice.</p>
+			</div>
 
-			<footer class="totals-bar" aria-label="Totals and submit">
-				<div class="totals-copy">
-					<span>Total qty <strong id="total-qty">0</strong></span>
-					<span>Subtotal <strong id="subtotal">0.00</strong></span>
+			<footer class="settlement" aria-label="Totals and submit">
+				<label>Payment mode
+					<select id="payment-mode" autocomplete="off"></select>
+				</label>
+				<fieldset class="print-toggle">
+					<legend>Print format</legend>
+					<label><input type="radio" name="printer_type" value="voucher" checked> Voucher 80mm</label>
+					<label><input type="radio" name="printer_type" value="a4"> Canon A4</label>
+				</fieldset>
+				<div class="invoice-summary">
+					<span>Lines</span><strong id="line-count">0</strong>
+					<span>Total qty</span><strong id="total-qty">0</strong>
 				</div>
-				<p id="status" class="status" role="status" aria-live="polite"></p>
-				<button id="submit-print" class="submit-button" type="submit">Submit &amp; Print <kbd>F9</kbd></button>
+				<div class="invoice-total">Total <strong id="subtotal">0.00</strong></div>
+				<button id="submit-print" class="submit-button" type="submit" disabled>Submit &amp; Print <kbd>F9</kbd></button>
 			</footer>
+			<p id="status" class="status" role="status" aria-live="polite"></p>
 		</form>
 	</main>
 </body>

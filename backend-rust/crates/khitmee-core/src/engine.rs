@@ -15,7 +15,8 @@ use crate::{
         BinAndSleSnapshot, CustomerSnapshot, GlobalAndCompanySnapshot, ItemPriceCandidate,
         ItemSnapshot, ModeOfPaymentSnapshot, PriceListSnapshot, SaleGateSnapshot,
         TransferGateSnapshot, WarehouseSnapshot, ordered_bin_pairs, ordered_item_codes,
-        precheck_auth_and_items, validate_sale_set_a, validate_transfer_set_a,
+        precheck_auth_and_items, resolve_warehouse_account, validate_sale_set_a,
+        validate_transfer_set_a,
     },
     gl_ple::{
         SaleGlLine, SaleGlSpec, TransferGlRow, TransferGlSpec, build_sale_gl_and_ple,
@@ -76,6 +77,7 @@ const MAX_DEADLOCK_RETRIES: u32 = 3;
 pub struct DirectLedgerEngine {
     pub pool: MySqlPool,
     pub lock_protocol: StockLockProtocol,
+    pub fastpath_bin_first: bool,
 }
 
 impl DirectLedgerEngine {
@@ -83,7 +85,13 @@ impl DirectLedgerEngine {
         Self {
             pool,
             lock_protocol,
+            fastpath_bin_first: false,
         }
+    }
+
+    pub fn with_fastpath_bin_first(mut self, fastpath_bin_first: bool) -> Self {
+        self.fastpath_bin_first = fastpath_bin_first;
+        self
     }
 }
 
@@ -315,6 +323,7 @@ impl DirectLedgerEngine {
             &[warehouse_name],
             self.lock_protocol,
             true,
+            self.fastpath_bin_first,
         );
 
         let mut conn = self.pool.acquire().await?;
@@ -435,6 +444,7 @@ impl DirectLedgerEngine {
         );
         let rtt2_rows = raw_fetch_all_tx(&mut tx, &rtt2_sql).await?;
 
+        let warehouses_map = rtt1.warehouses;
         let mut items_map = rtt1.items_map;
         let mut bins_map = rtt1.bins_map;
         let rtt2 = parse_sale_rtt2_rows(
@@ -481,6 +491,7 @@ impl DirectLedgerEngine {
             uom_whole_number: rtt2.uom_whole_number,
             item_prices: rtt2.item_prices,
             bins: bins_map,
+            warehouses: warehouses_map,
         };
 
         // 5. Strict Fail-Closed Set A Gate
@@ -966,6 +977,7 @@ impl DirectLedgerEngine {
             &[src_wh_name, dst_wh_name],
             self.lock_protocol,
             false,
+            self.fastpath_bin_first,
         );
 
         let mut conn = self.pool.acquire().await?;
@@ -1063,6 +1075,7 @@ impl DirectLedgerEngine {
         );
         let rtt2_rows = raw_fetch_all_tx(&mut tx, &rtt2_sql).await?;
 
+        let warehouses_map = rtt1.warehouses;
         let mut items_map = rtt1.items_map;
         let mut bins_map = rtt1.bins_map;
         let rtt2 = parse_transfer_rtt2_rows(
@@ -1105,6 +1118,7 @@ impl DirectLedgerEngine {
             uom_conversions: rtt2.uom_conversions,
             uom_whole_number: rtt2.uom_whole_number,
             bins: bins_map,
+            warehouses: warehouses_map,
         };
 
         // 5. Strict Fail-Closed Set A Gate
@@ -1161,18 +1175,18 @@ impl DirectLedgerEngine {
             .expect("validated stock_adjustment_account");
         let cost_center = g.cost_center.clone().expect("validated cost_center");
         let fiscal_year = g.fiscal_year.clone().expect("validated fiscal_year");
-        let src_account = src
-            .account
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| g.default_inventory_account.clone())
-            .expect("validated src account");
-        let dst_account = dst
-            .account
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| g.default_inventory_account.clone())
-            .expect("validated dst account");
+        let src_account = resolve_warehouse_account(
+            src,
+            &gate_snap.warehouses,
+            g.default_inventory_account.as_deref(),
+        )
+        .expect("validated src account");
+        let dst_account = resolve_warehouse_account(
+            dst,
+            &gate_snap.warehouses,
+            g.default_inventory_account.as_deref(),
+        )
+        .expect("validated dst account");
 
         // Phase 4: Clustered 7+3 PK hashes for SED & SLE!
         let sed_names = generate_clustered_hashes(validated_lines.len());
@@ -1241,8 +1255,8 @@ impl DirectLedgerEngine {
             fiscal_year: fiscal_year.clone(),
             posting_date,
             stock_entry_name: String::new(),
-            source_warehouse_account: src_account,
-            target_warehouse_account: dst_account,
+            source_warehouse_account: src_account.clone(),
+            target_warehouse_account: dst_account.clone(),
             stock_adjustment_account: stock_adj_account.clone(),
             cost_center: cost_center.clone(),
             enable_perpetual_inventory: g.enable_perpetual_inventory,
@@ -1386,6 +1400,14 @@ impl DirectLedgerEngine {
         );
 
         if let Some(series_before) = parity_series_before {
+            let transfer_context = json!({
+                "source_warehouse": src.name.clone(),
+                "target_warehouse": dst.name.clone(),
+                "source_stock_account": src_account,
+                "target_stock_account": dst_account,
+                "stock_adjustment_account": stock_adj_account,
+                "item_wise_inventory_account": g.enable_item_wise_inventory_account,
+            });
             // Read back ACTUAL MariaDB rows & deltas inside the tx BEFORE rollback (#53 finding #6).
             let tables = read_back_transfer_parity_tables(
                 &mut tx,
@@ -1396,6 +1418,7 @@ impl DirectLedgerEngine {
                 &series_before,
                 &parity_prefixes,
                 key,
+                transfer_context,
             )
             .await?;
             tx.rollback().await?;
@@ -1456,7 +1479,10 @@ impl DirectLedgerEngine {
             ReplayVerification::LegacyMatch => {
                 // Verify ordered items/rates match legacy invoice using resolved currency precision (#53 finding #2c).
                 let loaded = self.load_sale_response_from_db(&doc_name, req.printer_type).await?;
-                if let Some((resp, _docstatus, currency_precision)) = loaded {
+                if let Some((resp, docstatus, currency_precision)) = loaded {
+                    if docstatus != 1 {
+                        return Err(cancelled_voucher_error("Sales Invoice", &doc_name));
+                    }
                     if !legacy_sale_response_matches(&resp, req, currency_precision) {
                         return Err(replay_conflict_error(key));
                     }
@@ -1466,10 +1492,16 @@ impl DirectLedgerEngine {
             }
         }
 
-        Ok(self
+        let Some((resp, docstatus, _)) = self
             .load_sale_response_from_db(&doc_name, req.printer_type)
             .await?
-            .map(|(resp, _, _)| resp))
+        else {
+            return Ok(None);
+        };
+        if docstatus != 1 {
+            return Err(cancelled_voucher_error("Sales Invoice", &doc_name));
+        }
+        Ok(Some(resp))
     }
 
     async fn wait_and_replay_sale(
@@ -1657,7 +1689,7 @@ impl DirectLedgerEngine {
         printer_type: PrinterType,
     ) -> Result<Option<SubmitTransferResponse>, EngineError> {
         let se_sql = format!(
-            "SELECT `name`, `company`, `posting_date`, `from_warehouse`, `to_warehouse` \
+            "SELECT `name`, `company`, `posting_date`, `from_warehouse`, `to_warehouse`, `docstatus` \
              FROM `{TAB_STOCK_ENTRY}` WHERE `name` = ? LIMIT 1"
         );
         let Some(se_row) = sqlx::query(&se_sql)
@@ -1667,6 +1699,10 @@ impl DirectLedgerEngine {
         else {
             return Ok(None);
         };
+        let docstatus: i8 = se_row.try_get("docstatus")?;
+        if docstatus != 1 {
+            return Err(cancelled_voucher_error("Stock Entry", ste_name));
+        }
         let company: String = se_row.try_get("company")?;
         let posting_date: NaiveDate = se_row.try_get("posting_date")?;
         let from_wh: String = se_row.try_get::<Option<String>, _>("from_warehouse")?.unwrap_or_default();
@@ -1828,13 +1864,13 @@ impl DirectLedgerEngine {
                     self.load_sale_response_from_db(&inv_name, printer).await?
                 {
                     if docstatus != 1 {
-                        return Err(EngineError::Validation(
-                            "The posted invoice is no longer submitted. Ask a supervisor to review the sale."
-                                .to_string(),
-                        ));
+                        resp.status = "needs_review".to_string();
+                        resp.error =
+                            Some(cancelled_voucher_status_json("Sales Invoice", &inv_name));
+                    } else {
+                        resp.voucher_no = Some(inv_name);
+                        resp.receipt = Some(sale_resp);
                     }
-                    resp.voucher_no = Some(inv_name);
-                    resp.receipt = Some(sale_resp);
                 } else {
                     return Ok(EngineOutcome::Fallback(FallbackReason::UnknownEdgeCase(
                         "posted_invoice_missing".to_string(),
@@ -1846,7 +1882,6 @@ impl DirectLedgerEngine {
             return Ok(EngineOutcome::Handled(resp));
         }
 
-        // Fall back to synchronous `tabKhitmee Idempotency Log` lookup (only when docstatus == 1!)
         let idem_sql = format!(
             "SELECT `reference_doctype`, `reference_name` \
              FROM `{TAB_KHITMEE_IDEMPOTENCY_LOG}` WHERE `idempotency_key` = ? LIMIT 1"
@@ -1860,23 +1895,33 @@ impl DirectLedgerEngine {
             let name: Option<String> = row.try_get("reference_name")?;
             if dt.as_deref() == Some("Sales Invoice")
                 && let Some(inv_name) = name.filter(|s| !s.is_empty())
-                && let Some((sale_resp, docstatus, _)) = self
+            {
+                if let Some((sale_resp, docstatus, _)) = self
                     .load_sale_response_from_db(&inv_name, PrinterType::Voucher)
                     .await?
-                && docstatus == 1
-            {
-                return Ok(EngineOutcome::Handled(SaleStatusResponse {
-                    client_voucher_id: client_id.clone(),
-                    request_id: None,
-                    status: "posted".to_string(),
-                    accepted_at: None,
-                    pending_age_seconds: None,
-                    attempts: 0,
-                    status_url: format_status_url(&client_id),
-                    voucher_no: Some(inv_name),
-                    receipt: Some(sale_resp),
-                    error: None,
-                }));
+                {
+                    let mut response = SaleStatusResponse {
+                        client_voucher_id: client_id.clone(),
+                        request_id: None,
+                        status: "posted".to_string(),
+                        accepted_at: None,
+                        pending_age_seconds: None,
+                        attempts: 0,
+                        status_url: format_status_url(&client_id),
+                        voucher_no: None,
+                        receipt: None,
+                        error: None,
+                    };
+                    if docstatus == 1 {
+                        response.voucher_no = Some(inv_name);
+                        response.receipt = Some(sale_resp);
+                    } else {
+                        response.status = "needs_review".to_string();
+                        response.error =
+                            Some(cancelled_voucher_status_json("Sales Invoice", &inv_name));
+                    }
+                    return Ok(EngineOutcome::Handled(response));
+                }
             }
         }
 
@@ -2067,15 +2112,26 @@ fn build_rtt1_sql(
     warehouses: &[&str],
     protocol: StockLockProtocol,
     ordinary_sale: bool,
+    fastpath_bin_first: bool,
 ) -> String {
     let mut sql = String::with_capacity(2048 + item_codes.len() * 64 + bin_pairs.len() * 64);
 
     // 1. Atomic Idempotency Reservation FIRST (#22 §2)
-    append_reserve_idempotency(&mut sql, &generate_frappe_hash(), user, idem_key, fingerprint);
+    append_reserve_idempotency(
+        &mut sql,
+        &generate_frappe_hash(),
+        user,
+        idem_key,
+        fingerprint,
+    );
 
-    // 2. Canonical Item-before-Bin Locks (ASC order, zero Bin filesort!)
-    append_lock_and_load_items(&mut sql, item_codes, protocol, ordinary_sale);
-    append_lock_and_load_bins(&mut sql, bin_pairs);
+    if fastpath_bin_first {
+        append_lock_and_load_bins(&mut sql, bin_pairs);
+        append_lock_and_load_items(&mut sql, item_codes, protocol, ordinary_sale, true);
+    } else {
+        append_lock_and_load_items(&mut sql, item_codes, protocol, ordinary_sale, false);
+        append_lock_and_load_bins(&mut sql, bin_pairs);
+    }
 
     // 3. Timestamp + Isolation + optional Background Request check STRICTLY AFTER stock locks!
     sql.push_str(
@@ -2121,11 +2177,17 @@ fn build_rtt1_sql(
     if !uniq_wh.is_empty() {
         let _ = write!(
             sql,
-            "SELECT 6 AS `__rs`, `name`, `company`, `is_group`, `disabled`, `account`, `warehouse_type` \
-             FROM `{TAB_WAREHOUSE}` WHERE `name` IN ("
+            "SELECT DISTINCT 6 AS `__rs`, w.`name`, w.`company`, w.`is_group`, w.`disabled`, \
+                    w.`account`, w.`parent_warehouse`, w.`warehouse_type` \
+             FROM `{TAB_WAREHOUSE}` AS w \
+             WHERE EXISTS(SELECT 1 FROM `{TAB_WAREHOUSE}` AS sel \
+                          WHERE sel.`name` IN ("
         );
         push_sql_str_list(&mut sql, uniq_wh.iter().copied());
-        sql.push_str(");\n");
+        sql.push_str(
+            ") AND sel.`company` = w.`company` \
+               AND w.`lft` <= sel.`lft` AND w.`rgt` >= sel.`rgt`);\n",
+        );
     }
 
     sql
@@ -2257,6 +2319,7 @@ fn parse_rtt1_rows(
                     is_group: r.try_get::<i8, _>("is_group")? != 0,
                     disabled: r.try_get::<i8, _>("disabled")? != 0,
                     account: r.try_get("account")?,
+                    parent_warehouse: r.try_get("parent_warehouse")?,
                     warehouse_type: r.try_get("warehouse_type")?,
                 };
                 warehouses.insert(wh.name.clone(), wh);
@@ -2349,7 +2412,8 @@ fn append_company_and_guards_rs10(
                 c.`default_income_account`, c.`default_expense_account`, \
                 c.`default_inventory_account`, c.`stock_adjustment_account`, \
                 c.`round_off_account`, c.`round_off_cost_center`, c.`cost_center`, \
-                c.`enable_perpetual_inventory`, c.`valuation_method`, c.`default_letter_head`, \
+                c.`enable_perpetual_inventory`, c.`enable_item_wise_inventory_account`, \
+                c.`valuation_method`, c.`default_letter_head`, \
                 cur.`smallest_currency_fraction_value`, cur.`number_format`, \
                 (SELECT fy.`name` FROM `{TAB_FISCAL_YEAR}` AS fy \
                  LEFT JOIN `{TAB_FISCAL_YEAR_COMPANY}` AS fyc ON fyc.`parent` = fy.`name` \
@@ -2513,7 +2577,7 @@ fn build_sale_rtt2_sql(
     // __rs = 12: Price List
     let _ = write!(
         sql,
-        "SELECT 12 AS `__rs`, `name`, `selling`, `enabled`, `currency` \
+        "SELECT 12 AS `__rs`, `name`, `selling`, `enabled`, `currency`, `price_not_uom_dependent` \
          FROM `{TAB_PRICE_LIST}` WHERE `name` = "
     );
     push_sql_str(&mut sql, price_list);
@@ -2706,6 +2770,9 @@ fn parse_company_rs10_row(
             company_currency,
             company_valuation_method: r.try_get("valuation_method")?,
             enable_perpetual_inventory: r.try_get::<i8, _>("enable_perpetual_inventory")? != 0,
+            enable_item_wise_inventory_account: r
+                .try_get::<i8, _>("enable_item_wise_inventory_account")?
+                != 0,
             default_receivable_account: r.try_get("default_receivable_account")?,
             default_income_account: r.try_get("default_income_account")?,
             default_expense_account: r.try_get("default_expense_account")?,
@@ -2820,6 +2887,7 @@ fn parse_sale_rtt2_rows(
                     selling: r.try_get::<i8, _>("selling")? != 0,
                     enabled: r.try_get::<i8, _>("enabled")? != 0,
                     currency: r.try_get("currency")?,
+                    price_not_uom_dependent: r.try_get::<i8, _>("price_not_uom_dependent")? != 0,
                 });
             }
             13 => {
@@ -3219,10 +3287,10 @@ fn build_transfer_response(
 ) -> SubmitTransferResponse {
     let mut resp_items = Vec::with_capacity(items.len());
     let mut receipt_lines = Vec::with_capacity(items.len());
-    let mut total_qty = Decimal::ZERO;
+    let mut total_qty_f64 = 0.0_f64;
     let mut uoms = BTreeSet::new();
     for item in items {
-        total_qty += item.qty;
+        total_qty_f64 += decimal_to_clean_f64(item.qty);
         uoms.insert(item.uom.clone());
         receipt_lines.push(json!({
             "name": if item.item_name.is_empty() { item.item_code.clone() } else { item.item_name.clone() },
@@ -3238,7 +3306,6 @@ fn build_transfer_response(
         });
     }
 
-    let total_qty_f64 = decimal_to_clean_f64(total_qty);
     let receipt_total = if uoms.len() == 1 && !uoms.iter().next().unwrap().is_empty() {
         Value::from(total_qty_f64)
     } else {
@@ -3677,6 +3744,7 @@ async fn read_back_transfer_parity_tables(
     series_before: &BTreeMap<String, i64>,
     series_prefixes: &[&str],
     idem_key: &str,
+    transfer_context: Value,
 ) -> Result<Value, EngineError> {
     let se_sql = format!(
         "SELECT `stock_entry_type`, `purpose`, `company`, `posting_date`, `from_warehouse`, \
@@ -3754,6 +3822,7 @@ async fn read_back_transfer_parity_tables(
     Ok(json!({
         "stock_entry": se_json,
         "stock_entry_details": sed_json,
+        "transfer_context": transfer_context,
         "stock_ledger_entries": read_back_sle_json(tx, "Stock Entry", ste_name).await?,
         "bin_deltas": Value::Object(read_back_bin_deltas(tx, bin_pairs, bins_before).await?),
         "gl_entries": read_back_gl_json(tx, "Stock Entry", ste_name).await?,
@@ -3836,6 +3905,23 @@ fn legacy_sale_response_matches(
     true
 }
 
+fn cancelled_voucher_message(doctype: &str, name: &str) -> String {
+    format!(
+        "The {doctype} {name} was cancelled. Ask a supervisor to reconcile it before accepting payment or releasing goods."
+    )
+}
+
+fn cancelled_voucher_error(doctype: &str, name: &str) -> EngineError {
+    EngineError::Validation(cancelled_voucher_message(doctype, name))
+}
+
+fn cancelled_voucher_status_json(doctype: &str, name: &str) -> Value {
+    json!({
+        "code": "cancelled",
+        "message": cancelled_voucher_message(doctype, name),
+    })
+}
+
 fn replay_conflict_error(key: &str) -> EngineError {
     EngineError::Validation(format!(
         "Idempotency key {key} was already used with a different request payload. \
@@ -3898,6 +3984,50 @@ async fn sleep_deadlock_backoff(attempt: u32) {
 mod tests {
     use super::*;
 
+    fn transfer_line(idx: i32, qty: &str, uom: &str) -> StockEntryDetailInsert {
+        let qty = Decimal::from_str_exact(qty).unwrap();
+        StockEntryDetailInsert {
+            name: format!("row-{idx}"),
+            parent: "MAT-STE-1".to_owned(),
+            idx,
+            barcode: None,
+            s_warehouse: "Stores - K".to_owned(),
+            t_warehouse: "Shop 1 - K".to_owned(),
+            item_code: format!("ITEM-{idx}"),
+            item_name: format!("Item {idx}"),
+            description: String::new(),
+            item_group: None,
+            qty,
+            transfer_qty: qty,
+            uom: uom.to_owned(),
+            stock_uom: uom.to_owned(),
+            conversion_factor: Decimal::ONE,
+            basic_rate: Decimal::ZERO,
+            valuation_rate: Decimal::ZERO,
+            basic_amount: Decimal::ZERO,
+            amount: Decimal::ZERO,
+            expense_account: String::new(),
+            cost_center: String::new(),
+        }
+    }
+
+    #[test]
+    fn transfer_total_qty_matches_python_float_summation() {
+        let items = [transfer_line(1, "0.1", "Kg"), transfer_line(2, "0.2", "Kg")];
+        let response = build_transfer_response(
+            "MAT-STE-1",
+            "K",
+            NaiveDate::from_ymd_opt(2026, 12, 14).unwrap(),
+            "Stores - K",
+            "Shop 1 - K",
+            PrinterType::Voucher,
+            &items,
+        );
+        assert_eq!(response.total_qty, 0.1_f64 + 0.2_f64);
+        assert_eq!(response.total_qty.to_string(), "0.30000000000000004");
+        assert_eq!(response.receipt_payload["total"], serde_json::json!(0.1_f64 + 0.2_f64));
+    }
+
     #[test]
     fn repeatable_read_normalizer_accepts_mariadb_variants() {
         assert!(is_repeatable_read("REPEATABLE-READ"));
@@ -3923,6 +4053,7 @@ mod tests {
             &["Shop '1' - KMD"],
             StockLockProtocol::Adr0003,
             true,
+            false,
         );
 
         let pos_idem = sql.find("INSERT INTO `tabKhitmee Idempotency Log`").unwrap();
@@ -3931,7 +4062,7 @@ mod tests {
         let pos_clock = sql.find("SELECT 3 AS `__rs`").unwrap();
         let pos_singles = sql.find("SELECT 4 AS `__rs`").unwrap();
         let pos_def = sql.find("SELECT 5 AS `__rs`").unwrap();
-        let pos_wh = sql.find("SELECT 6 AS `__rs`").unwrap();
+        let pos_wh = sql.find("SELECT DISTINCT 6 AS `__rs`").unwrap();
 
         assert!(pos_idem < pos_item);
         assert!(pos_item < pos_bin);
@@ -3940,11 +4071,59 @@ mod tests {
         assert!(pos_singles < pos_def);
         assert!(pos_def < pos_wh);
 
+        assert!(!sql.contains("`printer_type`"));
         assert!(sql.contains("ORDER BY `name` LOCK IN SHARE MODE;"));
         assert!(sql.contains("ORDER BY `item_code`, `warehouse` FOR UPDATE;"));
         assert!(sql.contains("UTC_TIMESTAMP(6)"));
         assert!(sql.contains("@@transaction_isolation"));
         assert!(sql.contains(r"'Shop \'1\' - KMD'"));
+        assert!(sql.contains("w.`parent_warehouse`"));
+        assert!(sql.contains("w.`lft` <= sel.`lft` AND w.`rgt` >= sel.`rgt`"));
+    }
+
+    #[test]
+    fn rtt1_fastpath_bin_first_locks_bins_before_nonlocking_item_read() {
+        let items = vec!["ITEM-A".to_string(), "ITEM-B".to_string()];
+        let bins = vec![
+            ("ITEM-A".to_string(), "Shop 1 - KMD".to_string()),
+            ("ITEM-B".to_string(), "Shop 1 - KMD".to_string()),
+        ];
+        let sql = build_rtt1_sql(
+            "cashier@example.com",
+            "sale:abc:cashier@example.com",
+            "deadbeef",
+            &items,
+            &bins,
+            &["Shop 1 - KMD"],
+            StockLockProtocol::Adr0003,
+            true,
+            true,
+        );
+
+        let pos_idem = sql.find("INSERT INTO `tabKhitmee Idempotency Log`").unwrap();
+        let pos_bin = sql.find("SELECT 2 AS `__rs`").unwrap();
+        let pos_item = sql.find("SELECT 1 AS `__rs`").unwrap();
+        let pos_clock = sql.find("SELECT 3 AS `__rs`").unwrap();
+        assert!(pos_idem < pos_bin);
+        assert!(pos_bin < pos_item);
+        assert!(pos_item < pos_clock);
+
+        let item_start = sql.find("SELECT 1 AS `__rs`").unwrap();
+        let item_end = item_start + sql[item_start..].find(';').unwrap();
+        let item_statement = &sql[item_start..=item_end];
+        assert!(item_statement.contains("ORDER BY `name`;"));
+        assert!(!item_statement.contains("FOR UPDATE"));
+        assert!(!item_statement.contains("LOCK IN SHARE MODE"));
+        assert!(sql.contains("ORDER BY `item_code`, `warehouse` FOR UPDATE;"));
+    }
+
+    #[test]
+    fn cancelled_voucher_status_is_explicit_and_contains_no_receipt() {
+        let error = cancelled_voucher_status_json("Sales Invoice", "SI-CANCELLED");
+
+        assert_eq!(error["code"], "cancelled");
+        assert!(error["message"].as_str().unwrap().contains("was cancelled"));
+        assert!(error["message"].as_str().unwrap().contains("supervisor"));
     }
 
     #[test]

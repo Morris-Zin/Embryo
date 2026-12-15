@@ -20,9 +20,7 @@ struct Context<'a> {
 impl Context<'_> {
     fn company(&self) -> &Value {
         let company = self.doc.get("company").or_else(|| self.row.get("company"));
-        self.boot["docs"].as_array().into_iter().flatten()
-            .find(|doc| doc["doctype"] == ":Company" && doc.get("name") == company)
-            .unwrap_or(&Value::Null)
+        crate::frappe_core::boot::frappe_company_doc(Some(self.boot), company).unwrap_or(&Value::Null)
     }
 }
 
@@ -74,6 +72,30 @@ const BUYING: &[&str] = &[
     "Purchase Invoice",
 ];
 const CONTROLLER_QUERIES: &[Rule] = &[
+    rule(&[super::payment_reconciliation::DOCTYPE], "", "party_type", |c| {
+        let types: Vec<_> = c.boot["party_account_types"].as_object().into_iter().flat_map(|types| types.keys()).collect();
+        filtered(json!({"name": ["in", types]}))
+    }),
+    rule(&[super::payment_reconciliation::DOCTYPE], "", "receivable_payable_account", |c| {
+        let party_type = string(&c.doc["party_type"]);
+        let (account, root) = match party_type {
+            "Employee" => (json!(["in", ["Receivable", "Payable"]]), json!(["in", ["Asset", "Liability"]])),
+            "Customer" => (c.boot["party_account_types"][party_type].clone(), json!("Asset")),
+            _ => (c.boot["party_account_types"][party_type].clone(), json!("Liability")),
+        };
+        filtered(json!({"company": c.doc["company"], "is_group": 0, "account_type": account, "root_type": root}))
+    }),
+    rule(&[super::payment_reconciliation::DOCTYPE], "", "default_advance_account", |c| {
+        let (account, root) = if c.doc["party_type"] == "Customer" { ("Receivable", "Liability") } else { ("Payable", "Asset") };
+        filtered(json!({"company": c.doc["company"], "is_group": 0, "account_type": account, "root_type": root}))
+    }),
+    rule(&[super::payment_reconciliation::DOCTYPE], "", "bank_cash_account", |c| filtered(json!([
+        ["Account", "company", "=", c.doc["company"]], ["Account", "is_group", "=", 0],
+        ["Account", "account_type", "in", ["Bank", "Cash"]],
+    ]))),
+    rule(&[super::payment_reconciliation::DOCTYPE], "", "cost_center", company_leaf),
+    rule(&[super::payment_reconciliation::DOCTYPE], "payments", "cost_center", company_leaf),
+    rule(&[super::payment_reconciliation::DOCTYPE], "allocation", "cost_center", company_leaf),
     rule(&["Item"], "", "item_group", |_| filtered(json!({"is_group":0}))),
     rule(&["Customer"], "", "customer_primary_address", customer_primary),
     rule(&["Customer"], "", "customer_primary_contact", customer_primary),
@@ -235,6 +257,17 @@ impl FormLink<'_> {
             }
         }
         Ok((request, warning))
+    }
+
+    pub fn set_dimension_query(&self, request: &mut Value) {
+        let context = Context {
+            doc: self.doc, row: self.row, boot: self.boot, field: self.field,
+            target: self.target, fields: self.fields, parent_fields: self.parent_fields,
+        };
+        if let Query::Search(Some(method), filters, _) = accounts::cost_center(&context) {
+            request["query"] = method.into();
+            request["filters"] = filters;
+        }
     }
 
     pub fn lookup(&self) -> Option<stock::Lookup> {

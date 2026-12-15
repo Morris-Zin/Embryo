@@ -620,14 +620,10 @@ pub fn build_transfer_gl(spec: &TransferGlSpec) -> Result<Vec<PendingGlEntry>, E
 
     let residual = clean_zero(target_debit - source_credit);
     if !residual.is_zero() {
-        let (adj_debit, adj_credit, against) = if residual > Decimal::ZERO {
-            (
-                Decimal::ZERO,
-                residual,
-                spec.target_warehouse_account.clone(),
-            )
+        let (adj_debit, adj_credit) = if residual > Decimal::ZERO {
+            (Decimal::ZERO, residual)
         } else {
-            (-residual, Decimal::ZERO, spec.source_warehouse_account.clone())
+            (-residual, Decimal::ZERO)
         };
         gl.push(PendingGlEntry {
             posting_date: spec.posting_date,
@@ -636,7 +632,7 @@ pub fn build_transfer_gl(spec: &TransferGlSpec) -> Result<Vec<PendingGlEntry>, E
             due_date: None,
             account: spec.stock_adjustment_account.clone(),
             account_currency: spec.currency.clone(),
-            against,
+            against: spec.source_warehouse_account.clone(),
             party_type: None,
             party: None,
             voucher_type: "Stock Entry".to_string(),
@@ -658,6 +654,44 @@ pub fn build_transfer_gl(spec: &TransferGlSpec) -> Result<Vec<PendingGlEntry>, E
     Ok(gl)
 }
 
+fn proven_transfer_adjustment_shape(
+    spec: &TransferGlSpec,
+    entries: &[PendingGlEntry],
+) -> bool {
+    if spec.source_warehouse_account == spec.target_warehouse_account
+        || spec.stock_adjustment_account == spec.source_warehouse_account
+        || spec.stock_adjustment_account == spec.target_warehouse_account
+        || entries.len() != 3
+    {
+        return false;
+    }
+    let source_rows: Vec<_> = entries
+        .iter()
+        .filter(|row| row.account == spec.source_warehouse_account)
+        .collect();
+    let target_rows: Vec<_> = entries
+        .iter()
+        .filter(|row| row.account == spec.target_warehouse_account)
+        .collect();
+    let adjustment_rows: Vec<_> = entries
+        .iter()
+        .filter(|row| row.account == spec.stock_adjustment_account)
+        .collect();
+    if source_rows.len() != 1 || target_rows.len() != 1 || adjustment_rows.len() != 1 {
+        return false;
+    }
+    let source = source_rows[0];
+    let target = target_rows[0];
+    let adjustment = adjustment_rows[0];
+    source.debit == Decimal::ZERO
+        && source.credit > Decimal::ZERO
+        && target.debit > Decimal::ZERO
+        && target.credit == Decimal::ZERO
+        && ((adjustment.debit > Decimal::ZERO && adjustment.credit == Decimal::ZERO)
+            || (adjustment.credit > Decimal::ZERO && adjustment.debit == Decimal::ZERO))
+        && adjustment.against == spec.source_warehouse_account
+}
+
 pub(crate) fn build_native_transfer_gl(
     spec: &TransferGlSpec,
 ) -> Result<EngineOutcome<Vec<PendingGlEntry>>, EngineError> {
@@ -666,6 +700,7 @@ pub(crate) fn build_native_transfer_gl(
         && entries
             .iter()
             .any(|row| row.account == spec.stock_adjustment_account)
+        && !proven_transfer_adjustment_shape(spec, &entries)
     {
         return Ok(EngineOutcome::Fallback(
             FallbackReason::TransferAdjustmentAccountOrder,
@@ -844,21 +879,58 @@ mod tests {
         assert_eq!(gl[1].credit, dec("0.74"));
         assert_eq!(gl[2].account, "Stock Adjustment - KMD");
         assert_eq!(gl[2].credit, dec("0.01"));
-        assert_eq!(gl[2].against, "Stock - Shop 2 - KMD");
+        assert_eq!(gl[2].against, "Stock - Dist Hub 1 - KMD");
         assert!(matches!(
             build_native_transfer_gl(&spec).unwrap(),
-            EngineOutcome::Fallback(FallbackReason::TransferAdjustmentAccountOrder)
+            EngineOutcome::Handled(_)
         ));
         let mut reversed = spec;
         reversed.rows[0].in_stock_value_difference = dec("0.73");
         assert!(matches!(
             build_native_transfer_gl(&reversed).unwrap(),
-            EngineOutcome::Fallback(FallbackReason::TransferAdjustmentAccountOrder)
+            EngineOutcome::Handled(ref entries)
+                if entries.iter().any(|row| row.account == "Stock Adjustment - KMD"
+                    && row.debit == dec("0.01")
+                    && row.against == "Stock - Dist Hub 1 - KMD")
         ));
         reversed.target_warehouse_account = reversed.source_warehouse_account.clone();
         assert!(matches!(
             build_native_transfer_gl(&reversed).unwrap(),
             EngineOutcome::Handled(entries) if entries.len() == 2
+        ));
+    }
+
+    #[test]
+    fn transfer_adjustment_shape_fails_closed_on_collision_or_unexpected_rows() {
+        let mut spec = TransferGlSpec {
+            company: "Khit Me Distribution".to_string(),
+            currency: "USD".to_string(),
+            fiscal_year: "2026".to_string(),
+            posting_date: NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+            stock_entry_name: "MAT-STE-2026-08216".to_string(),
+            source_warehouse_account: "Stock - Dist Hub 1 - KMD".to_string(),
+            target_warehouse_account: "Stock - Shop 2 - KMD".to_string(),
+            stock_adjustment_account: "Stock Adjustment - KMD".to_string(),
+            cost_center: "Main - KMD".to_string(),
+            enable_perpetual_inventory: true,
+            currency_precision: 2,
+            rounding_method: RoundingMethod::BankersLegacy,
+            rows: vec![TransferGlRow {
+                out_stock_value_difference: dec("-0.744"),
+                in_stock_value_difference: dec("0.7452"),
+            }],
+        };
+        let entries = build_transfer_gl(&spec).unwrap();
+        assert!(proven_transfer_adjustment_shape(&spec, &entries));
+
+        let mut extra_rows = entries.clone();
+        extra_rows.push(extra_rows[0].clone());
+        assert!(!proven_transfer_adjustment_shape(&spec, &extra_rows));
+
+        spec.stock_adjustment_account = spec.source_warehouse_account.clone();
+        assert!(matches!(
+            build_native_transfer_gl(&spec).unwrap(),
+            EngineOutcome::Fallback(FallbackReason::TransferAdjustmentAccountOrder)
         ));
     }
 

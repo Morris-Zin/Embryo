@@ -2,11 +2,61 @@ use super::{friendly_message, ErpClient};
 use crate::frappe_core::boot::frappe_company_currency;
 use crate::frappe_core::list::{frappe_js_number as number, frappe_js_truthy as truthy};
 use crate::frappe_core::transaction_totals::{rounded_field, TransactionPrecision, TransactionSettings};
+use khitmee_erp::views::retry_when_busy;
 use serde_json::{json, Value};
+
+#[cfg(test)]
+#[path = "journal_entry_parity_tests.rs"]
+mod parity_tests;
 
 pub(super) fn handles(doc: &Value, table: &str, field: &str) -> bool {
     doc["doctype"] == "Journal Entry" && table == "accounts"
-        && matches!(field, "account" | "debit_in_account_currency" | "credit_in_account_currency" | "exchange_rate" | "reference_name" | "party")
+        && matches!(field, "account" | "bank_account" | "debit_in_account_currency" | "credit_in_account_currency" | "exchange_rate" | "reference_name" | "party")
+}
+
+pub(in crate::frappe_core) fn payment_reference_error(doc: &Value) -> Option<String> {
+    if doc["doctype"] != "Journal Entry" || number(&doc["docstatus"]) != 0.0 || truthy(&doc["is_system_generated"]) {
+        return None;
+    }
+    let rows: Vec<String> = doc["accounts"].as_array()?.iter().enumerate()
+        .filter(|(_, row)| row["reference_type"] == "Payment Entry")
+        .map(|(position, row)| {
+            let idx = number(&row["idx"]) as i64;
+            format!("#{}", if idx > 0 { idx } else { position as i64 + 1 })
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let list = match rows.len() {
+        1 => rows[0].clone(),
+        2 => format!("{} and {}", rows[0], rows[1]),
+        _ => format!("{} and {}", rows[..rows.len() - 1].join(", "), rows[rows.len() - 1].as_str()),
+    };
+    Some(format!("Rows: {list} have 'Payment Entry' as reference_type. This should not be set manually."))
+}
+
+pub(in crate::frappe_core) fn refresh_draft(
+    client: &ErpClient, doc: &mut Value, settings: &TransactionSettings<'_>,
+) -> (bool, Option<String>) {
+    if doc["doctype"] != "Journal Entry" || number(&doc["docstatus"]) != 0.0
+        || truthy(&doc["__islocal"]) || !truthy(&doc["multi_currency"])
+        || doc["voucher_type"] == "Exchange Gain Or Loss" || !truthy(&doc["company"])
+    {
+        return (false, None);
+    }
+    let previous = doc.clone();
+    let mut error = None;
+    let count = crate::frappe_write::child_table::child_row_count(doc, "accounts");
+    for index in 0..count {
+        if let Err(message) = edit_account(client, doc, index, "refresh", settings) {
+            error.get_or_insert(message);
+        }
+    }
+    let changed = (0..count).any(|index| ["debit", "credit"].into_iter().any(|field| {
+        doc["accounts"][index][field].as_f64() != previous["accounts"][index][field].as_f64()
+    }));
+    (changed, error)
 }
 
 pub(super) fn edit_account(
@@ -25,6 +75,32 @@ pub(super) fn edit_account(
     }
     if field == "party" {
         return apply_party_defaults(client, doc, index);
+    }
+    if field == "bank_account" {
+        let row = &doc["accounts"][index];
+        let mut account = Value::String(String::new());
+        if let Some(bank_account) = row["bank_account"].as_str().filter(|name| !name.is_empty()) {
+            let reference = "Journal Entry Account";
+            let child = settings.metadata.and_then(|meta| super::frappe_root_meta(meta, reference));
+            let fields = child.as_ref().map(super::frappe_fields).unwrap_or_default();
+            let link = super::link_queries::FormLink {
+                doc, row, doctype: "Journal Entry", table: "accounts", reference,
+                field, target: "Bank Account", boot: settings.boot.unwrap_or(&Value::Null),
+                parent_fields: &[], fields,
+                ignore_user_permissions: fields.iter().find(|df| df["fieldname"] == field)
+                    .and_then(|df| df.get("ignore_user_permissions")),
+            };
+            let (request, _) = link.request_with_feedback(bank_account)?;
+            let result = client.validate_form_link(&request, &["account"])
+                .map_err(|error| friendly_message(error.as_ref()))?;
+            if !truthy(&result["name"]) {
+                doc["accounts"][index]["bank_account"] = Value::Null;
+            } else {
+                account = result["account"].clone();
+            }
+        }
+        doc["accounts"][index]["account"] = account;
+        return edit_account(client, doc, index, "account", settings);
     }
     let row = &doc["accounts"][index];
     let currency = frappe_company_currency(settings.boot, doc).unwrap_or(&settings.defaults.default_currency);
@@ -55,7 +131,7 @@ pub(super) fn edit_account(
             if let Some(rate) = row.get("exchange_rate") {
                 args["exchange_rate"] = rate.clone();
             }
-            let mut details = client.post_method(ACCOUNT_DETAILS, &args)
+            let mut details = retry_when_busy(|| client.post_method(ACCOUNT_DETAILS, &args))
                 .map_err(|error| friendly_message(error.as_ref()))?;
             let Some(fields) = details.as_object_mut().filter(|fields| !fields.is_empty()) else {
                 return Ok(());
@@ -120,13 +196,61 @@ fn apply_party_defaults(client: &ErpClient, doc: &mut Value, index: usize) -> Re
 }
 
 pub(super) fn handles_header(doc: &Value, field: &str) -> bool {
-    doc["doctype"] == "Journal Entry" && doc["docstatus"] == 0 && matches!(field, "from_template" | "posting_date")
+    doc["doctype"] == "Journal Entry" && doc["docstatus"] == 0
+        && matches!(field, "company" | "apply_tds" | "from_template" | "posting_date")
+}
+
+fn apply_company(client: &ErpClient, doc: &mut Value, settings: &TransactionSettings<'_>) -> Result<(), String> {
+    doc["tax_withholding_entries"] = json!([]);
+    let Some(company) = doc["company"].as_str().filter(|value| !value.is_empty()).map(str::to_owned)
+    else { return Ok(()) };
+    let cost_center = client.post_method("frappe.client.get_value", &json!({
+        "doctype":"Company", "filters":{"name":company}, "fieldname":"cost_center",
+    })).map_err(|error| friendly_message(error.as_ref()))?;
+    if let (Some(center), Some(rows)) = (cost_center.get("cost_center"), doc["accounts"].as_array_mut()) {
+        for row in rows {
+            row["cost_center"] = center.clone();
+        }
+    }
+    let has_letter_head = settings.metadata.and_then(|meta| super::frappe_root_meta(meta, "Journal Entry"))
+        .is_some_and(|meta| super::frappe_fields(&meta).iter().any(|field| field["fieldname"] == "letter_head"));
+    if has_letter_head {
+        let defaults = client.get_method("frappe.client.get_value", &[
+            ("doctype", "Company"), ("fieldname", "default_letter_head"), ("filters", &company),
+        ]).map_err(|error| friendly_message(error.as_ref()))?;
+        if truthy(&defaults["default_letter_head"]) {
+            doc["letter_head"] = defaults["default_letter_head"].clone();
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::frappe_core) fn account_fields(doc: &Value, table: &str, meta: &mut Value) {
+    if doc["doctype"] != "Journal Entry" || table != "accounts" {
+        return;
+    }
+    let multi_currency = truthy(&doc["multi_currency"]);
+    for field in meta["fields"].as_array_mut().into_iter().flatten() {
+        match field["fieldname"].as_str() {
+            Some("currency_section" | "account_currency" | "exchange_rate" | "debit" | "credit") =>
+                field["hidden"] = json!(u8::from(!multi_currency)),
+            Some("debit_in_account_currency") =>
+                field["label"] = json!(if multi_currency { "Debit in Account Currency" } else { "Debit" }),
+            Some("credit_in_account_currency") =>
+                field["label"] = json!(if multi_currency { "Credit in Account Currency" } else { "Credit" }),
+            _ => {}
+        }
+    }
 }
 
 pub(super) fn edit_header(
     client: &ErpClient, doc: &mut Value, field: &str, settings: &TransactionSettings<'_>,
 ) -> Result<(), String> {
-    if field == "posting_date" && truthy(&doc["multi_currency"])
+    if field == "company" {
+        apply_company(client, doc, settings)?;
+    } else if field == "apply_tds" {
+        doc["tax_withholding_entries"] = json!([]);
+    } else if field == "posting_date" && truthy(&doc["multi_currency"])
         && doc["posting_date"].as_str().is_some_and(|value| chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok())
     {
         let count = crate::frappe_write::child_table::child_row_count(doc, "accounts");
@@ -137,6 +261,7 @@ pub(super) fn edit_header(
         let Some(name) = doc["from_template"].as_str().filter(|value| !value.is_empty()) else { return Ok(()) };
         let template = client.get_method("frappe.client.get", &[("doctype", "Journal Entry Template"), ("name", name)])
             .map_err(|error| friendly_message(error.as_ref()))?;
+        let company_changed = template.get("company").is_some_and(|value| doc["company"] != *value);
         for key in ["company", "voucher_type", "naming_series", "is_opening", "multi_currency"] {
             if let Some(value) = template.get(key) { doc[key] = value.clone(); }
         }
@@ -154,6 +279,9 @@ pub(super) fn edit_header(
             if truthy(&doc["accounts"][index]["account"]) {
                 edit_account(client, doc, index, "account", settings)?;
             }
+        }
+        if company_changed {
+            apply_company(client, doc, settings)?;
         }
     }
     Ok(())
@@ -216,11 +344,18 @@ fn fill_difference(row: &mut Value, difference: f64) {
     row[company_amount] = json!(difference.abs());
 }
 
-pub(super) fn initialize_account(doc: &mut Value, index: usize) {
+pub(super) fn initialize_account(doc: &mut Value, index: usize, boot: Option<&Value>) {
     let difference = number(&doc["difference"]);
+    let cost_center = boot.and_then(|boot| {
+        let company = doc["company"].as_str()?;
+        crate::frappe_core::transaction_defaults::company_doc(boot, company)?.get("cost_center").cloned()
+    });
     let rows = doc["accounts"].as_array_mut().unwrap();
     let (existing, added) = rows.split_at_mut(index);
     let row = &mut added[0];
+    if row["cost_center"] == ":Company" {
+        row["cost_center"] = cost_center.unwrap_or(Value::Null);
+    }
     if !truthy(&row["exchange_rate"]) {
         row["exchange_rate"] = json!(1);
     }
@@ -251,9 +386,342 @@ pub(super) fn update_totals(doc: &mut Value, precision: &TransactionPrecision<'_
 
 #[cfg(test)]
 mod tests {
-    use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
+    use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskRequest, DeskServer};
     use crate::frappe_core::Route;
     use serde_json::{json, Value};
+    use slint::Model;
+
+    #[test]
+    fn journal_submitted_actions_map_reversal_and_intercompany_drafts() {
+        run_ui(|events| {
+            for (action, endpoint, expected, reference) in [
+                ("Reverse Journal Entry", "frappe.model.mapper.make_mapped_doc",
+                 json!({"method":"erpnext.accounts.doctype.journal_entry.journal_entry.make_reverse_journal_entry",
+                        "source_name":"JV-1","args":"","selected_children":"{}"}), "reversal_of"),
+                ("Create Inter Company Journal Entry",
+                 "erpnext.accounts.doctype.journal_entry.journal_entry.make_inter_company_journal_entry",
+                 json!({"name":"JV-1","voucher_type":"Inter Company Journal Entry","company":"Other"}),
+                 "inter_company_journal_entry_reference"),
+            ] {
+                let route = format!("POST /api/method/{endpoint}");
+                let handler_route = route.clone();
+                let server = DeskServer::new(move |request| {
+                    if request.route == handler_route {
+                        let mut doc = json!({"doctype":"Journal Entry","name":"new-journal-entry-2",
+                            "docstatus":0,"__islocal":1});
+                        doc[reference] = json!("JV-1");
+                        DeskReply::json(json!({"message":doc}))
+                    } else {
+                        DeskReply::json(json!({"message":[]}))
+                    }
+                });
+                let fixture = journal_action_fixture(&server, true);
+                let app = &fixture.app;
+                assert!(app.get_frappe_form_grouped_actions().iter()
+                    .chain(app.get_frappe_form_create_actions().iter()).any(|label| label == action));
+                app.invoke_frappe_action_selected(action.into());
+                if reference == "inter_company_journal_entry_reference" {
+                    assert_eq!(app.get_quick_entry_prompt_title(), "Select Company");
+                    app.invoke_quick_entry_link_search_requested("company".into(), "Company".into());
+                    events.until("company lookup", || server.requests.lock().unwrap().iter()
+                        .any(|request| request.route.ends_with("search_link")));
+                    app.invoke_quick_entry_field_edited("company".into(), "Other".into());
+                    app.invoke_quick_entry_save_clicked();
+                }
+                events.until(action, || matches!(fixture.desk.borrow().router.current(),
+                    Route::NewForm { doctype } if doctype == "Journal Entry"));
+                assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()[reference], "JV-1");
+                let requests = server.requests.lock().unwrap();
+                let request = requests.iter().find(|request| request.route == route).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), expected);
+                if reference == "inter_company_journal_entry_reference" {
+                    let lookup = requests.iter().find(|request| request.route.ends_with("search_link")).unwrap();
+                    assert_eq!(serde_json::from_str::<Value>(&lookup.body).unwrap()["filters"],
+                        json!([["Company","name","!=","Co"]]));
+                }
+            }
+        });
+    }
+
+    fn journal_action_fixture(server: &DeskServer, submitted: bool) -> DeskFixture {
+        let doctype = "Journal Entry".to_owned();
+        let fixture = DeskFixture::signed_in(&server.url, if submitted {
+            Route::Form { doctype: doctype.clone(), name: "JV-1".into() }
+        } else { Route::NewForm { doctype: doctype.clone() } });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec![doctype.clone()];
+            state.frappe_current_document = if submitted { "JV-1".into() } else { String::new() };
+            state.frappe_boot = Some(json!({
+                "user":{"can_create":[doctype],"can_write":[doctype]},
+                "docs":[{"doctype":":Company","name":"Co","cost_center":"Main - Co"}],
+            }));
+            state.desk_loads.form_extras = Some(Default::default());
+            state.frappe_metadata.insert(doctype.clone(), json!({"docs":[
+                {"doctype":"DocType","name":doctype,"fields":[
+                    {"fieldname":"naming_series","fieldtype":"Select","default":"JV-A-","options":"JV-A-\nJV-B-"},
+                    {"fieldname":"accounts","fieldtype":"Table","options":"Journal Entry Account"}]},
+                {"doctype":"DocType","name":"Journal Entry Account","fields":[
+                    {"fieldname":"cost_center","fieldtype":"Link","options":"Cost Center","default":":Company"}
+                ]}
+            ]}));
+            state.frappe_current_document_payload = Some(json!({
+                "doctype":doctype,"name":if submitted {"JV-1"} else {"new-journal-entry-1"},
+                "__islocal":u8::from(!submitted),"docstatus":u8::from(submitted),"company":"Co",
+                "posting_date":"2026-12-09","voucher_type":"Inter Company Journal Entry",
+                "accounts":[{"account":"Old"}]
+            }));
+            crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut state);
+        }
+        fixture
+    }
+
+    #[test]
+    fn journal_company_change_fetches_cost_center_and_letter_head_and_clears_withholding() {
+        use super::super::desk_writes;
+        run_ui(|events| {
+            const CENTER: &str = "POST /api/method/frappe.client.get_value";
+            const LETTER: &str = "GET /api/method/frappe.client.get_value?doctype=Company&fieldname=default_letter_head&filters=Other";
+            let server = DeskServer::new(|request| {
+                let message = match request.route.as_str() {
+                    CENTER if serde_json::from_str::<Value>(&request.body).is_ok_and(|args| args["doctype"] == "Company") =>
+                        json!({"cost_center":"Main - O"}),
+                    LETTER => json!({"default_letter_head":"Other Letterhead"}),
+                    _ if request.route.contains("validate_link_and_fetch") => json!({"name":"Other"}),
+                    _ => json!({}),
+                };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = journal_action_fixture(&server, false);
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_metadata.get_mut("Journal Entry").unwrap()["docs"][0]["fields"]
+                    .as_array_mut().unwrap().push(json!({"fieldname":"letter_head","fieldtype":"Link","options":"Letter Head"}));
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["tax_withholding_entries"] = json!([{"taxable_amount":50}]);
+                doc["accounts"] = json!([{"account":"Old","cost_center":"Main - Co"}, {"account":"Income"}]);
+            }
+            let is_cost_center = |req: &DeskRequest| {
+                req.route == CENTER && serde_json::from_str::<Value>(&req.body)
+                    .is_ok_and(|args| args["doctype"] == "Company")
+            };
+            assert!(!server.requests.lock().unwrap().iter().any(|req| is_cost_center(req) || req.route == LETTER));
+            desk_writes::choose_form_link(&fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(),
+                "company".into(), "Company".into(), "Other".into());
+            events.until("journal company defaults", || !fixture.app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            assert_eq!(doc["company"], "Other");
+            assert_eq!(doc["accounts"], json!([
+                {"account":"Old","cost_center":"Main - O"}, {"account":"Income","cost_center":"Main - O"}
+            ]));
+            assert_eq!(doc["letter_head"], "Other Letterhead");
+            assert_eq!(doc["tax_withholding_entries"], json!([]));
+            drop(state);
+            fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()
+                ["tax_withholding_entries"] = json!([{"taxable_amount":60}]);
+            assert!(desk_writes::edit_transaction_header(&fixture.app, &fixture.state.borrow(),
+                &fixture.desk.borrow(), "apply_tds", "Check", "1"));
+            events.until("journal apply withholding change", || !fixture.app.get_frappe_form_busy());
+            {
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                assert_eq!(doc["apply_tds"], 1);
+                assert_eq!(doc["tax_withholding_entries"], json!([]));
+            }
+            let requests = server.requests.lock().unwrap();
+            let center = requests.iter().find(|req| is_cost_center(req)).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&center.body).unwrap(),
+                json!({"doctype":"Company","filters":{"name":"Other"},"fieldname":"cost_center"}));
+            assert_eq!(requests.iter().filter(|req| is_cost_center(req)).count(), 1);
+            assert_eq!(requests.iter().filter(|req| req.route == LETTER).count(), 1);
+        });
+    }
+
+    #[test]
+    fn journal_multi_currency_changes_grid_labels_and_modal_visibility_without_rpcs() {
+        use super::super::desk_writes;
+        run_ui(|_| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":{}})));
+            let fixture = journal_action_fixture(&server, false);
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                let fields = &mut state.frappe_metadata.get_mut("Journal Entry").unwrap()["docs"][1]["fields"];
+                fields.as_array_mut().unwrap().extend([
+                    json!({"fieldname":"debit_in_account_currency","fieldtype":"Currency","label":"Debit","in_list_view":1,
+                        "options":"account_currency"}),
+                    json!({"fieldname":"exchange_rate","fieldtype":"Float","label":"Exchange Rate"}),
+                ]);
+                state.sysdefaults.default_currency = "MMK".into();
+                state.frappe_current_document_payload.as_mut().unwrap()["multi_currency"] = json!(0);
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+            }
+            let label = || app.get_frappe_child_columns().iter()
+                .find(|column| column.label.starts_with("Debit")).unwrap().label;
+            let hidden = || desk_writes::grid_fields(&fixture.state.borrow(), "accounts").unwrap().1
+                ["fields"][2]["hidden"].clone();
+            assert_eq!(label(), "Debit");
+            assert_eq!(hidden(), 1);
+            let initial_requests = server.requests.lock().unwrap().len();
+            {
+                let mut state = fixture.state.borrow_mut();
+                crate::frappe_core::form::edit_frappe_form_field(app, &mut state, "multi_currency", "Check", "1");
+                crate::frappe_core::form::render_frappe_form(app, &mut state, true);
+            }
+            assert_eq!(label(), "Debit in Account Currency");
+            assert_eq!(hidden(), 0);
+            assert_eq!(server.requests.lock().unwrap().len(), initial_requests);
+        });
+    }
+
+    #[test]
+    fn journal_ledger_opens_general_ledger_with_voucher_dates_and_cancellation_filter() {
+        const RUN: &str = "POST /api/method/frappe.desk.query_report.run";
+        run_ui(|events| {
+            for status in [0, 1, 2] {
+                let server = DeskServer::new(|request| match request.route.as_str() {
+                    "POST /api/method/frappe.client.get" => DeskReply::json(json!({"message":{
+                        "name":"General Ledger","report_type":"Script Report","ref_doctype":"GL Entry",
+                        "filters":[
+                            {"fieldname":"company","fieldtype":"Link","options":"Company"},
+                            {"fieldname":"from_date","fieldtype":"Date"},
+                            {"fieldname":"to_date","fieldtype":"Date"},
+                            {"fieldname":"voucher_no","fieldtype":"Data"},
+                            {"fieldname":"finance_book","fieldtype":"Link","options":"Finance Book"},
+                            {"fieldname":"categorize_by","fieldtype":"Select","default":"Categorize by Voucher"},
+                            {"fieldname":"include_dimensions","fieldtype":"Check"},
+                            {"fieldname":"show_cancelled_entries","fieldtype":"Check"}
+                        ]
+                    }})),
+                    RUN => DeskReply::json(json!({"message":{"result":[],"columns":[]}})),
+                    _ => DeskReply::json(json!({"message":{}})),
+                });
+                let fixture = journal_action_fixture(&server, true);
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                    doc["docstatus"] = json!(status);
+                    doc["modified"] = json!("2026-12-10 17:54:01.000000");
+                    doc["finance_book"] = json!("Management");
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                assert_eq!(app.get_frappe_form_view_actions().iter().any(|label| label == "Ledger"), status > 0);
+                assert!(server.requests.lock().unwrap().iter().all(|request| request.route != RUN));
+                if status == 0 {
+                    continue;
+                }
+                app.invoke_frappe_action_selected("Ledger".into());
+                events.until("journal ledger report", || {
+                    server.requests.lock().unwrap().iter().any(|request| request.route == RUN)
+                });
+                assert!(matches!(fixture.desk.borrow().router.current(), Route::Report { name } if name == "General Ledger"));
+                let requests = server.requests.lock().unwrap();
+                let run = requests.iter().find(|request| request.route == RUN).unwrap();
+                let body: Value = serde_json::from_str(&run.body).unwrap();
+                assert_eq!(body["report_name"], "General Ledger");
+                assert_eq!(body["filters"], json!({
+                    "company":"Co","voucher_no":"JV-1","finance_book":"Management","from_date":"2026-12-09",
+                    "to_date":"2026-12-10","show_cancelled_entries":u8::from(status == 2),"include_dimensions":1
+                }));
+            }
+        });
+    }
+
+    #[test]
+    fn journal_write_off_outstanding_invoices_calls_the_document_button_method() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                if request.route == "POST /api/method/run_doc_method" {
+                    let url = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+                    let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                    assert_eq!(args.len(), 2);
+                    assert_eq!(args["method"], "get_outstanding_invoices");
+                    let mut doc: Value = serde_json::from_str(&args["docs"]).unwrap();
+                    assert_eq!(doc["voucher_type"], "Write Off Entry");
+                    assert_eq!(doc["write_off_based_on"], "Accounts Receivable");
+                    assert_eq!(doc["write_off_amount"], 25);
+                    doc["accounts"] = json!([
+                        {"account":"Receivables","party_type":"Customer","party":"Buyer",
+                            "credit_in_account_currency":20,"reference_type":"Sales Invoice","reference_name":"SI-1"},
+                        {"debit_in_account_currency":20}
+                    ]);
+                    return DeskReply::json(json!({"docs":[doc]}));
+                }
+                DeskReply::json(json!({"message":{}}))
+            });
+            let fixture = journal_action_fixture(&server, false);
+            let app = &fixture.app;
+            app.invoke_frappe_action_selected("get_outstanding_invoices".into());
+            assert!(server.requests.lock().unwrap().iter().all(|request| request.route != "POST /api/method/run_doc_method"));
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["voucher_type"] = json!("Write Off Entry");
+                doc["write_off_based_on"] = json!("Accounts Receivable");
+                doc["write_off_amount"] = json!(25);
+            }
+            app.invoke_frappe_action_selected("get_outstanding_invoices".into());
+            events.until("journal write off accounts", || !app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            assert_eq!(doc["accounts"][0]["reference_name"], "SI-1");
+            assert_eq!(doc["accounts"][0]["credit_in_account_currency"], 20);
+            assert_eq!(doc["accounts"][1]["debit_in_account_currency"], 20);
+            assert!(app.get_frappe_form_dirty());
+        });
+    }
+
+    #[test]
+    fn journal_quick_entry_replaces_accounts_and_saves_balanced_draft() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                if request.route.ends_with(".get_account_details_and_party_type") {
+                    DeskReply::json(json!({"message":{"account_currency":"MMK","exchange_rate":1}}))
+                } else if request.route.ends_with(".savedocs") {
+                    DeskReply::json(json!({"docs":[{"doctype":"Journal Entry","name":"JV-2","docstatus":0}]}))
+                } else {
+                    DeskReply::json(json!({"message":{}}))
+                }
+            });
+            let fixture = journal_action_fixture(&server, false);
+            let app = &fixture.app;
+            assert!(app.get_frappe_form_custom_buttons().iter().any(|label| label == "Quick Entry"));
+            app.invoke_frappe_action_selected("Quick Entry".into());
+            assert_eq!(app.get_quick_entry_prompt_title(), "Quick Journal Entry");
+            for (key, value) in [("debit", "42.50"), ("debit_account", "Cash"),
+                ("credit_account", "Income"), ("remark", "e2e-parity-quick"), ("naming_series", "JV-B-")]
+            {
+                app.invoke_quick_entry_field_edited(key.into(), value.into());
+            }
+            app.invoke_quick_entry_save_clicked();
+            events.until("quick journal saved", || matches!(fixture.desk.borrow().router.current(),
+                Route::Form { name, .. } if name == "JV-2"));
+            let requests = server.requests.lock().unwrap();
+            let details: Vec<_> = requests.iter().filter(|request| request.route
+                .ends_with(".get_account_details_and_party_type")).collect();
+            assert_eq!(details.len(), 2);
+            assert_eq!(serde_json::from_str::<Value>(&details[0].body).unwrap(),
+                json!({"account":"Cash","company":"Co","date":"2026-12-09","debit":0.0,"credit":0.0,"exchange_rate":1}));
+            let save = requests.iter().find(|request| request.route.ends_with(".savedocs")).unwrap();
+            let url = reqwest::Url::parse(&format!("http://localhost/?{}", save.body)).unwrap();
+            let form: std::collections::HashMap<_, _> = url.query_pairs().collect();
+            assert_eq!(form["action"], "Save");
+            let doc: Value = serde_json::from_str(&form["doc"]).unwrap();
+            assert_eq!(doc["naming_series"], "JV-B-");
+            assert_eq!(doc["custom_remark"], 1);
+            assert_eq!(doc["remark"], "e2e-parity-quick");
+            assert_eq!(doc["accounts"].as_array().unwrap().len(), 2);
+            assert_eq!(doc["accounts"][0]["account"], "Cash");
+            assert_eq!(doc["accounts"][0]["cost_center"], "Main - Co");
+            assert_eq!(doc["accounts"][0]["debit"].as_f64(), Some(42.5));
+            assert_eq!(doc["accounts"][1]["account"], "Income");
+            assert_eq!(doc["accounts"][1]["cost_center"], "Main - Co");
+            assert_eq!(doc["accounts"][1]["credit"].as_f64(), Some(42.5));
+            assert_eq!(doc["difference"].as_f64(), Some(0.0));
+        });
+    }
 
     #[test]
     fn journal_draft_actions_use_party_template_posting_date_and_balance_requests() {
@@ -424,6 +892,14 @@ mod tests {
             assert_eq!(outstanding["accounts"][0]["party_type"], "Customer");
             assert_eq!(outstanding["total_credit"].as_f64(), Some(125.0));
             assert_eq!(outstanding["difference"].as_f64(), Some(-5.0));
+
+            fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()
+                ["accounts"][0]["reference_type"] = json!("Sales Order");
+            app.invoke_frappe_grid_edit("accounts".into(), 0, "reference_name".into(), "SO-1".into());
+            events.until("journal order reference", || !app.get_frappe_form_busy());
+            let order = read();
+            assert_eq!(order["accounts"][0]["reference_name"], "SO-1");
+            assert_eq!(order["total_credit"], outstanding["total_credit"]);
 
             let requests = server.requests.lock().unwrap();
             let relevant: Vec<_> = requests.iter().filter(|req| req.route.contains("journal_entry.")).collect();

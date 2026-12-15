@@ -18,6 +18,8 @@ export struct ReportChartPlot {
     kind: string,
     title: string,
     colors: [color],
+    categorical: [int],
+    center: string,
     zero: float,
     ticks: [string],
     labels: [string],
@@ -33,7 +35,13 @@ export component QueryReportChart inherits Rectangle {
     property <[color]> palette: Theme.dark
         ? [#9bc7ff, #f3ac84, #79d8bc, #d3b4fd, #ffe182]
         : [#1864ab, #a4441b, #1a7865, #7642a3, #866200];
+    property <bool> line: root.plot.kind == "Line" || root.plot.kind == "Area";
+    property <bool> horizontal: root.plot.kind == "Horizontal Bar";
+    property <[color]> desk-palette: Theme.dark ? [#137ab9, #7bbbef, #189557, #7aca98] : [#2283c3, #84c5f9, #289e60, #84d4a1];
     pure function ink(index: int) -> color {
+        if index < root.plot.categorical.length {
+            return root.desk-palette[root.plot.categorical[index] - 1];
+        }
         return index < root.plot.colors.length && root.plot.colors[index] != transparent
             ? root.plot.colors[index] : root.palette[mod(index, root.palette.length)];
     }
@@ -69,6 +77,11 @@ export component QueryReportChart inherits Rectangle {
             x: parent.size * 0.26; y: (parent.height - self.height) / 2;
             width: parent.size * 0.48; height: self.width;
             border-radius: self.width / 2; background: Theme.surface;
+            Text {
+                width: parent.width; height: parent.height;
+                text: root.plot.center; color: Theme.text; wrap: word-wrap;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
         }
         if root.percentage: Rectangle {
             width: parent.width; height: 20px;
@@ -91,9 +104,37 @@ export component QueryReportChart inherits Rectangle {
         }
     }
 
-    if !root.circular && !root.percentage: Rectangle {
+    if root.horizontal: VerticalLayout {
+        padding: 12px; spacing: 6px;
+        for sample in root.plot.samples: HorizontalLayout {
+            spacing: 8px;
+            Text { width: 82px; text: sample.label; color: Theme.text; vertical-alignment: center; }
+            Rectangle {
+                Rectangle {
+                    x: parent.width * min(sample.ratio, root.plot.zero);
+                    y: parent.height * 0.2; height: parent.height * 0.6;
+                    width: parent.width * abs(sample.ratio - root.plot.zero);
+                    background: root.ink(sample.series);
+                    accessible-role: text; accessible-label: sample.detail;
+                }
+                TouchArea {
+                    changed has-hover => { root.hovered = self.has-hover ? sample.detail : ""; }
+                }
+            }
+        }
+        HorizontalLayout {
+            height: 20px;
+            Rectangle { width: 82px; }
+            for tick in root.plot.ticks: Text {
+                text: tick; color: Theme.text; horizontal-alignment: center; font-size: 11px;
+            }
+        }
+        Text { height: 20px; text: root.hovered; color: Theme.text; horizontal-alignment: center; }
+    }
+
+    if !root.circular && !root.percentage && !root.horizontal: Rectangle {
         x: 60px; y: root.plot.title == "" ? 25px : 42px;
-        width: parent.width - self.x - 24px; height: 195px;
+        width: parent.width - self.x - 24px; height: root.plot.title == "" ? parent.height - self.y - 60px : 195px;
         property <length> slot: self.width / max(1, root.plot.labels.length);
         property <length> bar: min(32px, self.slot * 0.7 / max(1, root.plot.series.length));
         property <int> label-step: max(1, ceil(75px / self.slot));
@@ -106,7 +147,19 @@ export component QueryReportChart inherits Rectangle {
             }
         }
         for sample in root.plot.samples: Path {
-            visible: root.plot.kind == "Line" && sample.slot > 0;
+            visible: root.plot.kind == "Area" && sample.slot > 0;
+            x: parent.slot * (sample.slot - 0.5);
+            width: parent.slot; height: parent.height;
+            viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
+            fill: root.ink(sample.series).with-alpha(0.2);
+            MoveTo { x: 0; y: parent.height / 1px * (1 - root.plot.zero); }
+            LineTo { x: 0; y: parent.height / 1px * (1 - sample.previous-ratio); }
+            LineTo { x: parent.width / 1px; y: parent.height / 1px * (1 - sample.ratio); }
+            LineTo { x: parent.width / 1px; y: parent.height / 1px * (1 - root.plot.zero); }
+            Close {}
+        }
+        for sample in root.plot.samples: Path {
+            visible: root.line && sample.slot > 0;
             x: parent.slot * (sample.slot - 0.5);
             width: parent.slot; height: parent.height;
             viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
@@ -115,7 +168,7 @@ export component QueryReportChart inherits Rectangle {
             LineTo { x: parent.width / 1px; y: parent.height / 1px * (1 - sample.ratio); }
         }
         for sample in root.plot.samples: Rectangle {
-            property <bool> line: root.plot.kind == "Line";
+            property <bool> line: root.line;
             x: parent.slot * (sample.slot + 0.5) - (line ? 3px
                 : parent.bar * (root.plot.series.length / 2 - sample.series));
             y: parent.height * (1 - (line ? sample.ratio : max(sample.ratio, root.plot.zero)))
@@ -139,7 +192,7 @@ export component QueryReportChart inherits Rectangle {
             color: Theme.text; font-size: 11px;
         }
         for sample in root.plot.samples: TouchArea {
-            enabled: root.plot.kind == "Line";
+            enabled: root.line;
             x: parent.slot * sample.slot + parent.slot * sample.series / max(1, root.plot.series.length);
             width: parent.slot / max(1, root.plot.series.length); height: parent.height;
             changed has-hover => {

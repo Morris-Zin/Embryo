@@ -690,6 +690,26 @@ class DriverTests(unittest.TestCase):
         context.request.post.assert_not_called()
         driver.close()
 
+    def test_native_comment_submits_once_and_waits_for_draft_to_clear(self):
+        native = NativeDriver.__new__(NativeDriver)
+        calls = Mock()
+        native.input = calls.input
+        native.press = calls.press
+        native.named_controls = calls.named_controls
+        native.named_controls.side_effect = [
+            [{"accessibleRole": "TextInput", "accessibleValue": "Review complete"}],
+            [{"accessibleRole": "TextInput", "accessibleValue": ""}],
+        ]
+
+        native.add_comment("Review complete")
+
+        self.assertEqual(calls.mock_calls, [
+            unittest.mock.call.input("Add comment", "Review complete", body=True),
+            unittest.mock.call.press("Enter"),
+            unittest.mock.call.named_controls("Add comment"),
+            unittest.mock.call.named_controls("Add comment"),
+        ])
+
     def test_native_kanban_move_scrolls_clipped_card_and_drops_in_open_lane_space(self):
         native = NativeDriver.__new__(NativeDriver)
         native.context = dict(CONTEXT, kanban_open_card="TODO-OPEN")

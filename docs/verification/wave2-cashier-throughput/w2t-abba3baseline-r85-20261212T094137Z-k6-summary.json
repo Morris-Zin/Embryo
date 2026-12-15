@@ -1,0 +1,562 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {}
+    },
+    "metrics": {
+        "data_received": {
+            "count": 17792025,
+            "rate": 29491.51417234179
+        },
+        "submit_duration{phase:baseline,voucher_type:sale}": {
+            "p(95)": 674.9,
+            "count": 683,
+            "avg": 165.9502196193265,
+            "min": 63,
+            "med": 77,
+            "max": 1438,
+            "p(90)": 542.6000000000005,
+            "thresholds": {
+                "p(95)<1500": false
+            }
+        },
+        "acceptance_latency{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large}": {
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0,
+            "thresholds": {
+                "p(95)<=1500": false
+            }
+        },
+        "http_req_waiting": {
+            "med": 16.7622805,
+            "max": 6164.430289,
+            "p(90)": 691.221052,
+            "p(95)": 1395.90148175,
+            "count": 1546,
+            "avg": 190.65152050776211,
+            "min": 1.791864
+        },
+        "submit_duration{phase:baseline,voucher_type:purchase_invoice}": {
+            "avg": 1208.7619047619048,
+            "min": 650,
+            "med": 868.5,
+            "max": 3511,
+            "p(90)": 2140.2,
+            "p(95)": 2369.5499999999993,
+            "count": 42,
+            "thresholds": {
+                "p(95)<1500": true
+            }
+        },
+        "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large,terminal_status:failed,error_code:unknown}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "http_reqs{endpoint_class:manager_summary}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "http_reqs": {
+            "count": 1546,
+            "rate": 2.5626021158603596
+        },
+        "seasonal_voucher_lines_completed": {
+            "rate": 45.13561165257283,
+            "count": 27230
+        },
+        "sale_terminal_failure": {
+            "count": 0,
+            "rate": 0
+        },
+        "submit_duration{phase:recovery,voucher_type:sale}": {
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0,
+            "avg": 0,
+            "min": 0,
+            "thresholds": {
+                "p(95)<1500": false
+            }
+        },
+        "acceptance_latency": {
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0
+        },
+        "iteration_duration": {
+            "p(90)": 653.3790750999999,
+            "p(95)": 1597.2317057499997,
+            "count": 1438,
+            "avg": 300.91968704450653,
+            "min": 78.009353,
+            "med": 113.081425,
+            "max": 7017.511351
+        },
+        "submit_duration{phase:recovery,voucher_type:transfer}": {
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0,
+            "avg": 0,
+            "thresholds": {
+                "p(95)<1500": false
+            }
+        },
+        "seasonal_voucher_completed": {
+            "count": 853,
+            "rate": 1.4139066007948813
+        },
+        "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large,terminal_status:failed,error_code:period_closed}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "http_reqs{endpoint_class:login/bootstrap}": {
+            "rate": 0.004972707857426312,
+            "count": 3,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "submit_duration{phase:margin,voucher_type:sale}": {
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0,
+            "avg": 0,
+            "thresholds": {
+                "p(95)<1500": false
+            }
+        },
+        "http_reqs{endpoint_class:manager_detail}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "vus": {
+            "value": 0,
+            "min": 0,
+            "max": 7
+        },
+        "http_reqs{endpoint_class:manager_export}": {
+            "rate": 0,
+            "count": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "submit_duration{phase:recovery,voucher_type:purchase_invoice}": {
+            "count": 0,
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "thresholds": {
+                "p(95)<1500": false
+            }
+        },
+        "http_req_blocked": {
+            "p(90)": 0.012501499999999999,
+            "p(95)": 0.21380775,
+            "count": 1546,
+            "avg": 0.03252933829236736,
+            "min": 0.002935,
+            "med": 0.005948,
+            "max": 1.996481
+        },
+        "http_req_connecting": {
+            "min": 0,
+            "med": 0,
+            "max": 1.27958,
+            "p(90)": 0,
+            "p(95)": 0.147995,
+            "count": 1546,
+            "avg": 0.01749043984476067
+        },
+        "confirmation_latency{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large}": {
+            "count": 0,
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "thresholds": {
+                "p(95)<=10000": false
+            }
+        },
+        "submit_duration{phase:margin,voucher_type:transfer}": {
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0,
+            "avg": 0,
+            "min": 0,
+            "thresholds": {
+                "p(95)<1500": false
+            }
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 1546,
+            "value": 0
+        },
+        "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large,terminal_status:failed,error_code:validation_failed}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "http_reqs{endpoint_class:cashier_status}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "sale_status_polls": {
+            "count": 0,
+            "rate": 0
+        },
+        "submit_duration{phase:margin,voucher_type:purchase_receipt}": {
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0,
+            "thresholds": {
+                "p(95)<1500": false
+            }
+        },
+        "search_duration{phase:margin}": {
+            "count": 0,
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "thresholds": {
+                "p(95)<300": false
+            }
+        },
+        "search_server_duration": {
+            "count": 682,
+            "avg": 5.3885630498533725,
+            "min": 2,
+            "med": 4,
+            "max": 509,
+            "p(90)": 7,
+            "p(95)": 9
+        },
+        "http_req_sending": {
+            "count": 1546,
+            "avg": 0.051590049805950805,
+            "min": 0.009047,
+            "med": 0.03566,
+            "max": 0.534226,
+            "p(90)": 0.1039275,
+            "p(95)": 0.13681749999999998
+        },
+        "submit_duration{phase:baseline,voucher_type:purchase_receipt}": {
+            "avg": 1646.2619047619048,
+            "min": 1206,
+            "med": 1495.5,
+            "max": 3829,
+            "p(90)": 1911,
+            "p(95)": 2431.1999999999994,
+            "count": 42,
+            "thresholds": {
+                "p(95)<1500": true
+            }
+        },
+        "iterations": {
+            "count": 1438,
+            "rate": 2.383584632993012
+        },
+        "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large,terminal_status:failed,error_code:stock_unavailable}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "submit_duration{phase:recovery,voucher_type:purchase_receipt}": {
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0,
+            "avg": 0,
+            "min": 0,
+            "thresholds": {
+                "p(95)<1500": false
+            }
+        },
+        "seasonal_voucher_recovery_reads": {
+            "count": 6,
+            "rate": 0.009945415714852624
+        },
+        "http_reqs{endpoint_class:cashier_submit}": {
+            "count": 861,
+            "rate": 1.4271671550813516,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "http_reqs{endpoint_class:unclassified}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "search_duration": {
+            "med": 55,
+            "max": 560,
+            "p(90)": 58,
+            "p(95)": 60,
+            "count": 682,
+            "avg": 56.05278592375367,
+            "min": 52
+        },
+        "http_req_duration{expected_response:true}": {
+            "min": 1.895157,
+            "med": 16.882782499999998,
+            "max": 6164.564682,
+            "p(90)": 691.576519,
+            "p(95)": 1396.22614725,
+            "count": 1546,
+            "avg": 190.817908034282
+        },
+        "http_req_tls_handshaking": {
+            "count": 1546,
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0
+        },
+        "sale_status_unresolved": {
+            "count": 0,
+            "rate": 0
+        },
+        "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large,terminal_status:needs_review,error_code:unknown}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "submit_server_duration": {
+            "min": 12,
+            "med": 40.117677,
+            "max": 6165,
+            "p(90)": 1361.400000000001,
+            "p(95)": 1557.1999999999998,
+            "count": 853,
+            "avg": 339.1004964290738
+        },
+        "data_sent": {
+            "count": 4478001,
+            "rate": 7422.596919420961
+        },
+        "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large,terminal_status:needs_review,error_code:needs_review}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "sale_status_unresolved{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "http_reqs{endpoint_class:search}": {
+            "count": 682,
+            "rate": 1.1304622529215815,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "vus_max": {
+            "value": 21,
+            "min": 21,
+            "max": 21
+        },
+        "seasonal_voucher_retried": {
+            "count": 4,
+            "rate": 0.006630277143235082
+        },
+        "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large,terminal_status:failed,error_code:terms_changed}": {
+            "rate": 0,
+            "count": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "seasonal_voucher_started": {
+            "count": 853,
+            "rate": 1.4139066007948813
+        },
+        "confirmation_latency": {
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0
+        },
+        "search_duration{phase:baseline}": {
+            "count": 681,
+            "avg": 55.31277533039648,
+            "min": 52,
+            "med": 55,
+            "max": 75,
+            "p(90)": 58,
+            "p(95)": 60,
+            "thresholds": {
+                "p(95)<300": false
+            }
+        },
+        "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large,terminal_status:failed,error_code:needs_review}": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "sale_status_polls{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large}": {
+            "rate": 0,
+            "count": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "seasonal_voucher_lost_ack": {
+            "count": 4,
+            "rate": 0.006630277143235082
+        },
+        "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,basket_class:large,terminal_status:failed,error_code:access_denied}": {
+            "rate": 0,
+            "count": 0,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "submit_duration{phase:baseline,voucher_type:transfer}": {
+            "p(95)": 2686.75,
+            "count": 86,
+            "avg": 1147.8488372093022,
+            "min": 101,
+            "med": 1388,
+            "max": 6217,
+            "p(90)": 2268,
+            "thresholds": {
+                "p(95)<1500": true
+            }
+        },
+        "http_req_receiving": {
+            "p(90)": 0.1613235,
+            "p(95)": 0.2067255,
+            "count": 1546,
+            "avg": 0.1147974767141011,
+            "min": 0.050663,
+            "med": 0.099544,
+            "max": 2.123282
+        },
+        "http_req_duration": {
+            "avg": 190.817908034282,
+            "min": 1.895157,
+            "med": 16.882782499999998,
+            "max": 6164.564682,
+            "p(90)": 691.576519,
+            "p(95)": 1396.22614725,
+            "count": 1546
+        },
+        "search_duration{phase:recovery}": {
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0,
+            "avg": 0,
+            "min": 0,
+            "thresholds": {
+                "p(95)<300": false
+            }
+        },
+        "submit_duration{phase:margin,voucher_type:purchase_invoice}": {
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "count": 0,
+            "avg": 0,
+            "min": 0,
+            "thresholds": {
+                "p(95)<1500": false
+            }
+        },
+        "submit_duration": {
+            "avg": 389.179366940211,
+            "min": 63,
+            "med": 92,
+            "max": 6217,
+            "p(90)": 1413.8000000000004,
+            "p(95)": 1616.6,
+            "count": 853
+        }
+    },
+    "setup_data": {
+        "actorSessions": {
+            "cashier": {
+                "siteName": "bench-loadtest.localhost",
+                "user": "cashier@seasonal.invalid",
+                "baseUrl": "http://frontend:8080",
+                "csrfToken": "d5cd66aa56bf2abb3340f246bdb2d1a3e0393d7bd9fd15b79579ee42",
+                "sid": "5c5a7ff4cea37e814e6891b2c79b0a53398629100970bf042a5d0af6"
+            }
+        },
+        "cashier_discovery": true
+    }
+}

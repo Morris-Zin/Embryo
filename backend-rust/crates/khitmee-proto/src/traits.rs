@@ -8,7 +8,8 @@ use crate::auth::AuthContext;
 use crate::fallback::{EngineOutcome, EngineResult, FallbackReason};
 use crate::wire::{
     EnqueueExportRequest, EnqueueExportResponse, ExportDownloadMeta, ParityVoucherSnapshot,
-    PurchaseRecoveryQuery, QueryReportRequest, QueryReportResponse, SaleStatusResponse,
+    PurchaseRecoveryQuery, QueryReportRequest, QueryReportResponse, QueryReportSpool,
+    SaleStatusResponse,
     SearchCustomersRequest, SearchCustomersResponse, SearchItemsRequest, SearchItemsResponse,
     SubmitSaleRequest, SubmitSaleResponse, SubmitTransferRequest, SubmitTransferResponse,
     SyncCatalogRequest, SyncCatalogResponse,
@@ -116,6 +117,14 @@ pub trait ProfitEngine: Send + Sync {
         auth: &AuthContext,
         req: &QueryReportRequest,
     ) -> EngineResult<QueryReportResponse>;
+
+    async fn run_query_report_spooled(
+        &self,
+        _auth: &AuthContext,
+        _req: &QueryReportRequest,
+    ) -> EngineResult<Option<QueryReportSpool>> {
+        Ok(EngineOutcome::handled(None))
+    }
 
     async fn enqueue_export(
         &self,

@@ -1,0 +1,87 @@
+{
+  "baseline": "eaca07fc",
+  "integration_commit": "2837df7b",
+  "edge_linux_binary_sha256": "7d04043a46cec023f13b135b775a309736d5f7e38d210c2887c904f3e65a83e8",
+  "integrated": {
+    "t3/edge-architecture-challenge": "W2-6 architecture profile and ADR-0013",
+    "t3/edge-report-delivery-e2e": "W2-4 hybrid Set B grouped summary replay, ADR-0014",
+    "t3/edge-wave2-peak-ram": "W2-3 oracle fallback report admission and MariaDB jemalloc decay, ADR-0015/0016",
+    "t3/large-transfer-native-fallback": "W2-2 root cause evidence, ADR-0018 (owner decision pending)",
+    "t3/edge-voucher-roundtrips": "W2-1 negative-result evidence",
+    "t3/cashier-throughput-2gb@477e8da2": "W2-5 receipts, ADR-0017 and harness parameterization only; its lock-mode and stock-write admission code is not integrated"
+  },
+  "release_workspace": {
+    "command": "cargo test --offline --locked --release --workspace",
+    "passed": 161,
+    "failed": 0,
+    "ignored": 7
+  },
+  "mechanical": {
+    "command": "python tools/khitmee_dev.py fast-check",
+    "passed_checks": 9
+  },
+  "edge_differential": {
+    "reports_and_permissions": {
+      "command": "rust_oracle_diff.py --sections gp sb permissions",
+      "execution_claims": {
+        "boundary_check": 2,
+        "native_match": 5,
+        "oracle_fallback": 3
+      },
+      "verdict": "PASS",
+      "persisted_writes": 0
+    },
+    "native_voucher_and_search": {
+      "command": "rust_oracle_diff.py --sections voucher search --require-rust-handled",
+      "execution_claims": {
+        "native_match": 24
+      },
+      "verdict": "PASS",
+      "persisted_writes": 0
+    }
+  },
+  "required_database": {
+    "command": "python tools/perf_parity.py --require-db",
+    "exit_code": 0,
+    "gross_profit": {
+      "executed_cases": 39,
+      "explain_offenses": 0,
+      "failed_cases": 0,
+      "fixture_not_ready_cases": 0,
+      "gated_cases": 0,
+      "mismatch_cases": 0,
+      "mismatches": 0,
+      "skipped_cases": 0
+    },
+    "stock_balance": {
+      "mismatches": 0
+    },
+    "search": {
+      "mismatches": 0,
+      "terms": 10
+    },
+    "vouchers": {
+      "commits": 0,
+      "differences": 0
+    },
+    "voucher_rollback": {
+      "persisted_idempotency_rows": 0,
+      "persisted_sales_invoices": 0,
+      "persisted_stock_entries": 0
+    },
+    "section_timings": {
+      "sections": {
+        "gp": 7754.534,
+        "sb": 44.999,
+        "search": 0.862,
+        "voucher": 1.968
+      },
+      "total_seconds": 7804.731
+    },
+    "persisted_write_check_equal": true
+  },
+  "export": "khitmee-profit export.rs is unchanged from eaca07fc; W2-3 recorded byte-identical full-year exports (sha256 d332c8fe\u20260a70) in all four ABBA arms on its branch",
+  "notes": [
+    "The first required-database attempt collided with an orphaned parity sidecar from an interrupted launch and failed with lock wait timeout 1205; the sidecar was stopped and the clean rerun is the result recorded here."
+  ]
+}

@@ -1,0 +1,499 @@
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded allocator-api2 v0.2.22
+  Downloaded matchers v0.2.0
+  Downloaded aho-corasick v1.1.5
+  Downloaded arrayvec v0.7.9
+  Downloaded anyhow v1.0.105
+  Downloaded arc-swap v1.9.5
+  Downloaded crypto-common v0.1.7
+  Downloaded home v0.5.12
+  Downloaded ipnet v2.12.3
+  Downloaded futures-sink v0.3.34
+  Downloaded idna_adapter v1.2.2
+  Downloaded itoa v1.0.19
+  Downloaded bitflags v2.13.2
+  Downloaded lock_api v0.4.14
+  Downloaded borsh v1.8.1
+  Downloaded litemap v0.8.3
+  Downloaded hyper-util v0.1.21
+  Downloaded idna v1.1.0
+  Downloaded itertools v0.13.0
+  Downloaded libm v0.2.16
+  Downloaded lz4_flex v0.11.7
+  Downloaded log v0.4.35
+  Downloaded atomic-waker v1.1.2
+  Downloaded equivalent v1.0.3
+  Downloaded unicode-ident v1.0.27
+  Downloaded atoi v2.0.0
+  Downloaded lazy_static v1.5.1
+  Downloaded cpufeatures v0.2.17
+  Downloaded futures-macro v0.3.34
+  Downloaded httpdate v1.0.3
+  Downloaded unicode-properties v0.1.5
+  Downloaded cfg-if v1.0.5
+  Downloaded cfg_aliases v0.2.2
+  Downloaded hex v0.4.3
+  Downloaded crc v3.4.0
+  Downloaded errno v0.3.15
+  Downloaded fnv v1.0.7
+  Downloaded futures-core v0.3.34
+  Downloaded unicode-bidi v0.3.18
+  Downloaded http-body v1.1.0
+  Downloaded futures-task v0.3.34
+  Downloaded form_urlencoded v1.2.3
+  Downloaded heck v0.5.0
+  Downloaded block-buffer v0.10.4
+  Downloaded displaydoc v0.2.7
+  Downloaded autocfg v1.5.1
+  Downloaded hashlink v0.10.0
+  Downloaded crossbeam-queue v0.3.14
+  Downloaded digest v0.10.7
+  Downloaded dotenvy v0.15.7
+  Downloaded fastrand v2.5.0
+  Downloaded futures-io v0.3.34
+  Downloaded axum-core v0.5.6
+  Downloaded either v1.19.0
+  Downloaded foldhash v0.1.5
+  Downloaded foldhash v0.2.0
+  Downloaded base64ct v1.8.3
+  Downloaded async-trait v0.1.92
+  Downloaded unicode-normalization v0.1.26
+  Downloaded generic-array v0.14.7
+  Downloaded futures-executor v0.3.34
+  Downloaded http-body-util v0.1.5
+  Downloaded md-5 v0.10.6
+  Downloaded crc-catalog v2.5.0
+  Downloaded backon v1.7.0
+  Downloaded futures-channel v0.3.34
+  Downloaded untrusted v0.9.0
+  Downloaded zerofrom v0.1.8
+  Downloaded const-oid v0.9.6
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded event-listener v5.4.2
+  Downloaded find-msvc-tools v0.1.17
+  Downloaded borsh-derive v1.8.1
+  Downloaded getrandom v0.2.17
+  Downloaded hmac v0.12.1
+  Downloaded hyper-rustls v0.27.10
+  Downloaded iana-time-zone v0.1.65
+  Downloaded icu_provider v2.4.0
+  Downloaded byteorder v1.5.1
+  Downloaded httparse v1.10.1
+  Downloaded signature v2.2.0
+  Downloaded utf_types v1.0.0
+  Downloaded whoami v1.6.1
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded zerovec-derive v0.11.7
+  Downloaded getrandom v0.3.4
+  Downloaded base64 v0.22.1
+  Downloaded bytes v1.12.2
+  Downloaded futures v0.3.34
+  Downloaded pkg-config v0.3.34
+  Downloaded zeroize v1.9.2
+  Downloaded zmij v1.0.23
+  Downloaded flume v0.11.1
+  Downloaded matchit v0.8.4
+  Downloaded synstructure v0.14.0
+  Downloaded der v0.7.10
+  Downloaded futures-intrusive v0.5.0
+  Downloaded icu_locale_core v2.4.0
+  Downloaded icu_normalizer_data v2.4.0
+  Downloaded indexmap v2.14.2
+  Downloaded base64 v0.23.1
+  Downloaded sharded-slab v0.1.7
+  Downloaded combine v4.6.9
+  Downloaded http v1.6.0
+  Downloaded icu_collections v2.4.0
+  Downloaded rustls-webpki v0.103.17
+  Downloaded zerotrie v0.2.5
+  Downloaded zerovec v0.11.9
+  Downloaded hashbrown v0.15.5
+  Downloaded axum v0.8.9
+  Downloaded cc v1.13.0
+  Downloaded futures-util v0.3.34
+  Downloaded h2 v0.4.21
+  Downloaded hashbrown v0.17.2
+  Downloaded hkdf v0.12.4
+  Downloaded hyper v1.13.0
+  Downloaded icu_properties v2.4.0
+  Downloaded icu_properties_data v2.4.0
+  Downloaded want v0.3.2
+  Downloaded zerocopy v0.8.66
+  Downloaded num-iter v0.1.46
+  Downloaded num-traits v0.2.19
+  Downloaded rand_core v0.6.4
+  Downloaded chrono v0.4.45
+  Downloaded memchr v2.8.3
+  Downloaded icu_normalizer v2.4.0
+  Downloaded sqlx-core v0.8.6
+  Downloaded pem-rfc7468 v0.7.0
+  Downloaded sqlx-postgres v0.8.6
+  Downloaded sqlx-macros v0.8.6
+  Downloaded percent-encoding v2.3.2
+  Downloaded potential_utf v0.1.6
+  Downloaded rand_chacha v0.3.1
+  Downloaded utf8_iter v1.1.0
+  Downloaded version_check v0.9.5
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded proc-macro-crate v3.5.0
+  Downloaded sha1 v0.10.7
+  Downloaded scopeguard v1.2.0
+  Downloaded subtle v2.6.1
+  Downloaded serde_urlencoded v0.7.1
+  Downloaded libc v0.2.191
+  Downloaded yoke-derive v0.8.4
+  Downloaded libsqlite3-sys v0.30.1
+  Downloaded tokio-rustls v0.26.6
+  Downloaded toml_edit v0.25.21+spec-1.1.0
+  Downloaded tower-layer v0.3.3
+  Downloaded tracing-core v0.1.36
+  Downloaded try-lock v0.2.5
+  Downloaded tokio-macros v2.7.2
+  Downloaded thiserror-impl v2.0.21
+  Downloaded sync_wrapper v1.0.2
+  Downloaded parking v2.2.1
+  Downloaded ppv-lite86 v0.2.21
+  Downloaded tower v0.5.3
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded toml_parser v1.1.7+spec-1.1.0
+  Downloaded tower-http v0.6.11
+  Downloaded thread_local v1.1.10
+  Downloaded rand_chacha v0.9.0
+  Downloaded sha2 v0.10.9
+  Downloaded tokio-util v0.7.20
+  Downloaded tracing-attributes v0.1.31
+  Downloaded num-integer v0.1.47
+  Downloaded sqlx-macros-core v0.8.6
+  Downloaded pkcs8 v0.10.2
+  Downloaded twox-hash v2.1.5
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded rustversion v1.0.23
+  Downloaded tracing-serde v0.2.0
+  Downloaded mime v0.3.18
+  Downloaded quote v1.0.47
+  Downloaded stringprep v0.1.5
+  Downloaded tinystr v0.8.5
+  Downloaded writeable v0.6.4
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded slab v0.4.12
+  Downloaded spki v0.7.3
+  Downloaded serde_path_to_error v0.1.20
+  Downloaded tower-service v0.3.3
+  Downloaded tokio-stream v0.1.19
+  Downloaded thiserror v2.0.21
+  Downloaded tracing v0.1.44
+  Downloaded smallvec v1.16.6
+  Downloaded yoke v0.8.4
+  Downloaded rustls-pki-types v1.16.0
+  Downloaded pin-project-lite v0.2.19
+  Downloaded rand_core v0.9.5
+  Downloaded shlex v2.0.1
+  Downloaded parking_lot_core v0.9.12
+  Downloaded tokio v1.54.1
+  Downloaded pkcs1 v0.7.5
+  Downloaded tracing-log v0.2.0
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded spin v0.9.9
+  Downloaded once_cell v1.21.4
+  Downloaded proc-macro2 v1.0.107
+  Downloaded typenum v1.20.1
+  Downloaded socket2 v0.6.5
+  Downloaded serde_core v1.0.229
+  Downloaded ryu v1.0.23
+  Downloaded serde_derive v1.0.229
+  Downloaded parking_lot v0.12.5
+  Downloaded sqlx-mysql v0.8.6
+  Downloaded sqlx-sqlite v0.8.6
+  Downloaded rand v0.8.8
+  Downloaded serde v1.0.229
+  Downloaded url v2.5.9
+  Downloaded rsa v0.9.10
+  Downloaded num-bigint v0.4.8
+  Downloaded rand v0.9.5
+  Downloaded mio v1.2.5
+  Downloaded num-bigint-dig v0.8.6
+  Downloaded serde_json v1.0.154
+  Downloaded reqwest v0.12.28
+  Downloaded rust_decimal v1.43.0
+  Downloaded sqlx v0.8.6
+  Downloaded winnow v1.0.5
+  Downloaded vcpkg v0.2.15
+  Downloaded syn v2.0.119
+  Downloaded redis v0.27.6
+  Downloaded syn v3.0.10
+  Downloaded regex-syntax v0.8.12
+  Downloaded rustls v0.23.48
+  Downloaded regex-automata v0.4.19
+  Downloaded tinyvec v1.13.3
+  Downloaded ring v0.17.14
+    Finished `release` profile [optimized] target(s) in 13.14s
+     Running unittests src/lib.rs (/target/release/build/khitmee-core/560c239377fb9366/out/khitmee_core-560c239377fb9366)
+
+running 46 tests
+test engine::tests::repeatable_read_normalizer_accepts_mariadb_variants ... ok
+test engine::tests::sale_rtt2_sql_uses_valid_distinct_and_avoids_item_price_filesort ... ok
+test engine::tests::rtt1_sql_enforces_idempotency_then_item_then_bin_then_clock_order ... ok
+test fingerprint::tests::sale_fingerprint_preserves_item_order_unlike_legacy ... ok
+test fingerprint::tests::transfer_fingerprint_sorts_items_canonically ... ok
+test fingerprint::tests::sale_fingerprint_folds_negative_zero_rate ... ok
+test fingerprint::tests::unicode_escaping_matches_python_ensure_ascii ... ok
+test gate::tests::sale_stock_account_inherits_nearest_parent_warehouse_account ... ok
+test gate::tests::item_wise_inventory_accounting_fails_closed_for_sale_and_transfer ... ok
+test gate::tests::clean_set_a_sale_passes_gate ... ok
+test fingerprint::tests::idempotency_key_and_normalization ... ok
+test gate::tests::set_a_gate_fails_closed_on_every_exclusion ... ok
+test gate::tests::transfer_gate_rejects_dispatch_and_receive ... ok
+test gate::tests::warehouse_account_resolution_fails_closed_on_cycle_or_missing_parent ... ok
+test gl_ple::tests::credit_sale_produces_4_gl_and_1_ple_balanced ... ok
+test gl_ple::tests::material_transfer_with_1_cent_sle_residual_emits_stock_adjustment_row ... ok
+test gl_ple::tests::material_transfer_uses_stock_adjustment_against ... ok
+test rounding::tests::bankers_legacy_precision_positive_rounds_half_toward_plus_inf ... ok
+test sql_batch::tests::bin_update_uses_case_for_small_and_join_for_large_batches ... ok
+test gl_ple::tests::negative_half_cent_sle_diff_rounds_signed_matching_erpnext_legacy ... ok
+test gl_ple::tests::same_account_transfer_emits_zero_gl_rows ... ok
+test rounding::tests::commercial_rounding_is_half_away_from_zero ... ok
+test rounding::tests::bankers_standard_is_strict_half_to_even ... ok
+test gl_ple::tests::transfer_adjustment_shape_fails_closed_on_collision_or_unexpected_rows ... ok
+test rounding::tests::bankers_legacy_precision_zero_is_half_to_even ... ok
+test gl_ple::tests::pos_cash_sale_with_round_off_produces_7_gl_and_2_ple_balanced ... ok
+test rounding::tests::python_float_formatting_matches_json_dumps ... ok
+test sql_batch::tests::fixed_timezone_offsets_cover_frappe_default_kolkata_yangon_and_utc ... ok
+test sql_batch::tests::clustered_hashes_match_frappe_regex_and_share_right_edge_prefix ... ok
+test rounding::tests::smallest_currency_fraction_rounding ... ok
+test rounding::tests::round_off_near_zero_threshold ... ok
+test sql_batch::tests::frappe_hash_and_uuid_formats ... ok
+test sql_batch::tests::lock_bins_omits_filesort_name_suffix_and_uses_force_index ... ok
+test sql_batch::tests::sales_invoice_items_repeat_exact_scaled_decimal_literals ... ok
+test sql_batch::tests::series_formatting_pads_to_5_and_expands_naturally ... ok
+test sql_batch::tests::sle_batch_preserves_distinct_posting_temporal_literals ... ok
+test sql_literal::tests::preserves_myanmar_unicode_and_formats_numerics_and_dates ... ok
+test sql_literal::tests::escapes_sql_injection_quotes_backslashes_nul_and_ctrl_z ... ok
+test valuation::tests::duplicate_items_in_same_voucher_mutate_state_sequentially ... ok
+test valuation::tests::fifo_exact_depletion_emits_zero_sentinel_and_zero_stock_value ... ok
+test valuation::tests::fifo_incoming_merges_same_rate_and_appends_different_rate ... ok
+test valuation::tests::fifo_live_erpnext_rounding_parity_example ... ok
+test sql_literal::tests::byte_run_escaping_matches_legacy_char_escaping_differentially ... ok
+test valuation::tests::fifo_multi_layer_consumption_and_queue_json ... ok
+test valuation::tests::fifo_negative_stock_fails_closed ... ok
+test valuation::tests::moving_average_incoming_and_outgoing ... ok
+
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/oracle_vectors_parity.rs (/target/release/build/khitmee-core/669a7b92c35378c7/out/oracle_vectors_parity-669a7b92c35378c7)
+
+running 4 tests
+test cross_language_python_payloads_sha256_fingerprints_match_byte_for_byte ... ok
+test property_test_gl_always_balanced_across_200_synthetic_baskets ... ok
+test golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustment_gl ... ok
+test golden_oracle_sale_vectors_match_erpnext_to_the_penny ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (/target/release/build/khitmee-edge/59bc036f435eedcd/out/khitmee_edge-59bc036f435eedcd)
+
+running 25 tests
+test auth::tests::extract_sid_from_cookies_and_percent_decode ... ok
+test oracle_admission::tests::admission_classifier_separates_report_and_stock_write_lanes ... ok
+test auth::tests::parses_frappe_session_expiry ... ok
+test auth::tests::hash_sid_matches_frappe_v16 ... ok
+test auth::tests::constant_time_csrf_comparison ... ok
+test oracle_admission::tests::savedocs_classifier_excludes_saves_and_non_stock_doctypes ... ok
+test oracle_admission::tests::savedocs_stock_submit_classifier_reads_form_and_json_bodies ... ok
+test oracle_admission::tests::lane_rejects_when_bounded_waiter_queue_is_full ... ok
+test router::tests::noncanonical_voucher_identifier_guard_triggers_only_on_outer_whitespace ... ok
+test router::tests::frappe_error_status_codes_match_contract ... ok
+test router::tests::frappe_page_size_mirrors_cint_semantics ... ok
+test router::tests::parses_both_json_and_form_encoded_submit_sale ... ok
+test router::tests::internal_voucher_parity_without_rollback_is_rejected ... ok
+test router::tests::scientific_notation_and_voucher_id_length_enforced ... ok
+test router_bench::direct_proxy_tcp_latency_receipt ... ignored, performance receipt; run explicitly
+test router_bench::parameter_parser_allocation_receipt ... ignored, performance receipt; run explicitly
+test router_bench::parameter_parser_semantics_receipt ... ignored, differential receipt; run explicitly
+test router::tests::urlencoded_params_preserve_lossy_and_duplicate_semantics ... ok
+test tests::mysql_connect_options_defaults_to_tcp_without_socket ... ok
+test router::tests::search_only_mode_exposes_only_get_search_items_without_db ... ok
+test router::tests::direct_proxy_and_fail_closed_fallback_forward_exact_request_to_oracle ... ok
+test router::tests::site_isolation_and_multipart_fail_closed ... ok
+test oracle_admission::tests::lane_rejects_queue_timeout_and_reuses_permit ... ok
+test router::tests::direct_savedocs_stock_writes_are_serialized_bounded_and_byte_exact ... ok
+test router::tests::python_report_fallbacks_are_serialized_bounded_and_byte_exact ... ok
+
+test result: ok. 22 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running unittests src/lib.rs (/target/release/build/khitmee-profit/5e3f704664e40d50/out/khitmee_profit-5e3f704664e40d50)
+
+running 34 tests
+test export::tests::oracle_queue_handoff_preserves_active_export ... ignored, requires isolated MariaDB
+test export::tests::export_csv_bytes_do_not_depend_on_report_tree_keys ... ok
+test invoice_detail::tests::sle_lookup_borrowed_key_benchmark ... ignored, performance evidence only
+test invoice_detail::tests::same_batch_ordering_tie_detection_is_content_based ... ok
+test invoice_detail::tests::borrowed_sle_index_selects_latest_and_resolves_without_key_copies ... ok
+test invoice_detail::tests::predecessor_values_resolve_through_borrowed_keys ... ok
+test invoice_detail::tests::detail_input_count_sql_counts_base_and_packed_rows_with_bounded_cap ... ok
+test invoice_detail::tests::zero_predecessor_uses_item_master_fallback_rate ... ok
+test scheduler::tests::hook_receipt_requires_exact_typed_envelope ... ok
+test invoice_detail::tests::unwritable_spool_directory_falls_back_before_querying ... ok
+test invoice_detail::tests::spooled_query_report_json_matches_materialized_envelope ... ok
+test scheduler::tests::due_lane_failure_preserves_later_success_and_first_error ... ok
+test sql_batch::tests::sql_in_list_matches_legacy_quote_concatenation ... ok
+test report_spool::tests::unfinished_spool_file_is_removed_on_drop ... ok
+test report_spool::tests::spool_output_is_byte_identical_to_envelope ... ok
+test sql_batch::tests::sql_quote_matches_legacy_escaping_across_utf8_and_control_boundaries ... ok
+test stock_balance::tests::scan_count_sql_mirrors_scan_predicate_order ... ok
+test stock_balance::tests::total_row_materializes_zero_sum_when_nonzero_cells_cancel ... ok
+test stock_balance::tests::total_row_sums_in_column_order ... ok
+test stock_balance::tests::union_key_count_sql_shape ... ok
+test stock_balance::tests::unsupported_truthy_filter_is_rejected ... ok
+test summary::tests::empty_fifo_boundary_queue_defers_to_last_valuation_fallback_chain ... ok
+test stock_balance::tests::reserved_stock_sql_binds_constant_placeholders ... ok
+test stock_balance::tests::currency_replicates_stock_balance_string_rounding ... ok
+test stock_balance::tests::resource_budget_exceeded_boundaries ... ok
+test summary::tests::fifo_stock_queue_rate_dilutes_unsatisfied_qty_like_erpnext ... ok
+test stock_balance::tests::falsey_unsupported_filter_is_ignored ... ok
+test summary::tests::grouped_report_wire_shape_matches_erpnext_key_order ... ok
+test summary::tests::fifo_lifo_stock_queue_rate_matches_bin_consumption_order ... ok
+test summary::tests::shop_group_sql_projects_only_buckets_visible_to_the_response ... ok
+test summary::tests::fifo_stock_queue_rate_rounds_near_zero_totals_like_erpnext ... ok
+test summary::tests::sql_grouped_fast_path_matches_reference_grouping_order_and_rounding ... ok
+test segment_store::tests::batched_child_amount_stream_round_trips_across_batch_boundary ... ok
+test invoice_detail::tests::spooled_query_report_serializes_25k_rows_with_bounded_rss ... ok
+
+test result: ok. 32 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/perf_export_replay.rs (/target/release/build/khitmee-profit/358de258525e946c/out/perf_export_replay-358de258525e946c)
+
+running 1 test
+test emit_cold_and_warm_csv_for_independent_comparison ... ignored, requires isolated khitmee-perf fixture, site config and fresh private output mount
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/profit_parity_tests.rs (/target/release/build/khitmee-profit/d52d46569f21d119/out/profit_parity_tests-d52d46569f21d119)
+
+running 32 tests
+test aggregate_stored_and_replay_rows_merges_clean_days_with_replayed_set_b ... ok
+test canonical_stored_first_seen_key_matches_rebuilder_format ... ok
+test batched_flags_case_insensitivity_and_fast_site_now_timezone_resolution ... ok
+test canonical_export_filters_hash_filenames_and_ids ... ok
+test canonical_filters_hash_matches_cpython_ascii_json_vector ... ok
+test clean_day_gate_passes_only_when_all_adr0001_invariants_hold ... ok
+test company_only_user_permission_and_fingerprint_determinism ... ok
+test collect_link_filters_extracts_all_active_link_doctypes ... ok
+test csv_formula_neutralization_and_rfc4180_escaping_byte_parity ... ok
+test direct_zero_alloc_csv_writer_matches_cells_writer_byte_for_byte ... ok
+test frappe_bankers_rounding_legacy_matches_python_edges ... ok
+test frappe_commercial_and_bankers_rounding_modes ... ok
+test invoice_page_validation_and_filter_fallback ... ok
+test large_mmk_totals_rounding_never_overflows_f64_mantissa ... ok
+test linked_return_fold_matches_erpnext_partial_and_full_returns ... ok
+test magnitude_cap_breach_triggers_cap_exceeded ... ok
+test nightly_reconcile_comparison_detects_qty_and_amount_drift ... ok
+test cold_db_csv_stream_and_warm_lz4_segment_stream_are_byte_for_byte_identical ... ok
+test sql_batch_escaping_neutralizes_injection_and_preserves_myanmar_unicode ... ok
+test needs_oracle_export_recovery_zero_write_boundaries ... ok
+test max_safe_abs_sum_and_rounding_ambiguity_match_python ... ok
+test negative_buying_amount_uses_erpnext_add_abs_formula ... ok
+test summary_filter_guard_rejects_extra_filter_keys_and_ignores_invoice_page ... ok
+test unrestricted_permission_fingerprint_matches_cpython_ascii_json_vector ... ok
+test warehouse_excludes_blank_but_monthly_includes_blank_and_unlinked_returns ... ok
+test mariadb_time_text_parsing_multi_batch_day_chunking_and_v4_segment_invalidation ... ok
+test ordered_child_amount_fold_matches_python_sequential_summation ... ok
+test streaming_csv_writer_bounded_memory_and_exact_total_row ... ok
+test segment_store_hit_instant_invalidation_and_corruption_safety ... ok
+test oracle_vector_gp_1d_invoice_detail_50_exact_columns_and_row_shape ... ok
+test oracle_vectors_gp_1d_and_30d_warehouse_and_monthly_exact_parity ... ok
+test oracle_vector_gp_1d_invoice_detail_product_bundle_indent2_exact_parity ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (/target/release/build/khitmee-proto/8563ffc3e1c7e306/out/khitmee_proto-8563ffc3e1c7e306)
+
+running 2 tests
+test auth::tests::item_group_or_applicable_for_triggers_restriction ... ok
+test auth::tests::administrator_never_restricted ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/target/release/build/khitmee-read/9d9568ed44cdd5e6/out/khitmee_read-9d9568ed44cdd5e6)
+
+running 46 tests
+test arena::tests::all_separator_chars_use_fallback_loop_with_parity ... ok
+test arena::tests::bloom_exact_barcode_prefix_duplicate_does_not_consume_prefix_limit ... ok
+test arena::tests::like_wildcards_percent_and_underscore_are_literal ... ok
+test arena::tests::bloom_prefix_tier_checks_later_fields_after_inner_substring_hit ... ok
+test arena::tests::dual_separator_unified_blob_matches_naive_loop_differential_corpus ... ok
+test arena::tests::myanmar_unicode_and_digits_search_matches ... ok
+test arena::tests::ranking_is_exact_barcode_then_prefix_then_substring ... ok
+test arena::tests::separator_in_term_has_no_blob_matches_when_unused ... ok
+test arena::tests::store_invalidation_clears_cached_snapshot ... ok
+test catalog_sync::tests::catalog_sync_response_wire_json_matches_contract ... ok
+test arena::tests::ranking_ties_preserve_name_asc_and_prefix_limit_cap ... ok
+test catalog_sync::tests::reset_triggers_on_midnight_stale_scope_or_permission_change ... ok
+test catalog_sync::tests::sync_token_escapes_non_ascii_like_python_ensure_ascii ... ok
+test catalog_sync::tests::sync_token_matches_python_sorted_compact_json_format ... ok
+test counter::tests::counter_context_sql_isolates_transfer_mode_and_batches_sales_mode ... ok
+test counter::tests::purchase_filter_parser_accepts_k6_specs_and_rejects_unsafe_ops ... ok
+test counter::tests::purchase_recovery_payloads_are_unwrapped_for_router_data_envelope ... ok
+test counter::tests::status_url_encodes_special_characters ... ok
+test customer_arena::tests::customer_arena_perf_probe ... ignored, deterministic local performance probe; run explicitly in release mode
+test counter::tests::receipt_money_rounding_matches_python_half_to_even_and_fraction_precision ... ok
+test folding::tests::ascii_fast_path_lowercases_and_preserves_wildcards ... ok
+test customer_arena::tests::customer_arena_materializes_unicode_prefix_chains_fallback_names_and_empty_fold_terms ... ok
+test folding::tests::kana_and_fullwidth_fold_correctly ... ok
+test folding::tests::escape_like_matches_python ... ok
+test folding::tests::latin_diacritics_and_casefold_match_python ... ok
+test folding::tests::myanmar_unicode_and_digits_fold_deterministically_and_idempotently ... ok
+test customer_arena::tests::customer_arena_stays_under_100_kib_for_500_customers ... ok
+test permissions::tests::direct_item_user_permission_filters_deterministically ... ok
+test preview::tests::erpnext_bankers_legacy_rounding_matches_contract ... ok
+test preview::tests::preview_fails_closed_on_taxes_or_non_sales_invoice ... ok
+test preview::tests::preview_recalculates_clean_set_a_rate_edit_and_empty_items ... ok
+test pricing::tests::combined_search_sql_escapes_literals_and_omits_watermark_when_redis_warm ... ok
+test pricing::tests::pick_price_prefers_customer_then_uom_precedence_then_blank_uom ... ok
+test sql_escape::tests::escapes_sql_injection_and_control_characters ... ok
+test sql_escape::tests::pushes_comma_separated_string_list ... ok
+test permissions::tests::item_group_or_is_restricted_fails_closed ... ok
+test folding::tests::unicode_fold_idempotence_corpus ... ok
+test tests::public_item_row_serializes_only_6_allowlisted_fields ... ok
+test customer_arena::tests::customer_arena_pagination_and_case_insensitive_search ... ok
+test sql_escape::tests::preserves_myanmar_and_unicode_verbatim ... ok
+test tests::search_ranking_cache_is_limit_keyed_snapshot_scoped_and_permission_safe ... ok
+test tests::ranked_selection_enforces_direct_item_user_permission_allowlist ... ok
+test customer_arena::tests::customer_arena_preserves_watermark_and_large_catalog_memory_budget ... ok
+test customer_arena::tests::customer_arena_matches_reference_across_ties_unicode_empty_terms_and_pagination ... ok
+test arena::tests::bloom_ranking_matches_naive_loop_across_generated_differential_corpus ... ok
+test arena::tests::memory_footprint_for_15k_and_20k_skus_stays_under_budget ... ok
+
+test result: ok. 45 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/oracle_vectors.rs (/target/release/build/khitmee-read/26cd493a0955c67b/out/oracle_vectors-26cd493a0955c67b)
+
+running 1 test
+test golden_oracle_search_vectors_match_ranking_and_6_field_wire_contract ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests khitmee_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests khitmee_profit
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests khitmee_proto
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests khitmee_read
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

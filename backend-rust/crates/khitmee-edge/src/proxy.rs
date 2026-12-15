@@ -5,10 +5,34 @@
 //! `X-K6-Request-Id`, `X-K6-Endpoint-Class`), and exact buffered body, streaming back the
 //! exact upstream status, headers (`Set-Cookie`, `Cache-Control`, etc.), and response body.
 
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
 use axum::body::Body;
 use axum::response::Response;
 use bytes::Bytes;
+use futures_core::Stream;
 use http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
+
+use crate::oracle_admission::OraclePermit;
+
+struct PermitGuardedOracleStream {
+    inner: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>>,
+    permit: Option<OraclePermit>,
+}
+
+impl Stream for PermitGuardedOracleStream {
+    type Item = Result<Bytes, reqwest::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.as_mut().get_mut();
+        let next = this.inner.as_mut().poll_next(cx);
+        if matches!(next, Poll::Ready(None) | Poll::Ready(Some(Err(_)))) {
+            this.permit = None;
+        }
+        next
+    }
+}
 
 fn is_hop_by_hop(name: &HeaderName) -> bool {
     matches!(
@@ -33,6 +57,7 @@ pub async fn forward_to_oracle(
     uri: &Uri,
     headers: &HeaderMap,
     body: Bytes,
+    response_permit: Option<OraclePermit>,
 ) -> Response {
     let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
     let mut target_url = String::with_capacity(oracle_base_url.len() + path_and_query.len());
@@ -72,7 +97,10 @@ pub async fn forward_to_oracle(
             resp_builder = resp_builder
                 .header("X-Khitmee-Handled-By", "oracle-proxy")
                 .header("X-Khitmee-Edge-Handler", "fallback");
-            let stream = upstream.bytes_stream();
+            let stream = PermitGuardedOracleStream {
+                inner: Box::pin(upstream.bytes_stream()),
+                permit: response_permit,
+            };
             resp_builder
                 .body(Body::from_stream(stream))
                 .unwrap_or_else(|_| {

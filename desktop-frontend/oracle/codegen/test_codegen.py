@@ -16,7 +16,7 @@ from generate import (
     style,
 )
 from preview import preview_source
-from score import composite_surface, coordinate_search, multi_start_coordinate_search
+from score import composite_surface, coordinate_search, multi_start_coordinate_search, preview_value
 from spec import HERE, STATES, THEMES, color, geometry, pixels, radius, read_json
 from structure_codegen import structure_components
 
@@ -90,7 +90,9 @@ class GenerationTests(unittest.TestCase):
         sample["children"][0]["tag"] = "label"
         specs = {theme: {"components": {"data": {"default": {"structure": sample}}}} for theme in THEMES}
         source, _, _ = structure_components(specs, ("data",), ())
-        self.assertIn('text: root.label != "" ? root.label : "Hello";', source)
+        self.assertIn("text: root.label;", source)
+        self.assertIn('visible: root.label != "";', source)
+        self.assertNotIn('"Hello";', source)
         self.assertIn('accessible-label: accessible-name != "" ? accessible-name : label;', source)
         self.assertIn("label: root.label;", source)
         self.assertIn("accessible-name: root.accessible-name;", source)
@@ -105,12 +107,86 @@ class GenerationTests(unittest.TestCase):
         source, assets, kinds = structure_components(specs, (), ("page-head",))
         self.assertEqual(kinds, ("page-head",))
         self.assertIn("HorizontalLayout {", source)
-        self.assertIn('text: "Hello";', source)
+        self.assertIn("text: root.text;", source)
         self.assertIn('kind == "page-head"', source)
         self.assertIn("root.dark ?", source)
         self.assertIn('@image-url("oracle-icons/icon-', source)
         self.assertEqual(len(assets), 1)
         self.assertIn("<svg", next(iter(assets.values())))
+
+    @staticmethod
+    def input_field_sample():
+        base = structural_sample()
+        base["rect"] = [0, 0, 420, 55]
+        base["children"] = [
+            {
+                "tag": "label", "className": "control-label", "rect": [0, 0, 97, 21],
+                "box": {**structural_box(), "border": [[0, "none", "#00000000"]] * 4},
+                "text": "Scan Barcode", "textRect": [0, 0, 97, 21], "icon": None, "children": [],
+            },
+            {
+                "tag": "div", "className": "control-input-wrapper", "rect": [0, 27, 420, 28],
+                "box": {**structural_box(), "border": [[0, "none", "#00000000"]] * 4},
+                "text": "", "textRect": None, "icon": None,
+                "children": [
+                    {
+                        "tag": "input", "className": "input-with-feedback form-control", "rect": [0, 27, 420, 28],
+                        "box": {**structural_box(), "border": [[0, "none", "#00000000"]] * 4},
+                        "text": "", "textRect": None, "icon": None, "children": [],
+                    },
+                ],
+            },
+        ]
+        return base
+
+    def test_structural_display_content_binds_public_text_property(self):
+        specs = {theme: {"components": {"read-only": {"default": {"structure": structural_sample()}}}}
+                 for theme in THEMES}
+        source, _, _ = structure_components(specs, ("read-only",), ())
+        self.assertIn("text: root.text;", source)
+        self.assertNotIn('text: "Hello";', source)
+
+    def test_structural_scoring_supplies_bound_node_text_for_multi_text_components(self):
+        specs = {theme: read_json(HERE / "specs" / f"{theme}.json") for theme in THEMES}
+        modal_specs = {theme: {"components": {"modal": specs[theme]["components"]["modal"]}} for theme in THEMES}
+        source, _, kinds = structure_components(modal_specs, (), ("modal",))
+        self.assertEqual(kinds, ("modal",))
+        modal_component = source[
+            source.index("export component DeskStructureModal"):source.index("export component DeskOracleStructure")
+        ]
+        self.assertEqual(modal_component.count("text: root.text;"), 1)
+        self.assertIn('text: "Reference dialog";', modal_component)
+        self.assertNotIn('text: "Desk preview";', modal_component)
+
+        modal_sample = specs["light"]["components"]["modal"]["default"]
+        modal_preview = {"text": "Desk preview\nReference dialog", "label": ""}
+        self.assertEqual(preview_value("modal", modal_preview, modal_sample), "Desk preview")
+        self.assertEqual(
+            preview_value("modal", modal_preview, {**modal_sample, "structure": None}),
+            "Desk preview\nReference dialog",
+        )
+
+        read_only_sample = specs["light"]["components"]["read-only"]["default"]
+        read_only_preview = {
+            "text": "Assigned By Full Name\nReference value\nassigned_by_full_name",
+            "label": "Assigned By Full Name",
+        }
+        self.assertEqual(preview_value("read-only", read_only_preview, read_only_sample), "Reference value")
+
+    def test_structural_input_shifts_up_when_caller_label_is_empty(self):
+        specs = {theme: {"components": {"data": {"default": {"structure": self.input_field_sample()}}}}
+                 for theme in THEMES}
+        source, _, _ = structure_components(specs, ("data",), ())
+        self.assertIn('root.label == "" ? 0px', source)
+        self.assertIn("text: root.label;", source)
+
+    def test_structural_children_scale_with_the_containing_surface(self):
+        specs = {theme: {"components": {"data": {"default": {"structure": self.input_field_sample()}}}}
+                 for theme in THEMES}
+        source, _, _ = structure_components(specs, ("data",), ())
+        self.assertIn("width: parent.width;", source)
+        self.assertIn("parent.width *", source)
+        self.assertNotIn("width: 420px;", source)
 
     def test_inventory_includes_every_theme_and_preview_component(self):
         source = preview_source()
@@ -159,6 +235,12 @@ class GenerationTests(unittest.TestCase):
         row = style(sample, tokens, "sidebar-item")
         self.assertEqual(chrome_state(row, "sidebar-item", "default", tokens, True)["fill"], "#00000000")
         self.assertEqual(chrome_state(row, "sidebar-item", "checked", tokens, False)["fill"], row["fill"])
+
+    def test_chrome_surface_can_suppress_sampled_decorations(self):
+        chrome = (GENERATED / "desk_chrome.slint").read_text(encoding="utf-8")
+        self.assertIn("in property <bool> show-decorations: true;", chrome)
+        self.assertIn('if root.show-decorations && root.kind == "alert-toast" && appearance.icon-count > 0:', chrome)
+        self.assertIn('if root.show-decorations && root.kind == "alert-toast" && appearance.icon-count > 1:', chrome)
 
 
 class SearchTests(unittest.TestCase):

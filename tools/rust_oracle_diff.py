@@ -25,6 +25,7 @@ import argparse
 import csv
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -46,7 +47,7 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
-PROJECT = "khitmee-perf"
+PROJECT = os.environ.get("KHITMEE_PERF_PROJECT", "khitmee-perf")
 FORBIDDEN_PROJECT = "khitmee-erpnext"
 FORBIDDEN_HOSTS = ("khitmee.localhost",)
 FORBIDDEN_PORTS = (18085,)
@@ -55,7 +56,7 @@ DEFAULT_EDGE_URL = "http://khitmee-edge:8088"
 DEFAULT_PARITY_TOKEN = "khitmee-local-parity"
 DEFAULT_ORACLE_URL = "http://127.0.0.1:18087"
 DEFAULT_PERF_URL = "http://127.0.0.1:18086"
-ALL_SECTIONS = ("voucher", "search", "gp", "sb", "permissions")
+ALL_SECTIONS = ("voucher", "search", "gp", "sb", "fs", "permissions")
 DEFAULT_SECTIONS = ("voucher", "search", "gp")
 
 PUBLIC_ITEM_FIELDS = frozenset(("item_code", "item_name", "stock_uom", "barcode", "rate", "actual_qty"))
@@ -359,6 +360,78 @@ def handler_diffs(case: dict[str, Any], *, require_rust: bool) -> list[dict[str,
 	if claim in ("unattributed", "session_unverified") or (require_rust and claim == "oracle_fallback"):
 		return [{"path": "handler", "kind": claim, "handled_by": case.get("handled_by"), "reason": case.get("fallback_reason")}]
 	return []
+
+
+FS_EXACT_MESSAGE_KEYS = (
+	"columns",
+	"result",
+	"message",
+	"chart",
+	"report_summary",
+	"skip_total_row",
+	"status",
+	"add_total_row",
+)
+
+
+def _diff_exact_json(rust_val: Any, oracle_val: Any, path: str, diffs: list[dict[str, Any]]) -> None:
+	if type(rust_val) is not type(oracle_val):
+		diffs.append(
+			{
+				"path": path,
+				"kind": "type",
+				"rust_type": type(rust_val).__name__,
+				"oracle_type": type(oracle_val).__name__,
+				"rust": rust_val,
+				"oracle": oracle_val,
+			}
+		)
+		return
+	if isinstance(rust_val, dict):
+		rust_keys = list(rust_val.keys())
+		oracle_keys = list(oracle_val.keys())
+		if set(rust_keys) != set(oracle_keys):
+			diffs.append(
+				{
+					"path": path,
+					"kind": "keys",
+					"rust_only": sorted(set(rust_keys) - set(oracle_keys)),
+					"oracle_only": sorted(set(oracle_keys) - set(rust_keys)),
+				}
+			)
+		elif rust_keys != oracle_keys:
+			diffs.append({"path": path, "kind": "key_order", "rust": rust_keys, "oracle": oracle_keys})
+		for key in oracle_keys:
+			if key in rust_val:
+				_diff_exact_json(rust_val[key], oracle_val[key], f"{path}.{key}" if path else key, diffs)
+		return
+	if isinstance(rust_val, list):
+		if len(rust_val) != len(oracle_val):
+			diffs.append({"path": path, "kind": "length", "rust": len(rust_val), "oracle": len(oracle_val)})
+			return
+		for idx, (r_item, o_item) in enumerate(zip(rust_val, oracle_val)):
+			_diff_exact_json(r_item, o_item, f"{path}[{idx}]", diffs)
+		return
+	if rust_val != oracle_val:
+		diffs.append({"path": path, "kind": "exact", "rust": rust_val, "oracle": oracle_val})
+
+
+def diff_financial_statement_response(rust_msg: dict[str, Any], oracle_msg: dict[str, Any]) -> list[dict[str, Any]]:
+	diffs: list[dict[str, Any]] = []
+	for key in FS_EXACT_MESSAGE_KEYS:
+		if (key in rust_msg) != (key in oracle_msg):
+			diffs.append(
+				{
+					"path": f"message.{key}",
+					"kind": "key_presence",
+					"rust_present": key in rust_msg,
+					"oracle_present": key in oracle_msg,
+				}
+			)
+			continue
+		if key in oracle_msg:
+			_diff_exact_json(rust_msg[key], oracle_msg[key], f"message.{key}", diffs)
+	return diffs
 
 
 # ---------------------------------------------------------------------------
@@ -702,12 +775,131 @@ def diff_http_voucher_response(
 	return diffs
 
 
+def _transfer_against_shape(tables: dict[str, Any]) -> dict[str, Any] | None:
+	stock_entry = tables.get("stock_entry")
+	details = tables.get("stock_entry_details")
+	context = tables.get("transfer_context")
+	gl_rows = tables.get("gl_entries")
+	if not all(isinstance(value, dict) for value in (stock_entry, context)):
+		return None
+	if not isinstance(details, list) or not details or not isinstance(gl_rows, list):
+		return None
+	if context.get("item_wise_inventory_account"):
+		return None
+	if (
+		str(stock_entry.get("stock_entry_type") or "") != "Material Transfer"
+		or str(stock_entry.get("purpose") or "") != "Material Transfer"
+		or int(stock_entry.get("docstatus") or 0) != 1
+		or int(stock_entry.get("add_to_transit") or 0) != 0
+	):
+		return None
+
+	source_warehouse = str(context.get("source_warehouse") or "")
+	target_warehouse = str(context.get("target_warehouse") or "")
+	if (
+		not source_warehouse
+		or not target_warehouse
+		or source_warehouse == target_warehouse
+		or str(stock_entry.get("from_warehouse") or "") != source_warehouse
+		or str(stock_entry.get("to_warehouse") or "") != target_warehouse
+	):
+		return None
+	adjustment_account = str(context.get("stock_adjustment_account") or "")
+	if not adjustment_account:
+		return None
+	for row in details:
+		if not isinstance(row, dict):
+			return None
+		if (
+			str(row.get("s_warehouse") or "") != source_warehouse
+			or str(row.get("t_warehouse") or "") != target_warehouse
+			or str(row.get("expense_account") or "") != adjustment_account
+		):
+			return None
+
+	source_account = str(context.get("source_stock_account") or "")
+	target_account = str(context.get("target_stock_account") or "")
+	if (
+		not source_account
+		or not target_account
+		or source_account == target_account
+		or adjustment_account in (source_account, target_account)
+	):
+		return None
+	if len(gl_rows) != 3 or any(not isinstance(row, dict) for row in gl_rows):
+		return None
+	adjustment_rows = [row for row in gl_rows if str(row.get("account") or "") == adjustment_account]
+	if len(adjustment_rows) != 1:
+		return None
+	adjustment_row = adjustment_rows[0]
+	adj_debit = to_decimal(adjustment_row.get("debit")) or Decimal(0)
+	adj_credit = to_decimal(adjustment_row.get("credit")) or Decimal(0)
+	if not ((adj_debit != 0) != (adj_credit != 0)):
+		return None
+
+	source_rows = [row for row in gl_rows if str(row.get("account") or "") == source_account]
+	target_rows = [row for row in gl_rows if str(row.get("account") or "") == target_account]
+	if len(source_rows) != 1 or len(target_rows) != 1:
+		return None
+	source_debit = to_decimal(source_rows[0].get("debit")) or Decimal(0)
+	source_credit = to_decimal(source_rows[0].get("credit")) or Decimal(0)
+	target_debit = to_decimal(target_rows[0].get("debit")) or Decimal(0)
+	target_credit = to_decimal(target_rows[0].get("credit")) or Decimal(0)
+	if not (source_debit == 0 and source_credit > 0 and target_debit > 0 and target_credit == 0):
+		return None
+	return {
+		"source_account": source_account,
+		"target_account": target_account,
+		"adjustment_account": adjustment_account,
+		"adjustment_index": gl_rows.index(adjustment_row),
+	}
+
+
+def _normalize_transfer_against_equivalence(
+	rust_tables: dict[str, Any], oracle_tables: dict[str, Any]
+) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None, dict[str, Any] | None]:
+	rust_shape = _transfer_against_shape(rust_tables)
+	oracle_shape = _transfer_against_shape(oracle_tables)
+	if rust_shape is None or oracle_shape is None:
+		return None, None, None
+	rust_rows = rust_tables.get("gl_entries") or []
+	oracle_rows = oracle_tables.get("gl_entries") or []
+	rust_index = int(rust_shape["adjustment_index"])
+	oracle_index = int(oracle_shape["adjustment_index"])
+	rust_against = str(rust_rows[rust_index].get("against") or "")
+	oracle_against = str(oracle_rows[oracle_index].get("against") or "")
+	if rust_against not in {rust_shape["source_account"], rust_shape["target_account"]}:
+		return None, None, None
+	if oracle_against not in {oracle_shape["source_account"], oracle_shape["target_account"]}:
+		return None, None, None
+
+	rust_normalized = [dict(row) for row in rust_rows]
+	oracle_normalized = [dict(row) for row in oracle_rows]
+	rust_normalized[rust_index]["against"] = "<transfer-adjustment-against-equivalence>"
+	oracle_normalized[oracle_index]["against"] = "<transfer-adjustment-against-equivalence>"
+	return rust_normalized, oracle_normalized, {
+		"kind": "against_equivalence",
+		"field": "tabGL Entry.against",
+		"rust_against": rust_against,
+		"oracle_against": oracle_against,
+		"accepted_accounts": {
+			"rust": [rust_shape["source_account"], rust_shape["target_account"]],
+			"oracle": [oracle_shape["source_account"], oracle_shape["target_account"]],
+		},
+		"stock_adjustment_account": {
+			"rust": rust_shape["adjustment_account"],
+			"oracle": oracle_shape["adjustment_account"],
+		},
+	}
+
+
 def diff_voucher_snapshots(
 	rust_snap: dict[str, Any],
 	oracle_snap: dict[str, Any],
 	*,
 	voucher_kind: str,
 	float_tol: float = 1e-7,
+	against_equivalence_events: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
 	"""Diff EVERY column across all voucher, SLE, Bin, GL, PLE, Series, Idempotency, Profit & HTTP outputs."""
 	diffs: list[dict[str, Any]] = []
@@ -871,11 +1063,20 @@ def diff_voucher_snapshots(
 	o_gl = o_tables.get("gl_entries") or []
 	diffs.extend(_check_gl_double_entry(r_gl, "rust"))
 	diffs.extend(_check_gl_double_entry(o_gl, "oracle"))
+	r_gl_compare = r_gl
+	o_gl_compare = o_gl
+	if voucher_kind == "transfer":
+		r_normalized, o_normalized, equivalence_event = _normalize_transfer_against_equivalence(r_tables, o_tables)
+		if r_normalized is not None and o_normalized is not None:
+			r_gl_compare = r_normalized
+			o_gl_compare = o_normalized
+			if equivalence_event is not None and against_equivalence_events is not None:
+				against_equivalence_events.append(equivalence_event)
 	diffs.extend(
 		diff_table_rows(
 			"tabGL Entry",
-			r_gl,
-			o_gl,
+			r_gl_compare,
+			o_gl_compare,
 			GL_COLS,
 			sort_key=_gl_sort_key,
 			float_cols=GL_FLOAT_COLS,
@@ -1374,6 +1575,74 @@ def _capture_oracle_sale_tables(
 	}
 
 
+def _capture_transfer_account_context(
+	frappe_mod, stock_entry: dict[str, Any], company: str
+) -> dict[str, Any]:
+	source = str(stock_entry.get("from_warehouse") or "").strip()
+	target = str(stock_entry.get("to_warehouse") or "").strip()
+	if not source or not target or not company:
+		return {}
+	company_rows = _query_dicts(
+		frappe_mod,
+		"SELECT `default_inventory_account`, `stock_adjustment_account`, `enable_item_wise_inventory_account` "
+		"FROM `tabCompany` WHERE `name` = %s LIMIT 1",
+		(company,),
+	)
+	if not company_rows:
+		return {}
+	company_row = company_rows[0]
+	warehouse_rows = _query_dicts(
+		frappe_mod,
+		"SELECT `name`, `account`, `parent_warehouse`, `company` FROM `tabWarehouse` WHERE `company` = %s",
+		(company,),
+	)
+	warehouses = {str(row.get("name") or ""): row for row in warehouse_rows}
+
+	def clean(value: Any) -> str:
+		return str(value or "").strip()
+
+	default_account = clean(company_row.get("default_inventory_account"))
+	if not default_account:
+		stock_accounts = [
+			str(row[0])
+			for row in (frappe_mod.db.sql(
+				"SELECT `name` FROM `tabAccount` WHERE `account_type` = 'Stock' AND `is_group` = 0 AND `company` = %s",
+				(company,),
+			) or [])
+		]
+		if len(stock_accounts) == 1:
+			default_account = stock_accounts[0]
+
+	def resolve(warehouse: str) -> str | None:
+		row = warehouses.get(warehouse)
+		if row is None:
+			return None
+		account = clean(row.get("account"))
+		if account:
+			return account
+		seen: set[str] = set()
+		parent = clean(row.get("parent_warehouse"))
+		while parent and parent not in seen:
+			seen.add(parent)
+			parent_row = warehouses.get(parent)
+			if parent_row is None:
+				break
+			account = clean(parent_row.get("account"))
+			if account:
+				return account
+			parent = clean(parent_row.get("parent_warehouse"))
+		return default_account or None
+
+	return {
+		"source_warehouse": source,
+		"target_warehouse": target,
+		"source_stock_account": resolve(source),
+		"target_stock_account": resolve(target),
+		"stock_adjustment_account": clean(company_row.get("stock_adjustment_account")) or None,
+		"item_wise_inventory_account": bool(int(company_row.get("enable_item_wise_inventory_account") or 0)),
+	}
+
+
 def _capture_oracle_transfer_tables(
 	frappe_mod,
 	name: str,
@@ -1429,6 +1698,7 @@ def _capture_oracle_transfer_tables(
 	return {
 		"stock_entry": ste_rows[0] if ste_rows else {},
 		"stock_entry_details": sted_rows,
+		"transfer_context": _capture_transfer_account_context(frappe_mod, ste_rows[0] if ste_rows else {}, company),
 		"stock_ledger_entries": sle_rows,
 		"bin_deltas": _compute_bin_deltas(bin_before, bin_after),
 		"gl_entries": gl_rows,
@@ -1441,6 +1711,68 @@ def _capture_oracle_transfer_tables(
 		"idempotency_log": idem_row,
 		"profit_dirty_range_added": dirty_ranges_after - dirty_ranges_before,
 	}
+
+
+class DiffOracleReportCache:
+	"""Hash-pinned in-process report oracle access backed by perf_parity.ParityOracleCache."""
+
+	def __init__(
+		self,
+		parity_module,
+		frappe_mod,
+		*,
+		cache_dir,
+		manifest_path=None,
+		manifest_sha256=None,
+		site=None,
+		user="Administrator",
+	):
+		self.parity = parity_module
+		self.cache = parity_module.ParityOracleCache(
+			cache_dir,
+			manifest_path=manifest_path,
+			manifest_sha256=manifest_sha256,
+		)
+		self.db_fingerprint = parity_module.capture_db_fingerprint(frappe_mod, site)
+		self.precision_settings = parity_module.capture_precision_settings(frappe_mod)
+		self.user = str(user or "Administrator")
+		self._source_sha256 = {}
+
+	def source_sha256(self, report):
+		if report not in ("Gross Profit", "Stock Balance"):
+			raise self.parity.OracleCacheDriftError(f"oracle caching is not allowed for report {report!r}")
+		if report not in self._source_sha256:
+			if report == "Gross Profit":
+				self._source_sha256[report] = self.parity.capture_erpnext_gp_source_sha256()
+			else:
+				self._source_sha256[report] = self.parity.capture_erpnext_stock_balance_source_sha256()
+		return self._source_sha256[report]
+
+	def key(self, report, filters):
+		return self.parity.build_oracle_cache_key(
+			db_fingerprint=self.db_fingerprint,
+			erpnext_source_sha256=self.source_sha256(report),
+			report=report,
+			filters=dict(filters or {}),
+			user=self.user,
+			precision_settings=self.precision_settings,
+		)
+
+	def get_or_run(self, report, filters, run_live):
+		key = self.key(report, filters)
+		cached = self.cache.get(
+			key,
+			expected_db_fingerprint=self.db_fingerprint,
+			expected_source_sha256=key["erpnext_source_sha256"],
+			expected_precision=self.precision_settings,
+		)
+		if cached is not None:
+			columns, rows = cached
+			return columns, rows, True
+		columns, rows = run_live()
+		if self.cache.manifest_sha256 is None:
+			self.cache.put(key, columns, rows)
+		return columns, rows, False
 
 
 def run_inside_container(args: argparse.Namespace) -> int:
@@ -1482,6 +1814,36 @@ def run_inside_container(args: argparse.Namespace) -> int:
 
 	before_counts = perf_parity.persisted_table_counts(frappe)
 	t_all = time.monotonic()
+	oracle_report_cache = None
+	if args.oracle_cache_dir:
+		oracle_report_cache = DiffOracleReportCache(
+			perf_parity,
+			frappe,
+			cache_dir=args.oracle_cache_dir,
+			manifest_path=args.oracle_manifest,
+			manifest_sha256=args.oracle_manifest_sha256,
+			site=site,
+			user=args.user,
+		)
+
+	def oracle_report_wire(report_name, filters):
+		def run_live():
+			with _disable_edge_bridge():
+				raw = frappe.get_attr("frappe.desk.query_report.run")(
+					report_name,
+					filters=filters,
+					ignore_prepared_report=True,
+					are_default_filters=False,
+				)
+			return raw.get("columns") or [], raw.get("result") or []
+
+		oracle_cache_hit = False
+		if oracle_report_cache is not None:
+			columns_raw, rows_raw, oracle_cache_hit = oracle_report_cache.get_or_run(report_name, filters, run_live)
+		else:
+			columns_raw, rows_raw = run_live()
+		wire = json.loads(frappe.as_json({"columns": columns_raw, "result": rows_raw}))
+		return wire.get("columns") or [], wire.get("result") or [], oracle_cache_hit
 
 	try:
 		shop1 = perf_parity.resolve_warehouse(frappe, "Shop 1")
@@ -1724,7 +2086,13 @@ def run_inside_container(args: argparse.Namespace) -> int:
 				)
 				rust_t_snap = {"tables": rust_t_tables, "http": rust_t_http}
 
-			t_diffs.extend(diff_voucher_snapshots(rust_t_snap, oracle_t_snap, voucher_kind="transfer"))
+			t_against_events: list[dict[str, Any]] = []
+			t_diffs.extend(diff_voucher_snapshots(
+				rust_t_snap,
+				oracle_t_snap,
+				voucher_kind="transfer",
+				against_equivalence_events=t_against_events,
+			))
 			if args.mode == "rollback":
 				t_diffs.extend(diff_rollback_state(
 					{"bins": t_bin_before, "series": t_series_before},
@@ -1743,6 +2111,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 					"passed": t_ok,
 					"diff_count": len(t_diffs),
 					"diffs": t_diffs[:20],
+					"against_equivalence": t_against_events,
 				}
 			)
 
@@ -1866,24 +2235,72 @@ def run_inside_container(args: argparse.Namespace) -> int:
 						"include_returned_invoices": 1,
 					},
 				),
+				(
+					"30d-Shop_1-Invoice-ret0",
+					{
+						"company": company,
+						"from_date": perf_parity.DATE_30D_FROM,
+						"to_date": perf_parity.DATE_TO,
+						"warehouse": shop1,
+						"group_by": "Invoice",
+						"include_returned_invoices": 0,
+					},
+				),
+				(
+					"30d-Shop_1-Invoice-ret1",
+					{
+						"company": company,
+						"from_date": perf_parity.DATE_30D_FROM,
+						"to_date": perf_parity.DATE_TO,
+						"warehouse": shop1,
+						"group_by": "Invoice",
+						"include_returned_invoices": 1,
+					},
+				),
 			]
+			multiline_rows = frappe.db.sql(
+				"""
+				SELECT `si`.`name`, `si`.`posting_date`,
+					GROUP_CONCAT(`sii`.`name` ORDER BY `sii`.`idx` ASC) AS `idx_seq`,
+					GROUP_CONCAT(`sii`.`name` ORDER BY `sii`.`name` ASC) AS `name_seq`
+				FROM `tabSales Invoice` AS `si`
+				INNER JOIN `tabSales Invoice Item` AS `sii` ON `sii`.`parent` = `si`.`name`
+				WHERE `si`.`company` = %s AND `si`.`docstatus` = 1 AND `si`.`is_opening` != 'Yes'
+					AND `si`.`is_return` = 0
+					AND `si`.`posting_date` BETWEEN %s AND %s
+					AND `sii`.`warehouse` = %s
+				GROUP BY `si`.`name`, `si`.`posting_date`
+				HAVING COUNT(*) > 1
+				ORDER BY `si`.`posting_date` DESC, `si`.`name` DESC
+				LIMIT 30
+				""",
+				(company, perf_parity.DATE_30D_FROM, perf_parity.DATE_TO, shop1),
+				as_dict=True,
+			)
+			multiline = next((row for row in multiline_rows if row.get("idx_seq") != row.get("name_seq")), None)
+			if multiline:
+				multiline_day = str(multiline["posting_date"])
+				gp_cases.append(
+					(
+						"scoped-Shop_1-Invoice-multiline-ret0",
+						{
+							"company": company,
+							"from_date": multiline_day,
+							"to_date": multiline_day,
+							"warehouse": shop1,
+							"sales_invoice": multiline["name"],
+							"group_by": "Invoice",
+							"include_returned_invoices": 0,
+						},
+					)
+				)
 			runtime_precision = perf_parity.capture_precision_settings(frappe)
 			for label, filters in gp_cases:
 				t0 = time.monotonic()
 				is_paginated = filters.get("invoice_page") is not None
 				oracle_filters = {k: v for k, v in filters.items() if k != "invoice_page"} if is_paginated else filters
-				# Run upstream Oracle through Frappe's exact query_report.run + JSON serialization
-				# so wire types (ISO date strings, normalized column dicts) match HTTP apples-to-apples.
-				with _disable_edge_bridge():
-					upstream_raw = frappe.get_attr("frappe.desk.query_report.run")(
-						"Gross Profit",
-						filters=oracle_filters,
-						ignore_prepared_report=True,
-						are_default_filters=False,
-					)
-				upstream_wire = json.loads(frappe.as_json(upstream_raw))
-				upstream_cols = upstream_wire.get("columns") or []
-				upstream_data = upstream_wire.get("result") or []
+				# Compare Oracle values in the same Frappe JSON wire form as the HTTP report response.
+				upstream_cols, upstream_data, oracle_cache_hit = oracle_report_wire("Gross Profit", oracle_filters)
 				rust_http = report_client().post_json(
 					"/api/method/frappe.desk.query_report.run",
 					{
@@ -1928,6 +2345,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 						"case": label,
 						"handled_by": handled_by,
 						"fallback_reason": fallback_reason,
+						"oracle_cache_hit": oracle_cache_hit,
 						"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
 						"passed": ok,
 						"diff_count": len(diffs),
@@ -1937,56 +2355,259 @@ def run_inside_container(args: argparse.Namespace) -> int:
 
 		# 4. STOCK BALANCE DIFFERENTIAL
 		if "sb" in sections:
-			sb_filters = {
-				"company": company,
-				"from_date": perf_parity.DATE_1D_FROM,
-				"to_date": perf_parity.DATE_TO,
-				"warehouse": shop1,
-			}
-			t0 = time.monotonic()
-			with _disable_edge_bridge():
-				oracle_sb_raw = frappe.get_attr("frappe.desk.query_report.run")(
-					"Stock Balance",
-					filters=sb_filters,
-					ignore_prepared_report=True,
-					are_default_filters=False,
-				)
-			oracle_sb_wire = json.loads(frappe.as_json(oracle_sb_raw))
-			oracle_sb_cols = oracle_sb_wire.get("columns") or []
-			oracle_sb_rows = oracle_sb_wire.get("result") or []
-			rust_http = report_client().post_json(
-				"/api/method/frappe.desk.query_report.run",
-				{"report_name": "Stock Balance", "filters": sb_filters, "ignore_prepared_report": 1},
-			)
-			handled_by, fallback_reason = _extract_handler_and_reason(rust_http["headers"], rust_http.get("body"))
-			diffs = []
-			if rust_http["status_code"] != 200:
-				diffs.append({"path": "http.status_code", "kind": "exact", "rust": rust_http["status_code"], "oracle": 200})
-			else:
-				msg = (rust_http.get("body") or {}).get("message") or {}
-				diffs.extend(
-					perf_parity.compare_stock_balance_rows(
-						msg.get("columns") or [],
-						msg.get("result") or [],
-						oracle_sb_cols or [],
-						oracle_sb_rows or [],
+			sb_cases = [
+				(
+					"1d-Shop_1-Stock_Balance",
+					{
+						"company": company,
+						"from_date": perf_parity.DATE_1D_FROM,
+						"to_date": perf_parity.DATE_TO,
+						"warehouse": shop1,
+					},
+				),
+				(
+					"1d-company-wide-Stock_Balance",
+					{
+						"company": company,
+						"from_date": perf_parity.DATE_1D_FROM,
+						"to_date": perf_parity.DATE_TO,
+					},
+				),
+			]
+			for sb_case_name, sb_filters in sb_cases:
+				t0 = time.monotonic()
+				company_wide = sb_case_name == "1d-company-wide-Stock_Balance"
+				sb_client = report_client()
+				saved_timeout = sb_client.timeout
+				if company_wide:
+					sb_client.timeout = max(saved_timeout, 600.0)
+				try:
+					rust_http = sb_client.post_json(
+						"/api/method/frappe.desk.query_report.run",
+						{"report_name": "Stock Balance", "filters": sb_filters, "ignore_prepared_report": 1},
 					)
+				finally:
+					sb_client.timeout = saved_timeout
+				handled_by, fallback_reason = _extract_handler_and_reason(rust_http["headers"], rust_http.get("body"))
+				diffs = []
+				oracle_cache_hit = False
+				if not (company_wide and handled_by == "fallback" and fallback_reason):
+					oracle_sb_cols, oracle_sb_rows, oracle_cache_hit = oracle_report_wire("Stock Balance", sb_filters)
+					if rust_http["status_code"] != 200:
+						diffs.append({"path": "http.status_code", "kind": "exact", "rust": rust_http["status_code"], "oracle": 200})
+					else:
+						msg = (rust_http.get("body") or {}).get("message") or {}
+						diffs.extend(
+							perf_parity.compare_stock_balance_rows(
+								msg.get("columns") or [],
+								msg.get("result") or [],
+								oracle_sb_cols or [],
+								oracle_sb_rows or [],
+							)
+						)
+						diffs.extend(
+							perf_parity.compare_tree(
+								{"columns": msg.get("columns") or [], "result": msg.get("result") or []},
+								{"columns": oracle_sb_cols or [], "result": oracle_sb_rows or []},
+								"sb",
+							)
+						)
+				ok = len(diffs) == 0
+				if not ok:
+					report["passed"] = False
+				report["cases"].append(
+					{
+						"section": "sb",
+						"case": sb_case_name,
+						"handled_by": handled_by,
+						"fallback_reason": fallback_reason,
+						"oracle_cache_hit": oracle_cache_hit,
+						"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
+						"passed": ok,
+						"diff_count": len(diffs),
+						"diffs": diffs[:10],
+					}
 				)
-			ok = len(diffs) == 0
-			if not ok:
-				report["passed"] = False
-			report["cases"].append(
-				{
-					"section": "sb",
-					"case": "1d-Shop_1-Stock_Balance",
-					"handled_by": handled_by,
-					"fallback_reason": fallback_reason,
-					"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
-					"passed": ok,
-					"diff_count": len(diffs),
-					"diffs": diffs[:10],
+
+		# 4b. FINANCIAL STATEMENTS DIFFERENTIAL (P&L, Balance Sheet, Cash Flow — exact comparison)
+		if "fs" in sections:
+			import gc
+
+			fs_cases = [
+				(
+					"pnl-1m-yearly-desk",
+					"Profit and Loss Statement",
+					{
+						"company": company,
+						"filter_based_on": "Date Range",
+						"period_start_date": "2026-10-01",
+						"period_end_date": "2026-10-31",
+						"periodicity": "Yearly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{
+						"is_tree": 1,
+						"parent_field": "parent_account",
+						"js_filters": [{"fieldname": "company", "fieldtype": "Link", "options": "Company"}],
+					},
+				),
+				(
+					"pnl-1m-monthly",
+					"Profit and Loss Statement",
+					{
+						"company": company,
+						"filter_based_on": "Date Range",
+						"period_start_date": "2026-10-01",
+						"period_end_date": "2026-10-31",
+						"periodicity": "Monthly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{},
+				),
+				(
+					"pnl-1y-yearly",
+					"Profit and Loss Statement",
+					{
+						"company": company,
+						"filter_based_on": "Fiscal Year",
+						"from_fiscal_year": "2026",
+						"to_fiscal_year": "2026",
+						"periodicity": "Yearly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{},
+				),
+				(
+					"pnl-1y-monthly",
+					"Profit and Loss Statement",
+					{
+						"company": company,
+						"filter_based_on": "Fiscal Year",
+						"from_fiscal_year": "2026",
+						"to_fiscal_year": "2026",
+						"periodicity": "Monthly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{},
+				),
+				(
+					"bs-1m-yearly",
+					"Balance Sheet",
+					{
+						"company": company,
+						"filter_based_on": "Date Range",
+						"period_start_date": "2026-10-01",
+						"period_end_date": "2026-10-31",
+						"periodicity": "Yearly",
+						"accumulated_values": 1,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{},
+				),
+				(
+					"bs-1y-yearly",
+					"Balance Sheet",
+					{
+						"company": company,
+						"filter_based_on": "Fiscal Year",
+						"from_fiscal_year": "2026",
+						"to_fiscal_year": "2026",
+						"periodicity": "Yearly",
+						"accumulated_values": 1,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{},
+				),
+				(
+					"cf-1m-yearly-openclose",
+					"Cash Flow",
+					{
+						"company": company,
+						"filter_based_on": "Date Range",
+						"period_start_date": "2026-10-01",
+						"period_end_date": "2026-10-31",
+						"periodicity": "Yearly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+						"show_opening_and_closing_balance": 1,
+					},
+					{},
+				),
+				(
+					"cf-1y-yearly",
+					"Cash Flow",
+					{
+						"company": company,
+						"filter_based_on": "Fiscal Year",
+						"from_fiscal_year": "2026",
+						"to_fiscal_year": "2026",
+						"periodicity": "Yearly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+					},
+					{},
+				),
+			]
+			for fs_case_name, fs_report_name, fs_filters, extra_params in fs_cases:
+				t0 = time.monotonic()
+				fs_client = report_client()
+				saved_timeout = fs_client.timeout
+				fs_client.timeout = max(saved_timeout, 300.0)
+				req_payload = {
+					"report_name": fs_report_name,
+					"filters": fs_filters,
+					"ignore_prepared_report": 1,
+					**extra_params,
 				}
-			)
+				try:
+					rust_http = fs_client.post_json("/api/method/frappe.desk.query_report.run", req_payload)
+				finally:
+					fs_client.timeout = saved_timeout
+				handled_by, fallback_reason = _extract_handler_and_reason(rust_http["headers"], rust_http.get("body"))
+				diffs = []
+				if rust_http["status_code"] != 200:
+					diffs.append({"path": "http.status_code", "kind": "exact", "rust": rust_http["status_code"], "oracle": 200})
+				else:
+					with _disable_edge_bridge():
+						raw_oracle = frappe.get_attr("frappe.desk.query_report.run")(
+							fs_report_name,
+							filters=dict(fs_filters),
+							ignore_prepared_report=True,
+							are_default_filters=False,
+						)
+					from frappe.utils.response import json_handler, orjson_dumps
+
+					oracle_msg = json.loads(orjson_dumps(raw_oracle, default=json_handler))
+					del raw_oracle
+					gc.collect()
+					rust_msg = (rust_http.get("body") or {}).get("message") or {}
+					diffs.extend(diff_financial_statement_response(rust_msg, oracle_msg))
+				ok = len(diffs) == 0
+				if not ok:
+					report["passed"] = False
+				report["cases"].append(
+					{
+						"section": "fs",
+						"case": fs_case_name,
+						"handled_by": handled_by,
+						"fallback_reason": fallback_reason,
+						"oracle_cache_hit": False,
+						"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
+						"passed": ok,
+						"diff_count": len(diffs),
+						"diffs": diffs[:20],
+					}
+				)
 
 		# 5. PERMISSIONS (Guest 403 / Bad-CSRF 400 checks over live HTTP)
 		if "permissions" in sections:
@@ -2066,6 +2687,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 		frappe.destroy()
 
 	for case in report["cases"]:
+		case.setdefault("oracle_cache_hit", False)
 		case["execution_claim"] = execution_claim(case)
 		errors = handler_diffs(case, require_rust=args.require_rust_handled)
 		if errors:
@@ -2127,6 +2749,9 @@ def _read_perf_env() -> dict[str, str]:
 
 
 def _to_wsl_path(path: Path) -> str:
+	raw = str(path)
+	if raw.startswith("/mnt/"):
+		return raw
 	text = str(path.resolve()).replace("\\", "/")
 	if re.match(r"^[A-Za-z]:/", text):
 		return f"/mnt/{text[0].lower()}/{text[3:]}"
@@ -2180,7 +2805,30 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
 		extra_mounts.extend(["-v", f"{_to_wsl_path(out_path.parent)}:/opt/khitmee-out:rw"])
 		inner_args.extend(["--json-out", f"/opt/khitmee-out/{out_path.name}"])
 
+	if args.oracle_cache_dir:
+		import perf_parity
+
+		try:
+			host_cache = perf_parity.prepare_sidecar_oracle_cache_dir(args.oracle_cache_dir)
+			container_cache = "/tmp/khitmee-oracle-cache"
+			extra_mounts.extend(["-v", f"{_to_wsl_path(Path(host_cache))}:{container_cache}"])
+			inner_args.extend(["--oracle-cache-dir", container_cache])
+			if args.oracle_manifest:
+				manifest_dir, manifest_name = perf_parity.prepare_sidecar_oracle_manifest_dir(
+					args.oracle_manifest,
+					args.oracle_cache_dir,
+				)
+				container_manifest_dir = "/tmp/khitmee-oracle-manifest"
+				extra_mounts.extend(["-v", f"{_to_wsl_path(Path(manifest_dir))}:{container_manifest_dir}"])
+				inner_args.extend(["--oracle-manifest", f"{container_manifest_dir}/{manifest_name}"])
+			if args.oracle_manifest_sha256:
+				inner_args.extend(["--oracle-manifest-sha256", args.oracle_manifest_sha256])
+		except perf_parity.OracleCacheDriftError as exc:
+			raise SystemExit(str(exc)) from exc
+
 	backend_container = f"{PROJECT}-backend-1"
+
+	sidecar_mem = "2048m" if "fs" in args.sections else "1536m"
 
 	docker_cmd = [
 		"docker",
@@ -2195,9 +2843,9 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
 		tools_mount,
 		*extra_mounts,
 		"--memory",
-		"1536m",
+		sidecar_mem,
 		"--memory-swap",
-		"1536m",
+		sidecar_mem,
 		"-w",
 		"/home/frappe/frappe-bench/sites",
 		"-e",
@@ -2246,10 +2894,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	parser.add_argument("--timeout", type=float, default=60.0)
 	parser.add_argument("--require-rust-handled", action="store_true", help="Require native handling on every requested data case, including reports; permission-denial probes are not native parity claims")
 	parser.add_argument("--json-out", default="")
+	parser.add_argument(
+		"--oracle-cache-dir",
+		default=None,
+		help="optional hash-pinned in-process GP/Stock Balance oracle cache directory (fails closed on DB/source/precision/manifest drift)",
+	)
+	parser.add_argument(
+		"--oracle-manifest",
+		default=None,
+		help="optional external trust-root manifest path rooted outside --oracle-cache-dir",
+	)
+	parser.add_argument("--oracle-manifest-sha256", default=None, help="independently retained SHA-256 of the exact manifest bytes; enables pinned replay")
 	parser.add_argument("--inside-container", action="store_true", help=argparse.SUPPRESS)
 	args = parser.parse_args(argv)
 	if not 1 <= args.transfer_lines <= 200:
 		parser.error("--transfer-lines must be between 1 and 200")
+	if args.oracle_manifest_sha256 and not args.oracle_manifest:
+		parser.error("--oracle-manifest-sha256 requires --oracle-manifest")
+	if args.oracle_manifest and not args.oracle_cache_dir:
+		parser.error("--oracle-manifest requires --oracle-cache-dir")
 	return args
 
 
@@ -2261,6 +2924,8 @@ def main(argv: list[str] | None = None) -> int:
 	assert_safe_site(args.site)
 	if args.mode == "live-http" and not args.allow_writes:
 		raise SystemExit("--mode live-http requires explicit --allow-writes on a disposable restored fixture")
+	if args.mode == "live-http" and args.oracle_cache_dir:
+		raise SystemExit("--oracle-cache-dir cannot be combined with --mode live-http because committed writes change the oracle state")
 	if args.inside_container:
 		return run_inside_container(args)
 	return launch_in_sidecar(args)

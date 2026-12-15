@@ -1,0 +1,161 @@
+{
+  "ab_reason": "No candidate was implemented because the Phase-1 materiality test failed; paired A/B would compare identical binaries.",
+  "ab_results": null,
+  "adr": null,
+  "baseline_edge_binary_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+  "baseline_source_commit": "eaca07fc",
+  "decision": "stopped-after-phase-1-negative-result",
+  "implementation": null,
+  "measured_cases": {
+    "sale_200L": {
+      "commit_ms_median": 1.015,
+      "commit_pct_wall": 2.6,
+      "lock_window_lower_ms_median": 31.959,
+      "lock_window_round_trips": 5.0,
+      "n_clean_wall": 42,
+      "round_trip_slope_per_line": 0.0,
+      "round_trips_per_voucher": 9.0,
+      "server_share_of_client_sql_pct_slowlog_diagnostic": 94.9,
+      "statements_per_voucher": 35.0,
+      "wall_ms_median": 38.485,
+      "wall_ms_q1_q3": [
+        36.707,
+        46.253
+      ]
+    },
+    "sale_20L": {
+      "commit_ms_median": 0.688,
+      "commit_pct_wall": 6.4,
+      "lock_window_lower_ms_median": 6.765,
+      "lock_window_round_trips": 5.0,
+      "n_clean_wall": 42,
+      "round_trip_slope_per_line": 0.0,
+      "round_trips_per_voucher": 9.0,
+      "server_share_of_client_sql_pct_slowlog_diagnostic": 88.0,
+      "statements_per_voucher": 35.0,
+      "wall_ms_median": 10.785,
+      "wall_ms_q1_q3": [
+        10.127,
+        11.793
+      ]
+    },
+    "sale_3L": {
+      "commit_ms_median": 0.608,
+      "commit_pct_wall": 8.0,
+      "lock_window_lower_ms_median": 4.456,
+      "lock_window_round_trips": 5.0,
+      "n_clean_wall": 42,
+      "round_trip_slope_per_line": 0.0,
+      "round_trips_per_voucher": 9.0,
+      "server_share_of_client_sql_pct_slowlog_diagnostic": 86.2,
+      "statements_per_voucher": 35.0,
+      "wall_ms_median": 7.595,
+      "wall_ms_q1_q3": [
+        7.133,
+        9.031
+      ]
+    },
+    "transfer_20L": {
+      "commit_ms_median": 0.724,
+      "commit_pct_wall": 8.6,
+      "lock_window_lower_ms_median": 5.787,
+      "lock_window_round_trips": 5.0,
+      "n_clean_wall": 42,
+      "round_trip_slope_per_line": 0.0,
+      "round_trips_per_voucher": 9.0,
+      "server_share_of_client_sql_pct_slowlog_diagnostic": 84.6,
+      "statements_per_voucher": 25.0,
+      "wall_ms_median": 8.415,
+      "wall_ms_q1_q3": [
+        7.653,
+        9.027
+      ]
+    },
+    "transfer_3L": {
+      "commit_ms_median": 0.638,
+      "commit_pct_wall": 10.0,
+      "lock_window_lower_ms_median": 3.503,
+      "lock_window_round_trips": 5.0,
+      "n_clean_wall": 42,
+      "round_trip_slope_per_line": 0.0,
+      "round_trips_per_voucher": 9.0,
+      "server_share_of_client_sql_pct_slowlog_diagnostic": 81.3,
+      "statements_per_voucher": 25.0,
+      "wall_ms_median": 6.379,
+      "wall_ms_q1_q3": [
+        5.7,
+        7.754
+      ]
+    }
+  },
+  "objective": "voucher-roundtrips",
+  "phase1_receipt": "docs/verification/edge-wave2-voucher-roundtrips-bottleneck.json",
+  "private_environment_cleanup": {
+    "containers_removed": [
+      "khitmee-w2-voucher-roundtrips-edge-base",
+      "khitmee-w2-voucher-roundtrips-db"
+    ],
+    "shared_fixture_writes": 0,
+    "volumes_removed": [
+      "khitmee-w2-voucher-roundtrips-db-data",
+      "khitmee-w2-voucher-roundtrips-db-sock",
+      "khitmee-w2-voucher-roundtrips-target-base"
+    ]
+  },
+  "reason": "The exact count is already fixed at 9 round trips with zero per-line slope. Time is dominated by server execution inside already batched RTT2 reads and row writes; durable COMMIT is a small median component, and the only obvious count-only fusions do not materially shorten wall time or the Item/Bin lock window.",
+  "receipt_created_at_tree_commit": "87580fdda018d2b654daad4949d6db61d3061712",
+  "risks": [
+    "Unix-socket measurement underestimates wide-area network RTT by design; the correct interpretation is that server execution dominates even before adding network latency. Higher-latency deployments would increase the value of count reduction, but the safe removable fixed-cost portion measured here remains small and outside the lock window.",
+    "Slow-log server split used three samples per case with slow logging enabled and is diagnostic corroboration, not the median wall baseline."
+  ],
+  "schema": "edge-wave2-final-v1",
+  "verification": {
+    "offline_fast_check": {
+      "command": "python tools/khitmee_dev.py fast-check",
+      "elapsed_seconds": 32.3,
+      "result": "PASS"
+    },
+    "perf_parity_voucher": {
+      "command": "flock /tmp/khitmee-wave2-heavy.lock python3 tools/perf_parity.py --require-db --only voucher",
+      "commits": 0,
+      "differences": 0,
+      "failed_cases": 0,
+      "persisted_writes": 0,
+      "result": "PARITY_PARTIAL_PASS",
+      "section_seconds": 3.304,
+      "skipped_cases": 0
+    },
+    "prior_full_live_gate": {
+      "accounting_executed_cases": 42,
+      "artifact": "docs/verification/edge-swe21-combined.json",
+      "command": "python tools/perf_parity.py --require-db",
+      "failed_cases": 0,
+      "persisted_writes": 0,
+      "result": "pass",
+      "same_edge_binary_sha256": true,
+      "sections": [
+        "gp",
+        "sb",
+        "search",
+        "voucher"
+      ],
+      "skipped_cases": 0
+    },
+    "rust_oracle_diff_voucher": {
+      "artifact": "docs/verification/edge-wave2-voucher-roundtrips-rust-oracle-diff.json",
+      "cases": 6,
+      "command": "flock /tmp/khitmee-wave2-heavy.lock python3 tools/rust_oracle_diff.py --mode rollback --sections voucher --sizes 3,20,200 --transfer-lines 3 --require-rust-handled --json-out docs/verification/edge-wave2-voucher-roundtrips-rust-oracle-diff.json",
+      "diff_count_total": 0,
+      "native_match": 6,
+      "persisted_writes": 0,
+      "result": "PASS"
+    },
+    "rust_workspace_tests": {
+      "command": "cargo test --locked --release --workspace (backend-rust)",
+      "failed": 0,
+      "ignored": 7,
+      "passed": 152,
+      "result": "PASS"
+    }
+  }
+}

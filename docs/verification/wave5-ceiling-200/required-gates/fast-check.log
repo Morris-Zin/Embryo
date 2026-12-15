@@ -1,0 +1,10 @@
+PASS ruff_and_dev_deps
+PASS javascript
+PASS zizmor_workflows
+PASS bash
+PASS compose
+PASS knip
+PASS autoloop_lint
+PASS guardrails
+PASS python
+elapsed=52.23s

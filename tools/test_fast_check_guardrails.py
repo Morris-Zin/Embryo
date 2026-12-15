@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,6 +15,18 @@ if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
 import fast_check as fc
+
+
+class TestTimingBudget(unittest.TestCase):
+	def test_only_github_actions_gets_the_hosted_budget(self):
+		for env, seconds in [
+			({}, 60),
+			({"CI": "true"}, 60),
+			({"GITHUB_ACTIONS": "false"}, 60),
+			({"GITHUB_ACTIONS": "true"}, 90),
+		]:
+			with self.subTest(env=env), mock.patch.dict(os.environ, env, clear=True):
+				self.assertEqual(fc.timing_budget_seconds(), seconds)
 
 
 def write_source(root, rel, source):
@@ -694,6 +707,43 @@ class TestParallelUnittestSelection(unittest.TestCase):
 		self.assertEqual(command[command.index("-t") + 1], (TOOLS_DIR.parent / "tools").as_posix())
 		self.assertNotIn("-k", command)
 		self.assertEqual(fc.TOOLS_VERIFY_TEST_TIMEOUT, 60)
+
+	def test_kernel_self_check_overlaps_only_on_wide_hosts(self):
+		for cpus, expected in ((14, True), (4, False)):
+			with self.subTest(cpus=cpus):
+				intervals = self._run_fake_python_suites(cpus)
+				self.assertEqual(self._overlaps(intervals["parallel:tools"], intervals["kernel"]), expected)
+
+	def _run_fake_python_suites(self, cpus):
+		intervals = {}
+
+		def fake_parallel_command(root, suite="tools", *, wsl=None):
+			return [f"parallel:{suite}"]
+
+		def fake_discovery(root, suite):
+			return [f"serial:{suite}"], root
+
+		def fake_run(argv, cwd, timeout=45, **env):
+			key = argv[0]
+			start = time.monotonic()
+			time.sleep(0.02)
+			intervals[key] = (start, time.monotonic())
+			return "Ran 1 test\n"
+
+		with (
+			mock.patch.object(fc, "wsl_tools_runtime", return_value=fc.WslToolsRuntime("/python", cpus)),
+			mock.patch.object(fc, "unittest_parallel_command", side_effect=fake_parallel_command),
+			mock.patch.object(fc, "unittest_discovery_invocation", side_effect=fake_discovery),
+			mock.patch.object(fc, "windows_tools_test_command", return_value=["serial:windows"]),
+			mock.patch.object(fc, "verify_kernel_self_check_command", return_value=["kernel"]),
+			mock.patch.object(fc, "run", side_effect=fake_run),
+		):
+			fc.run_python_tests(Path("/repo"))
+		return intervals
+
+	@staticmethod
+	def _overlaps(first, second):
+		return first[0] < second[1] and second[0] < first[1]
 
 	def test_windows_paths_normalize_to_posix_for_unittest_and_git(self):
 		from pathlib import PureWindowsPath

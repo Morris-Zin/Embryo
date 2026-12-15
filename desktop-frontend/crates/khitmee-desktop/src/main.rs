@@ -706,7 +706,7 @@ fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name:
 fn apply_customer_search_result(
     app: &AppWindow,
     token: u64,
-    result: Result<Vec<khitmee_erp::write_path::LinkSearchOption>, String>,
+    result: Result<serde_json::Value, String>,
 ) {
     let Some(state) = PILOT_STATE.with(|slot| slot.borrow().clone()) else {
         return;
@@ -714,29 +714,31 @@ fn apply_customer_search_result(
     if !state.borrow().customer_search_generation.is_current(token) {
         return;
     }
-    let Ok(options) = result else {
+    let Ok(result) = result else {
         return;
     };
     let mut state_ref = state.borrow_mut();
-    for option in options {
-        if option.value.trim().is_empty()
-            || state_ref.customers.iter().any(|(_, value)| value == &option.value)
+    for row in result.get("customers").and_then(|rows| rows.as_array()).into_iter().flatten() {
+        let Some(value) = row.get("name").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        if let Some(currency) = row.get("default_currency").and_then(|value| value.as_str()).filter(|value| !value.is_empty()) {
+            state_ref.customer_currencies.insert(value.to_owned(), currency.to_owned());
+        }
+        if value.trim().is_empty()
+            || state_ref.customers.iter().any(|(_, existing_value)| existing_value == value)
         {
             continue;
         }
-        let mut label = if option.description.trim().is_empty() {
-            option.value.clone()
-        } else {
-            option.description.clone()
-        };
+        let mut label = row.get("customer_name").and_then(|value| value.as_str()).unwrap_or(value).to_owned();
         if state_ref
             .customers
             .iter()
-            .any(|(existing, value)| existing == &label && value != &option.value)
+            .any(|(existing, existing_value)| existing == &label && existing_value != value)
         {
-            label = format!("{} ({})", label, option.value);
+            label = format!("{} ({})", label, value);
         }
-        state_ref.customers.push((label, option.value));
+        state_ref.customers.push((label, value.to_owned()));
     }
     let query = app.get_customer_filter_text().to_string();
     app.set_customer_options(label_model(&filter_customer_rows(&state_ref.customers, &query)));
@@ -921,6 +923,9 @@ fn main() -> Result<(), slint::PlatformError> {
         client_voucher_id: new_client_voucher_id(),
         warehouses,
         customers,
+        customer_currencies: HashMap::new(),
+        warehouse_companies: HashMap::new(),
+        sale_term_settings: Default::default(),
         payment_modes,
         print_formats: Vec::new(),
         customer_search_generation: crate::runtime::RouteGeneration::default(),
@@ -1230,7 +1235,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 app.as_weak(),
                 move || {
                     client
-                        .search_link("Customer", &query, None, None, 20)
+                        .get_method(
+                            "khitmee_ops.api.search.search_customers",
+                            &[("query", query.as_str()), ("start", "0")],
+                        )
                         .map_err(|error| error.to_string())
                 },
                 move |app, result| {
@@ -1635,10 +1643,11 @@ fn main() -> Result<(), slint::PlatformError> {
             app.set_status_text("Submitting voucher…".into());
             if sales_mode {
                 let mut state = state.borrow_mut();
+                let sale_terms = state.counter_sale_terms();
                 let submission = khitmee_erp::counter_sale::SaleSubmission::new(
                     &client_voucher_id, &warehouse, &customer, &price_list, &items,
                     (!payment_mode.is_empty()).then_some(payment_mode.as_str()), &print_format,
-                    state.corrects_sale.as_deref(),
+                    state.corrects_sale.as_deref(), &sale_terms,
                 );
                 frappe_core::sale_posting::start_sale(&app, &mut state, client, submission, (endpoint, token), generation);
                 return;
@@ -1999,6 +2008,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             state.frappe_active_tab = index as usize;
             repaint_frappe_form(&app, &mut state);
+            frappe_core::form::show_party_overview(&app, &mut state);
             let tab_label = app.get_frappe_form_tabs().row_data(index as usize).map(|tab| tab.label.to_string());
             if let Some(label) = tab_label {
                 frappe_core::form::load_party_item_panels(&app, &mut state, &label);
@@ -2030,6 +2040,16 @@ fn main() -> Result<(), slint::PlatformError> {
                         .map(str::to_owned)
                 })
                 .unwrap_or_else(|| "Data".to_owned());
+            if frappe_core::integration::payment_reconciliation::edit_header(
+                &app, &mut state, &desk.borrow(), key.as_str(), &fieldtype, value.as_str(),
+            ) {
+                return;
+            }
+            if crate::frappe_core::integration::exchange_rate_revaluation::edit_header(
+                &app, &mut state, key.as_str(), &fieldtype, value.as_str(),
+            ) {
+                return;
+            }
             if crate::frappe_core::integration::desk_writes::edit_transaction_header(
                 &app, &state, &desk.borrow(), key.as_str(), &fieldtype, value.as_str(),
             ) {
@@ -2038,7 +2058,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !edit_frappe_form_field(&app, &mut state, key.as_str(), &fieldtype, value.as_str()) {
                 return;
             }
-            if fieldtype == "Check" {
+            if fieldtype == "Check" || (doctype == "Item" && matches!(key.as_str(), "item_code" | "stock_uom" | "variant_based_on")) {
                 render_frappe_form(&app, &mut state, true);
             }
         }

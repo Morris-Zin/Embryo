@@ -55,7 +55,7 @@ fn rpc(client: &ErpClient, method: &str, args: Value) -> Result<Value, String> {
         .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))
 }
 
-fn new_document_clock() -> DateTime<Utc> {
+pub(super) fn new_document_clock() -> DateTime<Utc> {
     if std::env::var("SLINT_BACKEND").is_ok_and(|backend| backend.starts_with("headless-"))
         && std::env::var_os("SLINT_MCP_PORT").is_some()
     {
@@ -76,6 +76,11 @@ pub(super) fn initialize(
     route_defaults: Option<&Value>,
     doc: &mut Value,
 ) -> Result<(), String> {
+    initialize_fields(meta, boot, route_defaults, doc);
+    apply_trigger(client, boot, doc, "company", None)
+}
+
+pub(super) fn initialize_fields(meta: &Value, boot: &Value, route_defaults: Option<&Value>, doc: &mut Value) {
     let doctype = doc["doctype"].as_str().unwrap_or_default().to_owned();
     let user = &boot["user"];
     let defaults = &user["defaults"];
@@ -202,7 +207,6 @@ pub(super) fn initialize(
             doc["status"] = json!("Draft");
         }
     }
-    apply_trigger(client, boot, doc, "company", None)
 }
 
 pub(crate) fn triggers(doc: &Value, field: &str) -> bool {

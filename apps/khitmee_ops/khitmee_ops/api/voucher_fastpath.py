@@ -187,6 +187,20 @@ class VoucherReadCacheContext:
 	misses: int = 0
 
 
+def native_status_links_absent(doc, update_children, args):
+	from erpnext.controllers.status_updater import StatusUpdater
+
+	return (
+		getattr(update_children, "__func__", None) is StatusUpdater._update_children
+		and getattr(doc._update_modified, "__func__", None) is StatusUpdater._update_modified
+		and all(
+			row.get(args["join_field"]) is None
+			for row in doc.get_all_children()
+			if row.doctype == args["source_dt"]
+		)
+	)
+
+
 class CounterSalesInvoiceStatusMixin:
 	"""Narrow extensions to the native Sales Invoice controller."""
 
@@ -218,22 +232,9 @@ class CounterSalesInvoiceStatusMixin:
 			and args.get("second_source_dt") == "Delivery Note Item"
 			and join_field in ("so_detail", "pick_list_item")
 			and args.get("second_join_field") == join_field
+			and native_status_links_absent(self, update_children, args)
 		):
-			from erpnext.controllers.status_updater import StatusUpdater
-
-			# The stock method queries WHERE link = NULL, then skips its
-			# aggregate and write when the source link is absent. Keep the
-			# parent percentage and blanket-order work in native update_qty.
-			if (
-				getattr(update_children, "__func__", None) is StatusUpdater._update_children
-				and getattr(self._update_modified, "__func__", None) is StatusUpdater._update_modified
-				and all(
-					row.get(join_field) is None
-					for row in self.get_all_children()
-					if row.doctype == args["source_dt"]
-				)
-			):
-				return
+			return
 		return update_children(args, update_modified)
 
 
@@ -742,14 +743,14 @@ def _make_schema_filter_dispatcher(original):
 	return _dispatch_schema_filter
 
 
-def _prepare_schema_filter_cache():
+def _prepare_schema_filter_cache(doctype):
 	from frappe.model import document
 
 	with _READ_CACHE_LOCK:
 		if not getattr(document._filter, "_khitmee_dispatcher", False):
 			document._filter = _make_schema_filter_dispatcher(document._filter)
 
-	schemas = ("Sales Invoice Item", "Stock Ledger Entry", "GL Entry", "Payment Ledger Entry")
+	schemas = (doctype + " Item", "Stock Ledger Entry", "GL Entry", "Payment Ledger Entry")
 	fields = (frappe.get_meta(doctype).fields for doctype in schemas)
 	return {id(rows): rows for rows in fields}
 
@@ -910,8 +911,9 @@ def voucher_transaction_read_cache(
 		document=doc,
 		legacy_item_links=legacy_item_links,
 		schema_fields=(
-			_prepare_schema_filter_cache()
-			if doctype == "Sales Invoice" and fresh_snapshot and callable(getattr(frappe, "get_meta", None))
+			_prepare_schema_filter_cache(doctype)
+			if doctype in ("Sales Invoice", "Purchase Receipt", "Purchase Invoice")
+			and fresh_snapshot and callable(getattr(frappe, "get_meta", None))
 			else {}
 		),
 		# ERPNext enforces a unique (item_code, warehouse) Bin and this
