@@ -922,7 +922,36 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             clicked => { root.field-committed(field.key); }
                         }
 
-                        if field.fieldtype != "Button" && field.fieldtype != "Section Break" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Pill Check" && field.fieldtype != "Variant Number" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.fieldtype == "Attach" && field.value == "": DialogActionButton {
+                            text: "Attach";
+                            accessible-name: "Attach " + field.label;
+                            enabled: !root.busy && !field.read-only;
+                            clicked => { root.field-committed(field.key); }
+                        }
+
+                        if field.fieldtype == "Attach" && field.value != "": HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                height: 32px;
+                                text: field.value;
+                                color: Design.accent-blue;
+                                font-family: Design.font-family;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            DialogActionButton {
+                                text: "Clear";
+                                accessible-name: "Clear " + field.label;
+                                width: 72px;
+                                enabled: !root.busy && !field.read-only;
+                                clicked => { root.field-edited(field.key, ""); }
+                            }
+                        }
+
+                        if field.fieldtype != "Button" && field.fieldtype != "Attach" && field.fieldtype != "Section Break" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Pill Check" && field.fieldtype != "Variant Number" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
