@@ -683,6 +683,13 @@ def first_input(node: dict) -> dict | None:
     return None
 
 
+def bound_text_node(node: dict | None) -> dict | None:
+    if node is None:
+        return None
+    input_node = first_input(node)
+    return input_node if input_node is not None else first_display_text(node)
+
+
 def live_surfaces(specs: dict) -> str:
     """Emit structural paint with live content and sizing supplied by callers."""
     surfaces = {
@@ -768,11 +775,8 @@ def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tup
             continue
         usable.append(kind)
         input_node = first_input(tree)
-        if input_node is not None:
-            bind_path = input_node["_path"]
-        else:
-            display_node = first_display_text(tree)
-            bind_path = display_node["_path"] if display_node is not None else None
+        bound = bound_text_node(tree)
+        bind_path = bound["_path"] if bound is not None else None
         shift = unstacked_shift_target(tree, input_node["_path"]) if input_node is not None else None
         lines = [
             f"export component {component_name(kind)} inherits Rectangle {{",

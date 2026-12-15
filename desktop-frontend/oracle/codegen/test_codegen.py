@@ -16,7 +16,7 @@ from generate import (
     style,
 )
 from preview import preview_source
-from score import composite_surface, coordinate_search, multi_start_coordinate_search
+from score import composite_surface, coordinate_search, multi_start_coordinate_search, preview_value
 from spec import HERE, STATES, THEMES, color, geometry, pixels, radius, read_json
 from structure_codegen import structure_components
 
@@ -145,6 +145,33 @@ class GenerationTests(unittest.TestCase):
         source, _, _ = structure_components(specs, ("read-only",), ())
         self.assertIn("text: root.text;", source)
         self.assertNotIn('text: "Hello";', source)
+
+    def test_structural_scoring_supplies_bound_node_text_for_multi_text_components(self):
+        specs = {theme: read_json(HERE / "specs" / f"{theme}.json") for theme in THEMES}
+        modal_specs = {theme: {"components": {"modal": specs[theme]["components"]["modal"]}} for theme in THEMES}
+        source, _, kinds = structure_components(modal_specs, (), ("modal",))
+        self.assertEqual(kinds, ("modal",))
+        modal_component = source[
+            source.index("export component DeskStructureModal"):source.index("export component DeskOracleStructure")
+        ]
+        self.assertEqual(modal_component.count("text: root.text;"), 1)
+        self.assertIn('text: "Reference dialog";', modal_component)
+        self.assertNotIn('text: "Desk preview";', modal_component)
+
+        modal_sample = specs["light"]["components"]["modal"]["default"]
+        modal_preview = {"text": "Desk preview\nReference dialog", "label": ""}
+        self.assertEqual(preview_value("modal", modal_preview, modal_sample), "Desk preview")
+        self.assertEqual(
+            preview_value("modal", modal_preview, {**modal_sample, "structure": None}),
+            "Desk preview\nReference dialog",
+        )
+
+        read_only_sample = specs["light"]["components"]["read-only"]["default"]
+        read_only_preview = {
+            "text": "Assigned By Full Name\nReference value\nassigned_by_full_name",
+            "label": "Assigned By Full Name",
+        }
+        self.assertEqual(preview_value("read-only", read_only_preview, read_only_sample), "Reference value")
 
     def test_structural_input_shifts_up_when_caller_label_is_empty(self):
         specs = {theme: {"components": {"data": {"default": {"structure": self.input_field_sample()}}}}
