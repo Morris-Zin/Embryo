@@ -3,14 +3,14 @@ import { QueryReportChart, ReportChartPlot } from "report_chart.slint";
 // Metadata-driven Frappe form view. DocType layout is produced by
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme, FrappeTokens } from "theme.slint";
-import { ActionHitTarget, Button, IconButton, Checkbox, DeskFieldBoundary, DeskFormFieldPaint, EmptyState, Select } from "design-system.slint";
+import { ActionHitTarget, Button, IconButton, Checkbox, DeskFieldBoundary, DeskFormFieldPaint, EmptyState, Select, Skeleton } from "design-system.slint";
 import { DialogTextField, FrappeConfirmDialog, FrappeDialogField, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ScrollView } from "std-widgets.slint";
 import { DeskPageHead } from "generated/desk_chrome.slint";
 import { DeskInputAccessibility } from "generated/desk_controls.slint";
 import { DeskLineInputPaint, DeskSectionRule } from "generated/desk_live.slint";
 import { DeskTokens } from "generated/desk_tokens.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardIndicator, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
 
 export struct PaymentAmountEdit {
     field: string,
@@ -441,8 +441,14 @@ component PartyStatCard inherits Rectangle {
     VerticalLayout {
         padding: 8px; spacing: 2px;
         Text { text: root.card.label; color: Theme.text; overflow: elide; }
-        Text { text: root.card.loading ? "Loading…" : root.card.value; color: Theme.text; overflow: elide; font-size: 18px; }
-        Text { text: root.card.caption; color: Theme.text-muted; overflow: elide; }
+        if root.card.loading: Skeleton {
+            width: 96px; height: 20px;
+        }
+        if !root.card.loading: Text { text: root.card.value; color: Theme.text; overflow: elide; font-size: 18px; }
+        if root.card.loading: Skeleton {
+            width: 128px; height: 12px;
+        }
+        if !root.card.loading: Text { text: root.card.caption; color: Theme.text-muted; overflow: elide; }
     }
     hit := ActionHitTarget {
         width: parent.width; height: parent.height;
@@ -593,6 +599,7 @@ export component FrappeFormView inherits Rectangle {
     in property <[FrappeFormTab]> tabs;
     in property <[FrappeDashboardGroup]> dashboard-groups;
     in property <[FrappeDashboardLink]> dashboard-links;
+    in property <[FrappeDashboardIndicator]> dashboard-indicators;
     in property <[FrappeFormPanel]> panels;
     in property <length> party-item-rule-search-y: -1px;
     in property <string> party-item-rule-query;
@@ -1107,10 +1114,17 @@ export component FrappeFormView inherits Rectangle {
                         if chart.plot.kind != "": QueryReportChart {
                             height: chart.body-height;
                             plot: chart.plot;
-                            opacity: chart.loading ? 0.6 : 1;
+                            opacity: chart.loading ? 0.4 : 1;
                             accessible-description: chart.loading ? "Loading…" : "";
                         }
-                        if chart.status != "": Text {
+                        if chart.loading && chart.plot.kind == "": Rectangle {
+                            height: chart.body-height;
+                            Skeleton {
+                                width: parent.width; height: parent.height;
+                                radius: Theme.radius-md;
+                            }
+                        }
+                        if chart.status != "" && !(chart.loading && chart.plot.kind == ""): Text {
                             height: chart.body-height;
                             text: chart.status; color: chart.error ? Theme.danger-hover : Theme.text-muted;
                             horizontal-alignment: center; vertical-alignment: center;
@@ -1204,6 +1218,27 @@ export component FrappeFormView inherits Rectangle {
                 accessible-role: text; accessible-label: group.label;
                 color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold;
                 vertical-alignment: center; overflow: elide;
+            }
+            for item in root.dashboard-indicators: Rectangle {
+                x: item.x * root.column-scale; y: item.y - root.content-top;
+                width: max(0px, min(root.layout-width - self.x, (item.width + root.column-gutter) * root.column-scale - root.column-gutter));
+                height: item.height;
+                if item.heading: Text {
+                    width: parent.width; height: parent.height; text: item.text;
+                    accessible-role: text; accessible-label: item.text;
+                    color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold;
+                    vertical-alignment: center; overflow: elide;
+                }
+                if !item.heading: Rectangle {
+                    x: 0px; y: 7px; width: 8px; height: 8px; border-radius: 4px;
+                    background: item.color == "blue" ? Theme.info : item.color == "green" ? Theme.success : item.color == "orange" ? Theme.warning : Theme.text-muted;
+                }
+                if !item.heading: Text {
+                    x: 16px; width: parent.width - 16px; height: parent.height; text: item.text;
+                    accessible-role: text; accessible-label: item.text;
+                    color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-12;
+                    vertical-alignment: center; overflow: elide;
+                }
             }
             for link in root.dashboard-links: Rectangle {
                 x: link.x * root.column-scale; y: link.y - root.content-top;
@@ -1492,9 +1527,21 @@ export component FrappeFormView inherits Rectangle {
                 property <bool> changed-value: false;
                 property <string> display-text: cell.text;
                 Rectangle { x: 0px; y: 1px; width: 1px; height: parent.height - 2px; background: Theme.border; }
+                property <color> indicator-color: cell.indicator == "green" ? Theme.indicator-green
+                    : cell.indicator == "blue" || cell.indicator == "light-blue" ? Theme.indicator-blue
+                    : cell.indicator == "red" ? Theme.indicator-red
+                    : cell.indicator == "orange" ? Theme.indicator-orange
+                    : cell.indicator == "yellow" ? Theme.indicator-yellow
+                    : Theme.text-subtle;
+                Rectangle {
+                    visible: cell.indicator != "" && !parent.editing;
+                    x: 8px; y: (parent.height - self.height) / 2; width: 8px; height: 8px;
+                    border-radius: 4px; background: parent.indicator-color;
+                }
                 Text {
                     // Explicit geometry: an unsized Text is centred, which ignores the alignment below.
-                    x: 8px; y: 0px; width: max(0px, parent.width - 16px); height: parent.height;
+                    x: cell.indicator == "" ? 8px : 24px;
+                    y: 0px; width: max(0px, parent.width - (cell.indicator == "" ? 16px : 32px)); height: parent.height;
                     visible: !parent.editing;
                     text: parent.display-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14;
                     font-weight: cell.bold ? Theme.font-weight-semibold : Theme.font-weight-regular;

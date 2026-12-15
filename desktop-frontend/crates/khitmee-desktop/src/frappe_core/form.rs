@@ -1684,6 +1684,8 @@ pub(crate) fn append_frappe_child_table(
                         text: cell_text.into(),
                         numeric: *numeric,
                         bold: !*numeric && (*bold || (fieldtype == "Link" && options == &"Item")),
+                        indicator: super::grid_indicators::grid_indicator_color(document, table_fieldname, item, fieldname)
+                            .unwrap_or_default().into(),
                     });
                     cell_x += *column_width;
                 }
@@ -3738,6 +3740,7 @@ fn apply_frappe_form(
     let mut cursor_y = if tabs.is_empty() { 48.0 } else { 90.0 };
     let mut dashboard_groups: Vec<FrappeDashboardGroup> = Vec::new();
     let mut dashboard_links: Vec<FrappeDashboardLink> = Vec::new();
+    let mut dashboard_indicators: Vec<FrappeDashboardIndicator> = Vec::new();
     let mut heatmap_cells: Vec<FrappeHeatmapCell> = Vec::new();
     let mut heatmap_months: Vec<FrappeHeatmapMonth> = Vec::new();
     let mut heatmap_message = String::new();
@@ -3856,6 +3859,19 @@ fn apply_frappe_form(
                         cursor_y += head_height + island_height + 20.0;
                     }
                 }
+            }
+            let (indicators, indicator_height) = super::integration::party_overview::dashboard_indicators(
+                doctype, document, base_x, cursor_y + 31.0, content_width,
+            );
+            if !indicators.is_empty() {
+                dashboard_groups.push(FrappeDashboardGroup {
+                    label: "Stats".into(),
+                    x: base_x,
+                    y: cursor_y,
+                    width: content_width,
+                });
+                dashboard_indicators.extend(indicators);
+                cursor_y += 31.0 + indicator_height + 20.0;
             }
             if let Some(transactions) = dashboard.get("transactions").and_then(|value| value.as_array()) {
                 for group in transactions {
@@ -4498,6 +4514,9 @@ fn apply_frappe_form(
     replace_model_if_changed(app.get_frappe_dashboard_links(), dashboard_links, |model| {
         app.set_frappe_dashboard_links(model);
     });
+    replace_model_if_changed(app.get_frappe_dashboard_indicators(), dashboard_indicators, |model| {
+        app.set_frappe_dashboard_indicators(model);
+    });
     app.set_frappe_heatmap_cells(slint_model(heatmap_cells));
     app.set_frappe_heatmap_months(slint_model(heatmap_months));
     app.set_frappe_heatmap_message(heatmap_message.into());
@@ -4577,6 +4596,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_form_avatar_image(slint::Image::default());
     app.set_frappe_dashboard_groups(slint_model(Vec::<FrappeDashboardGroup>::new()));
     app.set_frappe_dashboard_links(slint_model(Vec::<FrappeDashboardLink>::new()));
+    app.set_frappe_dashboard_indicators(slint_model(Vec::<FrappeDashboardIndicator>::new()));
     app.set_frappe_heatmap_cells(slint_model(Vec::<FrappeHeatmapCell>::new()));
     app.set_frappe_heatmap_months(slint_model(Vec::<FrappeHeatmapMonth>::new()));
     app.set_frappe_heatmap_message("".into());
@@ -4694,6 +4714,39 @@ frappe.ui.form.on("Test Doc", {
         assert!(labels.iter().any(|label| label == "Metadata Column"));
         assert!(!labels.iter().any(|label| label == "Omitted Column"));
         assert!(!labels.iter().any(|label| label == "Hidden Field"));
+    }
+
+    #[test]
+    fn child_grid_item_cells_carry_row_indicator_colors() {
+        let meta = json!({"docs": [{"name": "Stock Entry Detail", "fields": [
+            {"fieldname": "item_code", "fieldtype": "Link", "options": "Item", "in_list_view": 1},
+            {"fieldname": "qty", "fieldtype": "Float", "in_list_view": 1}
+        ]}]});
+        let document = json!({
+            "doctype": "Stock Entry",
+            "items": [
+                {"item_code": "BLUE", "qty": 1},
+                {"item_code": "GREEN", "qty": 2, "actual_qty": 2, "s_warehouse": "Stores"},
+                {"item_code": "ORANGE", "qty": 3, "actual_qty": 2, "s_warehouse": "Stores"},
+                {"qty": 1}
+            ]
+        });
+        let mut cells = Vec::new();
+        append_frappe_child_table(
+            &json!({"fieldname": "items", "options": "Stock Entry Detail"}),
+            0.0, 0.0, 700.0, &meta, &document,
+            &mut Vec::new(), &mut Vec::new(), &mut cells, &mut Vec::new(),
+            &std::collections::HashMap::new(),
+            &crate::SysDefaults::default(),
+            |_, _| ("USD".into(), "$".into()),
+            true,
+        );
+        let cell = |row, key| cells.iter().find(|cell| cell.row_index == row && cell.field_key.as_str() == key).unwrap();
+        assert_eq!(cell(0, "item_code").indicator.as_str(), "blue");
+        assert_eq!(cell(1, "item_code").indicator.as_str(), "green");
+        assert_eq!(cell(2, "item_code").indicator.as_str(), "orange");
+        assert!(cell(3, "item_code").indicator.is_empty());
+        assert!(cell(0, "qty").indicator.is_empty());
     }
 
     #[test]
