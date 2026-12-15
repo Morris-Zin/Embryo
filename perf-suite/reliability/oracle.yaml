@@ -1,0 +1,9 @@
+volumes:
+  perf-db-data:
+    external: true
+    name: reliability-perf-db-data
+  perf-sites:
+    external: true
+    name: reliability-perf-sites
+  perf-redis-queue-data:
+    name: reliability-oracle-queue
