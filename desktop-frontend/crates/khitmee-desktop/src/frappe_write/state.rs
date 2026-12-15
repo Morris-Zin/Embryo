@@ -219,6 +219,7 @@ pub struct QuickEntryState {
     pub doctype: String,
     pub title: String,
     pub primary_action: String,
+    pub description: String,
     pub fields: Vec<DialogFieldSpec>,
     pub draft_doc: Value,
     pub error_message: String,
@@ -335,6 +336,7 @@ impl QuickEntryState {
         self.link_source = None;
         self.title.clear();
         self.primary_action.clear();
+        self.description.clear();
         self.doctype = doctype.to_owned();
         self.fields = fields;
         self.draft_doc = draft;
@@ -390,6 +392,7 @@ impl QuickEntryState {
         self.link_source = None;
         self.title.clear();
         self.primary_action.clear();
+        self.description.clear();
         self.busy = false;
         self.error_message.clear();
     }

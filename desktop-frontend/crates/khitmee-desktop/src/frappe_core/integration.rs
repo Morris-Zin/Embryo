@@ -2840,6 +2840,7 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_quick_entry_open(ws.quick_entry.open);
     app.set_quick_entry_prompt_title(ws.quick_entry.title.clone().into());
     app.set_quick_entry_prompt_action(ws.quick_entry.primary_action.clone().into());
+    app.set_quick_entry_description(ws.quick_entry.description.clone().into());
     app.set_quick_entry_doctype(ws.quick_entry.doctype.clone().into());
     app.set_quick_entry_error(ws.quick_entry.error_message.clone().into());
     app.set_quick_entry_busy(ws.quick_entry.busy);

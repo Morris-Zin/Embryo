@@ -54,8 +54,12 @@ fn payment_reconciliation_onload_link_queries_party_and_running_job() {
                     let form = form(&request.body);
                     assert_eq!(form["method"], "is_auto_process_enabled");
                     let doc: Value = serde_json::from_str(&form["docs"]).unwrap();
-                    assert_eq!(party_filter(&doc), json!({"company":"Co","party_type":"Customer","party":"C-1",(ACCOUNT):"Debtors"}));
-                    json!({"message":1})
+                    if doc["party"] == "C-1" {
+                        assert_eq!(party_filter(&doc), json!({"company":"Co","party_type":"Customer","party":"C-1",(ACCOUNT):"Debtors"}));
+                        return DeskReply::json(json!({"message":1}));
+                    }
+                    assert!(doc["party"] == "" || doc["party_type"] == "Supplier");
+                    json!({"message":0})
                 }
                 route if route.ends_with(RUNNING) => {
                     assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"for_filter":{
@@ -109,14 +113,18 @@ fn payment_reconciliation_onload_link_queries_party_and_running_job() {
             events.until("filtered link result", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
             app.invoke_link_popup_dismissed();
         }
-        assert!(edit(ACCOUNT, ""));
         assert!(edit("party_type", "Supplier"));
         assert_eq!(doc()["party"], "");
         assert_eq!(doc()[ACCOUNT], "");
         assert_eq!(doc()["allocation"], json!([]));
+        assert!(edit(ACCOUNT, "Debtors"));
+        fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()["invoices"] = json!([{"invoice_number":"I-1"}]);
+        assert!(edit("party_type", "Customer"));
+        assert_eq!(doc()[ACCOUNT], "Debtors");
+        assert_eq!(doc()["invoices"], json!([{"invoice_number":"I-1"}]));
         assert!(edit("company", "Other Co"));
         assert_eq!(doc()["company"], "Other Co");
-        assert_eq!(doc()["party_type"], "Supplier");
+        assert_eq!(doc()["party_type"], "Customer");
         events.until("new company dimensions", || fixture.state.borrow().desk_loads.reconciliation_dimensions
             .as_ref().is_some_and(|(company, _)| company == "Other Co"));
         assert!(edit("company", "Co"));
@@ -169,8 +177,12 @@ fn payment_reconciliation_fetch_allocates_edits_and_posts() {
                                 assert_eq!(args["payments"], doc["payments"]);
                             }
                             assert_eq!(serde_json::from_str::<Value>(&form["invoices"]).unwrap(), args["invoices"]);
-                            doc["allocation"] = json!([{"name":"a1","reference_name":"P-1","invoice_number":"I-2",
-                                "amount":60,"allocated_amount":50,"difference_amount":0,"gain_loss_posting_date":"2026-01-02"}]);
+                            doc["allocation"] = json!([
+                                {"name":"a1","reference_name":"P-1","invoice_number":"I-2","amount":60,"allocated_amount":50,
+                                    "difference_amount":0,"difference_account":"FX-1","gain_loss_posting_date":"2026-01-02"},
+                                {"name":"a2","reference_name":"P-2","invoice_number":"I-1","amount":20,"allocated_amount":20,
+                                    "difference_amount":-0.75,"difference_account":"FX-2","gain_loss_posting_date":"2026-01-04"}
+                            ]);
                         }
                         "calculate_difference_on_allocation_change" => {
                             let args: Value = serde_json::from_str(&form["args"]).unwrap();
@@ -184,6 +196,9 @@ fn payment_reconciliation_fetch_allocates_edits_and_posts() {
                             assert_eq!(doc["allocation"][0]["difference_account"], "FX");
                             assert_eq!(doc["allocation"][0]["gain_loss_posting_date"], "2026-01-03");
                             assert_eq!(doc["allocation"][0]["difference_amount"], 2.5);
+                            assert_eq!(doc["allocation"][1]["difference_account"], "FX-2");
+                            assert_eq!(doc["allocation"][1]["gain_loss_posting_date"], "2026-01-04");
+                            assert_eq!(doc["allocation"][1]["difference_amount"], -0.75);
                             doc["invoices"] = json!([{"invoice_number":"I-1"}]);
                             doc["payments"] = json!([]);
                             let messages = json!([json!({"message":"Successfully Reconciled"}).to_string()]);
@@ -209,8 +224,11 @@ fn payment_reconciliation_fetch_allocates_edits_and_posts() {
                 assert!(edit_frappe_form_field(app, &mut state, key, fieldtype, value));
             }
         }
+        assert!(!app.get_frappe_form_dirty());
+        assert!(fixture.state.borrow().frappe_form_dirty);
         app.invoke_frappe_action_selected(FETCH.into());
         events.until("fetched entries", || app.get_frappe_form_custom_buttons().row_count() == 2);
+        assert!(!app.get_frappe_form_dirty());
         app.invoke_frappe_action_selected(ALLOCATE.into());
         events.until("default allocation", || app.get_frappe_form_custom_buttons().row_count() == 3);
         app.invoke_frappe_grid_select("invoices".into(), 1, true);
@@ -222,6 +240,35 @@ fn payment_reconciliation_fetch_allocates_edits_and_posts() {
         events.until("allocation difference", || !app.get_frappe_form_busy());
         app.invoke_frappe_action_selected(RECONCILE.into());
         assert_eq!(app.get_quick_entry_prompt_title(), DIFFERENCE);
+        {
+            let quick = &fixture.desk.borrow().write.state.quick_entry;
+            assert_eq!(quick.description, "New Journal Entry will be posted for the difference amount. The Posting Date can be modified.");
+            assert_eq!(quick.fields.iter().map(|field| field.key.as_str()).collect::<Vec<_>>(), vec![
+                "reference_name:0", "gain_loss_posting_date:0", "difference_account:0", "difference_amount:0",
+                "reference_name:1", "gain_loss_posting_date:1", "difference_account:1", "difference_amount:1",
+            ]);
+            assert_eq!(quick.fields[0].label, "Voucher No");
+            assert!(quick.fields[0].read_only);
+            assert!(!quick.fields[0].required);
+            assert_eq!(quick.fields[1].label, "Posting Date");
+            assert!(quick.fields[1].required);
+            assert_eq!(quick.fields[1].value, "2026-01-02");
+            assert_eq!(quick.fields[2].label, "Difference Account");
+            assert_eq!(quick.fields[2].fieldtype, "Link");
+            assert_eq!(quick.fields[2].options, "Account");
+            assert_eq!(quick.fields[2].value, "FX-1");
+            assert_eq!(quick.fields[3].label, "Difference Amount");
+            assert_eq!(quick.fields[3].fieldtype, "Currency");
+            assert!(quick.fields[3].read_only);
+            assert_eq!(quick.fields[3].value, "2.5");
+            assert_eq!(quick.fields[4].value, "P-2");
+            assert_eq!(quick.fields[7].value, "-0.75");
+            assert_eq!(quick.draft_doc["difference_amount:1"], json!(-0.75));
+        }
+        app.invoke_quick_entry_field_edited("gain_loss_posting_date:0".into(), "".into());
+        app.invoke_quick_entry_save_clicked();
+        assert!(app.get_quick_entry_open());
+        assert_eq!(app.get_quick_entry_error(), "Posting Date is required.");
         app.invoke_quick_entry_link_search_requested("difference_account:0".into(), "Account".into());
         events.until("difference account link", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
         app.invoke_link_popup_option_selected("FX".into());

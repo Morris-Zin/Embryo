@@ -1,6 +1,6 @@
 use super::*;
 use crate::frappe_core::form::{repaint_frappe_form, set_form_feedback};
-use crate::frappe_write::state::QuickEntryState;
+use crate::frappe_write::state::{json_value_to_display_string, QuickEntryState};
 use khitmee_erp::ErpResult;
 use serde_json::{json, Value};
 
@@ -140,6 +140,7 @@ pub(crate) fn edit_header(app: &AppWindow, state: &mut PilotState, desk: &FullDe
     if active_frappe_doctype(state) != DOCTYPE || !matches!(key, "company" | "party_type" | "party" | ACCOUNT | "invoice_name" | "payment_name") {
         return false;
     }
+    let had_party = state.frappe_current_document_payload.as_ref().is_some_and(|doc| frappe_truthy(doc.get("party")));
     if app.get_frappe_form_busy() || !edit_frappe_form_field(app, state, key, fieldtype, text) {
         return true;
     }
@@ -149,8 +150,8 @@ pub(crate) fn edit_header(app: &AppWindow, state: &mut PilotState, desk: &FullDe
     }
     let Some(doc) = state.frappe_current_document_payload.as_mut() else { return true };
     if matches!(key, "company" | "party_type") { doc["party"] = json!(""); }
-    if key != ACCOUNT { doc[ACCOUNT] = json!(""); }
-    clear_tables(doc);
+    if matches!(key, "company" | "party") || (key == "party_type" && had_party) { doc[ACCOUNT] = json!(""); }
+    if key != "party_type" || had_party { clear_tables(doc); }
     let mut doc = doc.clone();
     repaint_frappe_form(app, state);
     if let Some(client) = state.erp_client.clone().filter(|_| key == "party" && frappe_truthy(doc.get("party"))) {
@@ -275,21 +276,24 @@ pub(super) fn invoke(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
     }
     let doc = state.frappe_current_document_payload.as_ref().filter(|doc| doc["doctype"] == DOCTYPE && action == RECONCILE);
     if let Some(doc) = doc {
+        // ERPNext payment_reconciliation.js reconcile()
         let mut prompt = QuickEntryState { doctype: DIFFERENCE.into(), title: DIFFERENCE.into(),
-            primary_action: "Reconcile Entries".into(), open: true, draft_doc: json!({}), ..Default::default() };
+            primary_action: "Reconcile Entries".into(), open: true, draft_doc: json!({}),
+            description: "New Journal Entry will be posted for the difference amount. The Posting Date can be modified.".into(),
+            ..Default::default() };
         for (index, row) in rows(doc, "allocation").iter().enumerate().filter(|(_, row)| frappe_truthy(row.get("difference_amount"))) {
-            for (field, label, fieldtype, options) in [
-                ("gain_loss_posting_date", "Posting Date", "Date", ""),
-                ("difference_account", "Difference Account", "Link", "Account"),
+            for (field, label, fieldtype, options, required, read_only) in [
+                ("reference_name", "Voucher No", "Data", "", false, true),
+                ("gain_loss_posting_date", "Posting Date", "Date", "", true, false),
+                ("difference_account", "Difference Account", "Link", "Account", true, false),
+                ("difference_amount", "Difference Amount", "Currency", "", false, true),
             ] {
                 let key = format!("{field}:{index}");
-                let value = row[field].as_str().unwrap_or_default();
-                prompt.draft_doc[&key] = json!(value);
-                prompt.fields.push(DialogFieldSpec { key, label: format!("{} · {label}", row["reference_name"].as_str().unwrap_or_default()),
-                    fieldtype: fieldtype.into(), options: options.into(), value: value.into(), required: true,
-                    description: (field == "gain_loss_posting_date").then(|| format!(
-                        "New Journal Entry will be posted for the difference amount ({}). The Posting Date can be modified.", row["difference_amount"]
-                    )).unwrap_or_default(), checked: false, read_only: false });
+                let value = json_value_to_display_string(row.get(field));
+                prompt.draft_doc[&key] = row.get(field).cloned().unwrap_or(Value::Null);
+                prompt.fields.push(DialogFieldSpec { key, label: label.into(),
+                    fieldtype: fieldtype.into(), options: options.into(), value, required,
+                    description: String::new(), checked: false, read_only });
             }
         }
         if !prompt.fields.is_empty() {
@@ -310,7 +314,7 @@ pub(super) fn difference_query(doc: &Value, quick: &QuickEntryState, key: &str) 
 pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) -> bool {
     let prompt = &mut desk.write.state.quick_entry;
     if !prompt.open || prompt.doctype != DIFFERENCE { return false }
-    if let Some(field) = prompt.fields.iter().find(|field| !frappe_truthy(prompt.draft_doc.get(&field.key))) {
+    if let Some(field) = prompt.fields.iter().find(|field| field.required && !frappe_truthy(prompt.draft_doc.get(&field.key))) {
         prompt.error_message = format!("{} is required.", field.label);
     } else if let Some(mut doc) = state.frappe_current_document_payload.clone().filter(|doc| doc["doctype"] == DOCTYPE) {
         for field in &prompt.fields {
