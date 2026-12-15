@@ -5729,6 +5729,10 @@ mod routes_tests;
 mod tax_charge_tests;
 
 #[cfg(test)]
+#[path = "visual_parity_240_tests.rs"]
+mod visual_parity_240_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
