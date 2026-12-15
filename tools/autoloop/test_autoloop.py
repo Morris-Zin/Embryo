@@ -36,6 +36,7 @@ from autoloop._test_repo import RepoTemplate
 from autoloop.cli import (
     CommitStatusReporter,
     INTEGRITY_FAILURE_STATUS_DESCRIPTION,
+    INTEGRITY_SUCCESS_STATUS_DESCRIPTION,
     LABEL_RETRACTION_STATUS_DESCRIPTION,
     cmd_bootstrap_repo,
     cmd_sync_skill,
@@ -1185,7 +1186,12 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                     job_overrides=job_overrides,
                 )
                 client.get_latest_commit_status = (
-                    lambda sha, context: {"context": context, "state": "success", "created_at": "2026-01-01T00:10:00Z"}
+                    lambda sha, context: {
+                        "context": context,
+                        "state": "success",
+                        "created_at": "2026-01-01T00:10:00Z",
+                        "description": f"{INTEGRITY_SUCCESS_STATUS_DESCRIPTION} (run 88)",
+                    }
                 )
                 result = recover_integrity_status(
                     client,
@@ -1198,6 +1204,84 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                 self.assertEqual(result["reason"], "integrity-job-not-success")
                 self.assertFalse(result["retracted"])
                 self.assertEqual(client.writes, [])
+
+    def test_recovery_retracts_own_stale_success_and_unattributable_success(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("owner-approved", "2026-11-29T13:30:00Z", "unlabeled")]
+
+        class PublishFailRetractClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=fresh, pushed_at="2026-11-29T12:00:00Z")
+                self.latest_status: dict = {
+                    "context": "autoloop-integrity",
+                    "state": "failure",
+                    "created_at": "2026-11-29T13:20:00Z",
+                }
+                self.status_writes: list[tuple[str, str, str, str]] = []
+
+            def get_latest_commit_status(self, sha: str, context: str) -> dict:
+                del sha, context
+                return dict(self.latest_status)
+
+            def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
+                if state == "failure":
+                    raise GuardError("403 compensating write failed")
+                self.latest_status = {
+                    "context": context,
+                    "state": state,
+                    "created_at": "2026-11-29T13:35:00Z",
+                    "description": description,
+                }
+                self.status_writes.append((sha, state, context, description))
+                self._events = list(retracted)
+
+        publish_client = PublishFailRetractClient()
+        kwargs = self._prepare_auto_contract_pr(publish_client)
+        reporter = CommitStatusReporter(
+            publish_client,
+            head_sha=kwargs["head_sha"],
+            context="autoloop-integrity",
+            run_id=77,
+        )
+        with self.assertRaisesRegex(GuardError, "compensating write failed"):
+            verify_pr_integrity(self.repo, publish_status_reporter=reporter, **kwargs)
+        self.assertEqual(len(publish_client.status_writes), 1)
+        published_description = publish_client.status_writes[0][3]
+        self.assertIn("(run 77)", published_description)
+
+        head_sha = "b" * 40
+        cases = (
+            ("own run via description", {"description": published_description}),
+            ("own run via target_url", {"target_url": "https://github.com/Morris-Zin/Embryo/actions/runs/77"}),
+            ("unattributable success", {"description": INTEGRITY_SUCCESS_STATUS_DESCRIPTION}),
+        )
+        for label, status_extra in cases:
+            with self.subTest(case=label):
+                client = RecoveryGitHubClient(
+                    head_sha,
+                    conclusion="failure",
+                    workflow_run_overrides={"run_started_at": "2026-01-01T00:05:00Z"},
+                    job_overrides={"started_at": "2026-01-01T00:09:00Z", "completed_at": "2026-01-01T00:10:00Z"},
+                )
+                client.get_latest_commit_status = (
+                    lambda sha, context, extra=status_extra: {
+                        "context": context,
+                        "state": "success",
+                        "created_at": "2026-01-01T00:09:30Z",
+                        **extra,
+                    }
+                )
+                result = recover_integrity_status(
+                    client,
+                    run_id=77,
+                    head_sha=head_sha,
+                    context="autoloop-integrity",
+                    trusted_workflow_ref="main",
+                )
+                self.assertFalse(result["published"])
+                self.assertEqual(result["reason"], "integrity-job-not-success")
+                self.assertTrue(result["retracted"])
+                self.assertEqual(client.writes, [(head_sha, "failure", "autoloop-integrity")])
 
     def test_paginated_failure_latch_is_found_and_finalize_clears_it(self) -> None:
         class PaginatedStatusClient(FakeGitHubClient):

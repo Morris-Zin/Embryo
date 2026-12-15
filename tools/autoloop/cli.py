@@ -178,15 +178,51 @@ def _add_verification_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--verification-evidence", type=Path, help="Signed coordinator evidence JSON")
 
 
+INTEGRITY_SUCCESS_STATUS_DESCRIPTION = "Autoloop integrity verified on the live PR head"
 INTEGRITY_FAILURE_STATUS_DESCRIPTION = "Autoloop integrity no longer matches the live PR head or labels"
 LABEL_RETRACTION_STATUS_DESCRIPTION = "Autoloop approval label input changed; rerun the gate before merging"
+_STATUS_RUN_ID_RE = re.compile(r"\(run ([1-9][0-9]*)\)")
+_TARGET_URL_RUN_ID_RE = re.compile(r"/actions/runs/([1-9][0-9]*)(?:[/?#]|$)")
+
+
+def _parse_positive_run_id(value: int | str | None) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    text = str(value).strip()
+    if text.isdigit() and int(text) > 0:
+        return int(text)
+    return None
+
+
+def _format_success_status_description(run_id: int | str | None = None) -> str:
+    parsed = _parse_positive_run_id(run_id)
+    if parsed is not None:
+        return f"{INTEGRITY_SUCCESS_STATUS_DESCRIPTION} (run {parsed})"
+    return INTEGRITY_SUCCESS_STATUS_DESCRIPTION
+
+
+def _extract_status_run_id(status: dict[str, Any]) -> int | None:
+    description = status.get("description")
+    if isinstance(description, str):
+        match = _STATUS_RUN_ID_RE.search(description)
+        if match:
+            return int(match.group(1))
+    target_url = status.get("target_url")
+    if isinstance(target_url, str):
+        match = _TARGET_URL_RUN_ID_RE.search(target_url)
+        if match:
+            return int(match.group(1))
+    return None
 
 
 class CommitStatusReporter:
-    def __init__(self, client: Any, *, head_sha: str, context: str) -> None:
+    def __init__(self, client: Any, *, head_sha: str, context: str, run_id: int | str | None = None) -> None:
         self.client = client
         self.head_sha = str(head_sha)
         self.context = str(context)
+        self.run_id = _parse_positive_run_id(run_id)
 
     def report_success(self) -> None:
         latest = self.client.get_latest_commit_status(self.head_sha, self.context)
@@ -196,7 +232,7 @@ class CommitStatusReporter:
             self.head_sha,
             state="success",
             context=self.context,
-            description="Autoloop integrity verified on the live PR head",
+            description=_format_success_status_description(self.run_id),
         )
 
     def report_failure(self) -> None:
@@ -355,7 +391,13 @@ def recover_integrity_status(
                 or integrity_job.get("completed_at")
             )
             job_time = _parse_github_timestamp(raw_job_time, "integrity job started_at")
-            if job_time > success_time:
+            attributed_run_id = _extract_status_run_id(latest)
+            preserved_other_run = (
+                job_time <= success_time
+                and attributed_run_id is not None
+                and attributed_run_id != int(run_id)
+            )
+            if not preserved_other_run:
                 github_client.create_commit_status(
                     head_sha,
                     state="failure",
@@ -562,7 +604,7 @@ def recover_integrity_status(
         head_sha,
         state="success",
         context=context,
-        description="Autoloop integrity verified on the live PR head",
+        description=_format_success_status_description(run_id),
     )
     try:
         recheck_after_publication()
@@ -2278,6 +2320,7 @@ def main(argv: list[str] | None = None) -> int:
                         client,
                         head_sha=str(head_sha),
                         context=str(args.publish_status_context),
+                        run_id=os.environ.get("GITHUB_RUN_ID"),
                     )
 
             result = verify_pr_integrity(
