@@ -358,7 +358,6 @@ impl WorkspaceController {
         let defaults = workspace_currency(client, system_defaults, &boot, &context.default_company);
         let context = &context;
         let defaults = &defaults;
-        let boot = &boot;
         let settings = &settings;
         let metadata = CardMetadata::default();
         let metadata = &metadata;
@@ -376,7 +375,7 @@ impl WorkspaceController {
                     match job {
                         HydrationJob::Card(index, card) => Self::hydrate_number_card(client, card, context, defaults, metadata, index, publish),
                         HydrationJob::Shortcut(index, shortcut) => Self::hydrate_shortcut(client, shortcut, index, publish),
-                        HydrationJob::Chart(index, chart) => Self::hydrate_chart(client, chart, boot, context, settings, index, publish),
+                        HydrationJob::Chart(index, chart) => Self::hydrate_chart(client, chart, context, settings, index, publish),
                     }
                 });
             }
@@ -407,7 +406,6 @@ impl WorkspaceController {
     fn hydrate_chart(
         client: &ErpClient,
         chart: &mut khitmee_erp::workspace::WorkspaceChart,
-        boot: &Value,
         context: &DynamicContext,
         settings: &Value,
         index: usize,
@@ -428,12 +426,9 @@ impl WorkspaceController {
         let mut filters = parse("filters_json");
         for (key, expression) in parse("dynamic_filters_json") {
             let Some(expression) = expression.as_str() else { continue };
-            let value = if expression == "erpnext.utils.get_fiscal_year()" {
-                boot.pointer("/current_fiscal_year/0").cloned()
-            } else {
-                context.evaluate(expression)
-            };
-            if let Some(value) = value { filters.insert(key, value); }
+            if let Some(value) = context.evaluate(expression) {
+                filters.insert(key, value);
+            }
         }
         let config = &settings[&chart.chart_name];
         let override_filters = config.get("filters");
