@@ -283,8 +283,8 @@ fn fetch_item_details(
             row["rate"] = json!(0.0);
             row["price_list_rate"] = reply["price_list_rate"].clone();
             row["rate"] = reply["price_list_rate"].clone();
-            row["amount"] = json!(number(&row["qty"]) * number(&row["rate"]));
         }
+        row["amount"] = json!(number(&row["qty"]) * number(&row["rate"]));
     }
     Ok(())
 }

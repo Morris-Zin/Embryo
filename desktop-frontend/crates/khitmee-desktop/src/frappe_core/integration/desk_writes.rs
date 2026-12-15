@@ -935,7 +935,7 @@ pub(super) fn edit_material_request_row(
         }
         match result {
             Ok((doc, warning)) => {
-                show_transaction_item_result(app, state, desk, doc, Some((index, None)), None);
+                show_transaction_item_result(app, state, desk, doc, Some((index, Some(index))), None);
                 if let Some(warning) = warning {
                     app.set_frappe_message_title("Message".into());
                     app.set_frappe_message_text(warning.into());

@@ -147,6 +147,30 @@ fn material_request_item_selection_posts_desk_context_and_applies_details() {
 }
 
 #[test]
+fn material_request_item_replacement_recalculates_amount_when_price_list_rate_is_unchanged() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            DETAILS => DeskReply::json(json!({"message": {
+                "item_name": "Replacement", "rate": 5, "price_list_rate": 5
+            }})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = fixture(&server, base_doc(json!([
+            {"doctype": "Material Request Item", "name": "row-1", "item_code": "SKU-1", "qty": 2,
+                "rate": 7, "amount": 14, "price_list_rate": 5, "uom": "Nos"}
+        ])));
+        fixture.app.invoke_frappe_grid_edit("items".into(), 0, "item_code".into(), "SKU-2".into());
+        events.until("replacement item details", || fixture.state.borrow().frappe_current_document_payload
+            .as_ref().is_some_and(|doc| doc["items"][0]["item_name"] == "Replacement"));
+
+        let state = fixture.state.borrow();
+        let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+        assert_eq!(row["rate"].as_f64(), Some(5.0));
+        assert_eq!(row["amount"].as_f64(), Some(10.0));
+    });
+}
+
+#[test]
 fn material_request_qty_posts_details_without_overwrite_and_warns_below_minimum() {
     run_ui(|events| {
         let server = DeskServer::new(|request| match request.route.as_str() {
