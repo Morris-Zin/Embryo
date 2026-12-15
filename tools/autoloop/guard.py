@@ -1331,6 +1331,24 @@ class GitHubAPIClient:
             raise GuardError(f"GitHub API returned malformed pull request {pr_number}")
         return pr
 
+    def get_commit_statuses(self, sha: str, context: str) -> list[dict[str, Any]]:
+        statuses: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            data = self._request_json(
+                f"{self.api_url}/repos/{self.repo_slug}/commits/{sha}/statuses?per_page=100&page={page}"
+            )
+            if not isinstance(data, list):
+                raise GuardError(f"GitHub API returned malformed commit statuses for {sha}")
+            for item in data:
+                if not isinstance(item, dict):
+                    raise GuardError(f"GitHub API returned malformed commit statuses for {sha}")
+                if item.get("context") == context:
+                    statuses.append(item)
+            if len(data) < 100:
+                return statuses
+            page += 1
+
     def get_latest_commit_status(self, sha: str, context: str) -> dict[str, Any] | None:
         page = 1
         while True:

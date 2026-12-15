@@ -178,6 +178,10 @@ def _add_verification_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--verification-evidence", type=Path, help="Signed coordinator evidence JSON")
 
 
+INTEGRITY_FAILURE_STATUS_DESCRIPTION = "Autoloop integrity no longer matches the live PR head or labels"
+LABEL_RETRACTION_STATUS_DESCRIPTION = "Autoloop approval label input changed; rerun the gate before merging"
+
+
 class CommitStatusReporter:
     def __init__(self, client: Any, *, head_sha: str, context: str) -> None:
         self.client = client
@@ -200,7 +204,7 @@ class CommitStatusReporter:
             self.head_sha,
             state="failure",
             context=self.context,
-            description="Autoloop integrity no longer matches the live PR head or labels",
+            description=INTEGRITY_FAILURE_STATUS_DESCRIPTION,
         )
 
 
@@ -356,7 +360,7 @@ def recover_integrity_status(
                     head_sha,
                     state="failure",
                     context=context,
-                    description="Autoloop integrity no longer matches the live PR head or labels",
+                    description=INTEGRITY_FAILURE_STATUS_DESCRIPTION,
                 )
                 result["retracted"] = True
         return result
@@ -461,12 +465,21 @@ def recover_integrity_status(
 
     relied_on_approval_labels = candidate_approval_labels.get(pr_number, set())
 
+    unlabeled_events: list[datetime] = []
     for event in github_client.get_pr_events(pr_number):
         if not isinstance(event, dict) or event.get("event") != "unlabeled":
             continue
         event_time = _parse_github_timestamp(event.get("created_at"), "label retraction created_at")
         if event_time >= integrity_started:
             return skipped("label-input-changed-during-integrity-run", pr_number)
+        unlabeled_events.append(event_time)
+
+    def is_correlated_delayed_retraction(status: dict[str, Any]) -> bool:
+        return (
+            status.get("state") == "failure"
+            and status.get("description") == LABEL_RETRACTION_STATUS_DESCRIPTION
+            and bool(unlabeled_events)
+        )
 
     latest = github_client.get_latest_commit_status(head_sha, context)
     if latest is not None:
@@ -477,7 +490,22 @@ def recover_integrity_status(
             return skipped("latest-status-not-recoverable", pr_number)
         latch_time = _parse_github_timestamp(latest.get("created_at"), "failure latch created_at")
         if latch_time >= integrity_started:
-            return skipped("failure-latch-not-before-integrity-run", pr_number)
+            if not is_correlated_delayed_retraction(latest):
+                return skipped("failure-latch-not-before-integrity-run", pr_number)
+            if hasattr(github_client, "get_commit_statuses"):
+                for status in github_client.get_commit_statuses(head_sha, context):
+                    if not isinstance(status, dict):
+                        raise GuardError(f"GitHub API returned malformed commit statuses for {head_sha}")
+                    status_time = _parse_github_timestamp(
+                        status.get("created_at"), "commit status created_at"
+                    )
+                    if status_time < integrity_started:
+                        continue
+                    if (
+                        status.get("state") in {"failure", "error"}
+                        and not is_correlated_delayed_retraction(status)
+                    ):
+                        return skipped("failure-latch-not-before-integrity-run", pr_number)
 
     def recheck_after_publication() -> None:
         try:
@@ -544,7 +572,7 @@ def recover_integrity_status(
                 head_sha,
                 state="failure",
                 context=context,
-                description="Autoloop integrity no longer matches the live PR head or labels",
+                description=INTEGRITY_FAILURE_STATUS_DESCRIPTION,
             )
         except Exception as retract_error:
             raise GuardError(
