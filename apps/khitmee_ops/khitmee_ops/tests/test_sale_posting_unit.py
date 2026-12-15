@@ -661,12 +661,53 @@ class FakeElement {
 		for (const listener of this.listeners[event.type] || []) listener.call(this, event);
 		return !event.defaultPrevented;
 	}
+	get options() {
+		return this.children;
+	}
+	get selectedOptions() {
+		return this.children.filter(child => child.value === this.value);
+	}
+	toggleAttribute(name, force) {
+		const next = force === undefined ? !this.hasAttribute(name) : Boolean(force);
+		if (next) this.setAttribute(name, "");
+		else this.removeAttribute(name);
+		if (name === "disabled") this.disabled = next;
+		if (name === "hidden") this.hidden = next;
+		return next;
+	}
+	matches(selector) {
+		if (selector === 'input[data-action="qty"]') {
+			return this.tagName === "INPUT" && this.dataset.action === "qty";
+		}
+		return false;
+	}
+	closest(selector) {
+		let node = this;
+		while (node) {
+			if (node.tagName === selector.toUpperCase()) return node;
+			node = node.parentNode;
+		}
+		return null;
+	}
+	reportValidity() {
+		return true;
+	}
 	querySelector(selector) {
 		return this.selectorNodes[selector] || null;
 	}
 	querySelectorAll(selector) {
 		if (this.id === "counter-form" && selector === "input, select, button") {
-			return ["warehouse", "item-search", "clear-lines", "submit-print"].map(id => this.ownerDocument.getElementById(id));
+			const controls = ["warehouse", "customer", "payment-mode", "item-search", "clear-lines", "submit-print"]
+				.map(id => this.ownerDocument.getElementById(id))
+				.filter(Boolean);
+			controls.push(...this.ownerDocument.radios);
+			const linesBody = this.ownerDocument.getElementById("lines-body");
+			for (const row of linesBody ? linesBody.children : []) {
+				for (const key of ["dec", "input", "inc", "remove"]) {
+					if (row.selectorNodes[key]) controls.push(row.selectorNodes[key]);
+				}
+			}
+			return controls;
 		}
 		return [];
 	}
@@ -676,11 +717,19 @@ class FakeElement {
 		this.replaceChildren();
 		this.selectorNodes = {};
 		if (!html || !html.includes("line-item")) return;
-		const make = tag => new FakeElement(this.ownerDocument, tag);
+		const make = (tag, action) => {
+			const node = new FakeElement(this.ownerDocument, tag);
+			node.parentNode = this;
+			if (action) node.dataset.action = action;
+			return node;
+		};
 		this.selectorNodes = {
 			strong: make("strong"),
 			".line-item span": make("span"),
-			input: make("input"),
+			dec: make("button", "dec"),
+			input: make("input", "qty"),
+			inc: make("button", "inc"),
+			remove: make("button", "remove"),
 			".line-uom": make("td"),
 			".line-rate": make("td"),
 			".line-amount": make("td"),
@@ -692,14 +741,30 @@ class FakeElement {
 }
 
 class FakeDocument {
-	constructor() {
+	constructor({ salesControls = false } = {}) {
 		this.elements = new Map();
 		this.listeners = {};
-		for (const [id, tag] of [
+		this.activeElement = null;
+		this.radios = [];
+		const ids = [
 			["counter-form", "form"], ["warehouse", "select"], ["item-search", "input"],
 			["clear-lines", "button"], ["search-results", "div"], ["lines-body", "tbody"],
 			["subtotal", "span"], ["total-qty", "span"], ["status", "span"], ["submit-print", "button"],
-		]) {
+		];
+		if (salesControls) {
+			ids.push(
+				["customer", "select"], ["customer-reset-hint", "small"],
+				["payment-mode", "select"], ["price-list", "output"], ["line-count", "strong"]
+			);
+			for (const [value, checked] of [["voucher", true], ["a4", false]]) {
+				const radio = this.createElement("input");
+				radio.name = "printer_type";
+				radio.value = value;
+				radio.checked = checked;
+				this.radios.push(radio);
+			}
+		}
+		for (const [id, tag] of ids) {
 			const element = this.createElement(tag);
 			element.id = id;
 			this.elements.set(id, element);
@@ -714,8 +779,15 @@ class FakeDocument {
 	getElementById(id) {
 		return this.elements.get(id) || null;
 	}
-	querySelector() {
+	querySelector(selector) {
+		if (selector === 'input[name="printer_type"]:checked') {
+			return this.radios.find(radio => radio.checked) || null;
+		}
 		return null;
+	}
+	querySelectorAll(selector) {
+		if (selector === 'input[name="printer_type"]') return this.radios;
+		return [];
 	}
 	addEventListener(type, listener) {
 		(this.listeners[type] ||= []).push(listener);
@@ -736,8 +808,20 @@ function posted(id = original.client_voucher_id) {
 	return response(200, { status: "posted", client_voucher_id: id, voucher_no: voucherNo, receipt });
 }
 
-function createCounter({ stored = null, background = true, lookup, submit, print }) {
-	const document = new FakeDocument();
+function createCounter({
+	stored = null,
+	background = true,
+	showRates = true,
+	salesControls = false,
+	context = {},
+	idPrefix = "generated-",
+	manualTimers = false,
+	searchItem,
+	lookup,
+	submit,
+	print,
+}) {
+	const document = new FakeDocument({ salesControls });
 	const storageMap = new Map(stored ? [[storageKey, JSON.stringify(stored)]] : []);
 	const sessionStorage = {
 		getItem: key => storageMap.get(key) ?? null,
@@ -753,11 +837,13 @@ function createCounter({ stored = null, background = true, lookup, submit, print
 			return response(200, {
 				cashier_user: "cashier@example.test", background_sales_enabled: background,
 				warehouses: [], customers: [], modes_of_payment: [], print_token: null, print_endpoint: null,
+				...context,
 			});
 		}
 		if (url.pathname.endsWith(".search_items")) {
 			const code = url.searchParams.get("q");
-			return response(200, { items: [{ item_code: code, item_name: code, stock_uom: "Nos", rate: 10 }] });
+			const item = searchItem ? searchItem(code) : { item_code: code, item_name: code, stock_uom: "Nos", rate: 10 };
+			return response(200, { items: [item] });
 		}
 		const payload = options.body ? JSON.parse(options.body) : null;
 		const id = payload?.client_voucher_id ?? url.searchParams.get("client_voucher_id");
@@ -766,17 +852,37 @@ function createCounter({ stored = null, background = true, lookup, submit, print
 		return submit(payload, storageMap.get(storageKey));
 	};
 	const window = {
-		crypto: { randomUUID: () => "generated-" + (++idCount) },
+		crypto: { randomUUID: () => idPrefix + (++idCount) },
 		clearTimeout() {},
-		setTimeout(fn, delay) { delays.push(delay); queueMicrotask(fn); },
+		setTimeout(fn, delay) {
+			delays.push(delay);
+			if (!manualTimers) queueMicrotask(fn);
+		},
 		KhitmeePrintBridge: { printReceipt: print || (async () => ({ transport: "companion" })) },
 	};
 	class Clock extends Date { static now() { return fixedMs; } }
 	vm.runInNewContext(source, { window, document, sessionStorage, fetch, URLSearchParams, Date: Clock }, { filename: sourcePath });
-	window.KhitmeeCounterCore.createCounter({
-		mode: "sales", showRates: true, submitEndpoint: endpoint,
-		searchWarehouse: () => "WH", validate: () => ({ warehouse: "WH", customer: "CUST", price_list: "PL" }),
-	});
+	const counterConfig = salesControls
+		? {
+			mode: "sales", showRates, submitEndpoint: endpoint,
+			searchWarehouse: els => els.warehouse.value,
+			validate: els => {
+				if (!els.warehouse.value) throw new Error("Choose a shop warehouse.");
+				if (!els.customer.value) throw new Error("Choose a customer.");
+				if (!els.priceList.value) throw new Error("Price list is not configured.");
+				return {
+					warehouse: els.warehouse.value,
+					customer: els.customer.value,
+					price_list: els.priceList.value,
+					payment_mode: els.paymentMode.value || null,
+				};
+			},
+		}
+		: {
+			mode: "sales", showRates, submitEndpoint: endpoint,
+			searchWarehouse: () => "WH", validate: () => ({ warehouse: "WH", customer: "CUST", price_list: "PL" }),
+		};
+	window.KhitmeeCounterCore.createCounter(counterConfig);
 	return {
 		fetches,
 		delays,
@@ -784,10 +890,56 @@ function createCounter({ stored = null, background = true, lookup, submit, print
 		get stored() { return storageMap.has(storageKey) ? JSON.parse(storageMap.get(storageKey)) : null; },
 		get status() { return document.getElementById("status").textContent; },
 		get rowCount() { return document.getElementById("lines-body").children.length; },
+		get lineCountText() { return document.getElementById("line-count")?.textContent; },
+		get subtotalText() { return document.getElementById("subtotal").textContent; },
 		get clearDisabled() { return document.getElementById("clear-lines").disabled; },
 		get searchDisabled() { return document.getElementById("item-search").disabled; },
 		get warehouseDisabled() { return document.getElementById("warehouse").disabled; },
+		get customerDisabled() { return document.getElementById("customer")?.disabled; },
+		get paymentModeDisabled() { return document.getElementById("payment-mode")?.disabled; },
 		get submitDisabled() { return document.getElementById("submit-print").disabled; },
+		get warehouseValue() { return document.getElementById("warehouse").value; },
+		get customerValue() { return document.getElementById("customer")?.value; },
+		get customerLabel() { return document.getElementById("customer")?.selectedOptions?.[0]?.textContent || ""; },
+		get customerCurrency() { return document.getElementById("customer")?.selectedOptions?.[0]?.dataset?.defaultCurrency || ""; },
+		get paymentModeValue() { return document.getElementById("payment-mode")?.value; },
+		get priceListValue() { return document.getElementById("price-list")?.value; },
+		get printerTypeValue() { return document.querySelector('input[name="printer_type"]:checked')?.value || null; },
+		setWarehouse(value) { document.getElementById("warehouse").value = value; },
+		setCustomer(value, { label, defaultCurrency } = {}) {
+			const select = document.getElementById("customer");
+			if (!select.options.some(opt => opt.value === value)) {
+				const opt = document.createElement("option");
+				opt.value = value;
+				opt.textContent = label || value;
+				opt.dataset.defaultCurrency = defaultCurrency || "";
+				select.appendChild(opt);
+			}
+			select.value = value;
+		},
+		setPaymentMode(value) { document.getElementById("payment-mode").value = value; },
+		setPrinterType(value) {
+			for (const radio of document.querySelectorAll('input[name="printer_type"]')) {
+				radio.checked = radio.value === value;
+			}
+		},
+		rowName(index) {
+			return document.getElementById("lines-body").children[index]?.querySelector(".line-item span")?.textContent || "";
+		},
+		rowRateText(index) {
+			return document.getElementById("lines-body").children[index]?.querySelector(".line-rate")?.textContent || "";
+		},
+		rowQtyDisabled(index) {
+			const row = document.getElementById("lines-body").children[index];
+			return row?.querySelector("input")?.disabled;
+		},
+		setRowQty(index, qty) {
+			const input = document.getElementById("lines-body").children[index].querySelector("input");
+			input.value = String(qty);
+			const event = new FakeEvent("change", { cancelable: true });
+			event.target = input;
+			document.getElementById("lines-body").dispatchEvent(event);
+		},
 		submitForm() { document.getElementById("counter-form").dispatchEvent(new FakeEvent("submit", { cancelable: true })); },
 		async scan(code) {
 			const search = document.getElementById("item-search");
@@ -1015,8 +1167,309 @@ function roundMoneyBatch() {
 	process.stdout.write(JSON.stringify(results));
 }
 
+async function reloadPendingFailedScenario() {
+	const context = {
+		default_warehouse: "WH-DEFAULT",
+		default_price_list: "PL-DEFAULT",
+		warehouses: [
+			{ name: "WH-DEFAULT", warehouse_name: "Default", company: "Company" },
+			{ name: "WH-ALT", warehouse_name: "Alt", company: "Company" },
+		],
+		customers: [{ name: "CUST-1", customer_name: "Customer 1", default_currency: "MMK" }],
+		modes_of_payment: [{ name: "Cash" }, { name: "Card" }],
+		sale_terms: {
+			rounding_method: "Banker's Rounding",
+			rounded_total_enabled: false,
+			default_currency: "MMK",
+			company_currencies: { Company: "MMK" },
+			currencies: {
+				MMK: { rate_precision: 2, amount_precision: 2, total_precision: 2, rounded_total_precision: 2 },
+				KWD: { rate_precision: 3, amount_precision: 3, total_precision: 3, rounded_total_precision: 3 },
+			},
+		},
+	};
+	const searchItem = code => code === "ITEM-001"
+		? {
+			item_code: code,
+			item_name: "Packed Item 001",
+			stock_uom: "Nos",
+			rate: 10,
+			actual_qty: 25,
+			packing_rates: [{ packing_unit: 2, rate: 8 }, { packing_unit: 0, rate: 10 }],
+		}
+		: {
+			item_code: code,
+			item_name: "Name " + code,
+			stock_uom: "Nos",
+			rate: 10,
+			actual_qty: 12,
+		};
+	let initialPost;
+	const beforeReload = createCounter({
+		salesControls: true,
+		context,
+		idPrefix: "orig-",
+		manualTimers: true,
+		searchItem,
+		lookup: () => { throw new Error("initial submit should not poll before reload"); },
+		submit: payload => {
+			initialPost = payload;
+			return response(202, {
+				status: "pending",
+				client_voucher_id: payload.client_voucher_id,
+				pending_age_seconds: 0,
+			});
+		},
+	});
+	await flush();
+	beforeReload.setWarehouse("WH-ALT");
+	beforeReload.setCustomer("CUST-2", { label: "Customer Two", defaultCurrency: "KWD" });
+	beforeReload.setPaymentMode("Card");
+	beforeReload.setPrinterType("a4");
+	for (let index = 1; index <= 100; index += 1) {
+		await beforeReload.scan("ITEM-" + String(index).padStart(3, "0"));
+	}
+	assert.equal(beforeReload.rowCount, 100);
+	beforeReload.submitForm();
+	await flush();
+	const savedPending = beforeReload.stored;
+	assert.equal(savedPending.accepted, true);
+	assert.equal(savedPending.payload.client_voucher_id, "orig-1");
+	assert.equal(Object.prototype.hasOwnProperty.call(initialPost, "snapshot"), false);
+	assert.equal(Object.prototype.hasOwnProperty.call(initialPost.items[0], "packing_rates"), false);
+	assert.equal(Object.prototype.hasOwnProperty.call(initialPost.items[0], "item_name"), false);
+	assert.equal(Object.prototype.hasOwnProperty.call(initialPost.items[0], "actual_qty"), false);
+	assert.equal(savedPending.snapshot.customer.default_currency, "KWD");
+	assert.equal(savedPending.snapshot.lines.length, 100);
+	assert.equal(savedPending.snapshot.lines[0].actual_qty, 25);
+	assert.deepEqual(savedPending.snapshot.lines[0].packing_rates, [
+		{ packing_unit: 2, rate: 8 },
+		{ packing_unit: 0, rate: 10 },
+	]);
+
+	let lookupCount = 0;
+	const resubmissions = [];
+	let printedPayload = null;
+	const afterReload = createCounter({
+		stored: savedPending,
+		salesControls: true,
+		context,
+		idPrefix: "retry-",
+		lookup: id => {
+			lookupCount += 1;
+			assert.equal(id, lookupCount <= 2 ? "orig-1" : "retry-1");
+			if (lookupCount === 1) {
+				assert.equal(afterReload.rowCount, 100);
+				assert.equal(afterReload.warehouseValue, "WH-ALT");
+				assert.equal(afterReload.customerValue, "CUST-2");
+				assert.equal(afterReload.customerLabel, "Customer Two");
+				assert.equal(afterReload.customerCurrency, "KWD");
+				assert.equal(afterReload.rowName(0), "Packed Item 001");
+				assert.equal(afterReload.rowRateText(0), "10.000");
+				assert.equal(afterReload.paymentModeValue, "Card");
+				assert.equal(afterReload.priceListValue, "PL-DEFAULT");
+				assert.equal(afterReload.printerTypeValue, "a4");
+				assert.equal(afterReload.clearDisabled, true);
+				assert.equal(afterReload.searchDisabled, true);
+				assert.equal(afterReload.warehouseDisabled, true);
+				assert.equal(afterReload.paymentModeDisabled, true);
+				assert.equal(afterReload.rowQtyDisabled(0), true);
+				return response(200, { status: "pending", client_voucher_id: "orig-1", pending_age_seconds: 2 });
+			}
+			if (lookupCount === 2) {
+				return response(200, {
+					status: "failed",
+					client_voucher_id: "orig-1",
+					error: { message: "Insufficient stock for ITEM-001." },
+				});
+			}
+			return posted("retry-1");
+		},
+		submit: payload => {
+			resubmissions.push(payload);
+			return response(202, {
+				status: "pending",
+				client_voucher_id: payload.client_voucher_id,
+				pending_age_seconds: 0,
+			});
+		},
+		print: async payload => {
+			printedPayload = payload;
+			return { transport: "companion" };
+		},
+	});
+	await flush();
+	assert.equal(lookupCount, 2);
+	assert.equal(afterReload.stored, null);
+	assert.equal(afterReload.status, "Insufficient stock for ITEM-001.");
+	assert.equal(afterReload.rowCount, 100);
+	assert.equal(afterReload.lineCountText, "100");
+	assert.equal(afterReload.warehouseValue, "WH-ALT");
+	assert.equal(afterReload.customerValue, "CUST-2");
+	assert.equal(afterReload.customerLabel, "Customer Two");
+	assert.equal(afterReload.customerCurrency, "KWD");
+	assert.equal(afterReload.rowName(0), "Packed Item 001");
+	assert.equal(afterReload.rowRateText(0), "10.000");
+	assert.equal(afterReload.paymentModeValue, "Card");
+	assert.equal(afterReload.priceListValue, "PL-DEFAULT");
+	assert.equal(afterReload.printerTypeValue, "a4");
+	assert.equal(afterReload.clearDisabled, false);
+	assert.equal(afterReload.searchDisabled, false);
+	assert.equal(afterReload.warehouseDisabled, false);
+	assert.equal(afterReload.paymentModeDisabled, false);
+	assert.equal(afterReload.customerDisabled, true);
+	assert.equal(afterReload.submitDisabled, false);
+	assert.equal(afterReload.rowQtyDisabled(0), false);
+
+	afterReload.setRowQty(0, 2);
+	assert.equal(afterReload.rowRateText(0), "8.000");
+	afterReload.setPaymentMode("Cash");
+	afterReload.submitForm();
+	await flush();
+	assert.equal(resubmissions.length, 1);
+	assert.equal(resubmissions[0].client_voucher_id, "retry-1");
+	assert.equal(resubmissions[0].corrects_client_voucher_id, "orig-1");
+	assert.equal(resubmissions[0].warehouse, "WH-ALT");
+	assert.equal(resubmissions[0].customer, "CUST-2");
+	assert.equal(resubmissions[0].payment_mode, "Cash");
+	assert.equal(resubmissions[0].price_list, "PL-DEFAULT");
+	assert.equal(resubmissions[0].printer_type, "a4");
+	assert.equal(resubmissions[0].items.length, 100);
+	assert.deepEqual(resubmissions[0].items[0], { item_code: "ITEM-001", qty: 2, uom: "Nos", rate: 8 });
+	assert.equal(resubmissions[0].displayed_terms.rates[0], "8.000");
+	assert.equal(resubmissions[0].displayed_terms.amounts[0], "16.000");
+	assert.equal(resubmissions[0].displayed_terms.total, "1006.000");
+	assert.equal(Object.prototype.hasOwnProperty.call(resubmissions[0], "snapshot"), false);
+	assert.equal(printedPayload.printer_type, "a4");
+	assert.equal(afterReload.stored, null);
+	assert.equal(afterReload.rowCount, 0);
+	assert.match(afterReload.status, new RegExp("^Submitted " + voucherNo));
+}
+
+async function reloadHiddenRatesSnapshotScenario() {
+	const context = {
+		default_warehouse: "WH-DEFAULT",
+		default_price_list: "PL-DEFAULT",
+		warehouses: [{ name: "WH-DEFAULT", warehouse_name: "Default" }],
+		customers: [{ name: "CUST-1", customer_name: "Customer 1" }],
+		modes_of_payment: [{ name: "Cash" }],
+	};
+	const beforeReload = createCounter({
+		showRates: false,
+		salesControls: true,
+		context,
+		idPrefix: "hidden-",
+		manualTimers: true,
+		searchItem: code => ({
+			item_code: code,
+			item_name: "Hidden Rate " + code,
+			stock_uom: "Nos",
+			rate: 12.5,
+			actual_qty: 9,
+		}),
+		lookup: () => { throw new Error("initial submit should not poll before reload"); },
+		submit: payload => {
+			assert.equal(Object.prototype.hasOwnProperty.call(payload.items[0], "rate"), false);
+			return response(202, { status: "pending", client_voucher_id: payload.client_voucher_id, pending_age_seconds: 0 });
+		},
+	});
+	await flush();
+	beforeReload.setCustomer("CUST-1");
+	for (let index = 1; index <= 100; index += 1) {
+		await beforeReload.scan("ITEM-" + String(index).padStart(3, "0"));
+	}
+	beforeReload.submitForm();
+	await flush();
+	const savedPending = beforeReload.stored;
+	assert.equal(savedPending.snapshot.lines[0].item_name, "Hidden Rate ITEM-001");
+	assert.equal(savedPending.snapshot.lines[0].actual_qty, 9);
+	assert.equal(savedPending.snapshot.lines[0].rate, 12.5);
+
+	const afterReload = createCounter({
+		stored: savedPending,
+		showRates: false,
+		salesControls: true,
+		context,
+		lookup: () => response(200, {
+			status: "failed",
+			client_voucher_id: "hidden-1",
+			error: { message: "Stopped on hidden-rate basket." },
+		}),
+		submit: () => { throw new Error("should not resubmit automatically"); },
+	});
+	await flush();
+	assert.equal(afterReload.rowCount, 100);
+	assert.equal(afterReload.rowName(0), "Hidden Rate ITEM-001");
+	assert.equal(afterReload.stored, null);
+	assert.equal(afterReload.status, "Stopped on hidden-rate basket.");
+}
+
+async function reloadPendingNeedsReviewScenario() {
+	const context = {
+		default_warehouse: "WH-DEFAULT",
+		default_price_list: "PL-DEFAULT",
+		warehouses: [{ name: "WH-DEFAULT", warehouse_name: "Default" }, { name: "WH-ALT", warehouse_name: "Alt" }],
+		customers: [{ name: "CUST-1", customer_name: "Customer 1" }],
+		modes_of_payment: [{ name: "Cash" }, { name: "Card" }],
+	};
+	const items = Array.from({ length: 100 }, (_, index) => ({
+		item_code: "ITEM-" + String(index + 1).padStart(3, "0"),
+		qty: 1,
+		uom: "Nos",
+		rate: 10,
+	}));
+	const pending = {
+		payload: {
+			client_voucher_id: "review-sale-1",
+			warehouse: "WH-ALT",
+			customer: "CUST-2",
+			price_list: "PL-DEFAULT",
+			payment_mode: "Card",
+			printer_type: "a4",
+			items,
+		},
+		accepted: true,
+	};
+	let lookupCount = 0;
+	const screen = createCounter({
+		stored: pending,
+		salesControls: true,
+		context,
+		lookup: () => {
+			lookupCount += 1;
+			if (lookupCount === 1) {
+				return response(200, { status: "pending", client_voucher_id: "review-sale-1", pending_age_seconds: 1 });
+			}
+			return response(200, {
+				status: "needs_review",
+				client_voucher_id: "review-sale-1",
+				error: { message: "Needs supervisor review." },
+			});
+		},
+		submit: () => { throw new Error("needs_review recovery must not repost"); },
+	});
+	await flush();
+	assert.equal(lookupCount, 2);
+	assert.equal(screen.status, "Needs supervisor review.");
+	assert.deepEqual(screen.stored, pending);
+	assert.equal(screen.rowCount, 100);
+	assert.equal(screen.warehouseValue, "WH-ALT");
+	assert.equal(screen.customerValue, "CUST-2");
+	assert.equal(screen.paymentModeValue, "Card");
+	assert.equal(screen.printerTypeValue, "a4");
+	assert.equal(screen.clearDisabled, true);
+	assert.equal(screen.searchDisabled, true);
+	assert.equal(screen.warehouseDisabled, true);
+	assert.equal(screen.paymentModeDisabled, true);
+	assert.equal(screen.rowQtyDisabled(0), true);
+	assert.equal(screen.submitDisabled, false);
+}
+
 async function main() {
 	if (scenario === "recovery") await recoveryScenario();
+	else if (scenario === "reload-pending-failed") await reloadPendingFailedScenario();
+	else if (scenario === "reload-hidden-rates") await reloadHiddenRatesSnapshotScenario();
+	else if (scenario === "reload-pending-needs-review") await reloadPendingNeedsReviewScenario();
 	else if (scenario === "rejected-recovery") await rejectedRecoveryScenario();
 	else if (scenario === "needs-review-409") await needsReview409Scenario();
 	else if (scenario === "idempotency-conflict-409") await idempotencyConflict409Scenario();
@@ -1059,6 +1512,15 @@ class TestCounterCoreRegression(unittest.TestCase):
 
 	def test_recovery_status_throttle_keeps_original_sale_identity(self):
 		self.run_counter_scenario("recovery")
+
+	def test_reload_pending_failed_rehydrates_basket_and_resubmits(self):
+		self.run_counter_scenario("reload-pending-failed")
+
+	def test_reload_hidden_rates_restores_snapshot_metadata(self):
+		self.run_counter_scenario("reload-hidden-rates")
+
+	def test_reload_pending_needs_review_keeps_basket_and_selections(self):
+		self.run_counter_scenario("reload-pending-needs-review")
 
 	def test_definitively_rejected_recovery_post_unfreezes_the_sale(self):
 		self.run_counter_scenario("rejected-recovery")
