@@ -1,6 +1,6 @@
 use super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
 use super::desk_writes;
-use crate::frappe_core::Route;
+use crate::frappe_core::{form::refresh_frappe_form, Route};
 use serde_json::{json, Value};
 use slint::Model;
 
@@ -13,6 +13,9 @@ fn metadata() -> Value {
             {"fieldname": "schedule_date", "fieldtype": "Date"},
             {"fieldname": "material_request_type", "fieldtype": "Select"},
             {"fieldname": "customer", "fieldtype": "Link", "options": "Customer", "label": "Customer"},
+            {"fieldname": "buying_price_list", "fieldtype": "Link", "options": "Price List"},
+            {"fieldname": "company", "fieldtype": "Link", "options": "Company"},
+            {"fieldname": "letter_head", "fieldtype": "Link", "options": "Letter Head"},
             {"fieldname": "set_warehouse", "fieldtype": "Link", "options": "Warehouse", "label": "Set Target Warehouse"},
             {"fieldname": "set_from_warehouse", "fieldtype": "Link", "options": "Warehouse"},
             {"fieldname": "items", "fieldtype": "Table", "options": "Material Request Item"}
@@ -36,7 +39,7 @@ fn install(fixture: &DeskFixture, doc: Value) {
         state.frappe_active_doctype = 0;
         state.frappe_current_document = doc["name"].as_str().unwrap_or_default().to_owned();
         state.frappe_current_document_payload = Some(doc);
-        state.frappe_boot = Some(json!({"user": {"name": "Administrator", "defaults": {"currency": ["MMK"]}}}));
+        state.frappe_boot = Some(json!({"user": {"name": "Administrator", "defaults": {"currency": ["MMK"], "buying_price_list": ["Standard Buying"]}}}));
         state.frappe_metadata.insert("Material Request".into(), metadata());
         state.desk_loads.form_extras = Some(Default::default());
     }
@@ -353,5 +356,50 @@ fn material_request_type_edit_refreshes_warehouse_labels() {
         events.until("material request labels", || fixture.app.get_frappe_form_fields().iter()
             .any(|field| field.key == "set_warehouse" && field.label == "Set From Warehouse"));
         assert!(fixture.app.get_frappe_child_columns().iter().any(|column| column.label == "From Warehouse"));
+    });
+}
+
+#[test]
+fn material_request_load_applies_permitted_default_buying_price_list() {
+    run_ui(|events| {
+        let mut saved = base_doc(json!([]));
+        saved.as_object_mut().unwrap().remove("buying_price_list");
+        let server_doc = saved.clone();
+        let server = DeskServer::new(move |request| {
+            if request.route.starts_with("GET /api/method/frappe.client.has_permission?") {
+                DeskReply::json(json!({"message": {"has_permission": true}}))
+            } else if request.route.starts_with("GET /api/resource/Material%20Request/") {
+                DeskReply::json(json!({"data": server_doc}))
+            } else {
+                DeskReply::json(json!({"message": {}}))
+            }
+        });
+        let fixture = fixture(&server, saved);
+        refresh_frappe_form(&fixture.app, &mut fixture.state.borrow_mut(), "MR-1");
+        events.until("default buying price list", || {
+            let state = fixture.state.borrow();
+            state.frappe_form_dirty && state.frappe_current_document_payload.as_ref()
+                .is_some_and(|doc| doc["buying_price_list"] == "Standard Buying")
+        });
+        assert!(server.requests.lock().unwrap().iter().any(|request| request.route ==
+            "GET /api/method/frappe.client.has_permission?doctype=Price+List&docname=Standard+Buying&perm_type=read"));
+    });
+}
+
+#[test]
+fn material_request_company_change_fetches_the_default_letter_head() {
+    run_ui(|events| {
+        const LETTER: &str = "GET /api/method/frappe.client.get_value?doctype=Company&fieldname=default_letter_head&filters=Other";
+        let server = DeskServer::new(|request| DeskReply::json(json!({"message": match request.route.as_str() {
+            LETTER => json!({"default_letter_head": "Other Letterhead"}),
+            _ if request.route.contains("validate_link_and_fetch") => json!({"name": "Other"}),
+            _ => json!({}),
+        }})));
+        let fixture = fixture(&server, base_doc(json!([])));
+        desk_writes::choose_form_link(&fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(),
+            "company".into(), "Company".into(), "Other".into());
+        events.until("material request letter head", || fixture.state.borrow().frappe_current_document_payload
+            .as_ref().is_some_and(|doc| doc["letter_head"] == "Other Letterhead"));
+        assert_eq!(server.requests.lock().unwrap().iter().filter(|request| request.route == LETTER).count(), 1);
     });
 }

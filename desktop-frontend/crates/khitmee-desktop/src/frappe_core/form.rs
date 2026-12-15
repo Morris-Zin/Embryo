@@ -2328,6 +2328,7 @@ struct LoadedForm {
     stale_metadata: bool,
     round_row_wise_tax: Option<bool>,
     journal_refresh: (bool, Option<String>),
+    price_list_defaulted: bool,
     extras: FormExtras,
 }
 
@@ -2366,7 +2367,7 @@ struct FormLoadRequest {
 }
 
 fn load_form(client: &ErpClient, request: FormLoadRequest) -> Result<Option<LoadedForm>, String> {
-    use super::integration::{exchange_rate_revaluation, journal_entry, payment_reconciliation};
+    use super::integration::{exchange_rate_revaluation, journal_entry, material_request, payment_reconciliation};
     let FormLoadRequest { target, name, pending, loaded, metadata, boot, dimensions, dirty, refresh_journal, hide_empty, defaults } = request;
     let name = if name.is_empty() && pending.is_none() {
         let Some(name) = super::integration::form_document_fallback(client, &target) else {
@@ -2478,6 +2479,7 @@ fn load_form(client: &ErpClient, request: FormLoadRequest) -> Result<Option<Load
             }
             document
         };
+        let price_list_defaulted = material_request::apply_default_buying_price_list(client, boot.as_ref(), &mut document);
         let journal_refresh = if refresh_journal {
             journal_entry::refresh_draft(client, &mut document, &super::transaction_totals::TransactionSettings {
                 defaults: &defaults, boot: boot.as_ref(), metadata: Some(&metadata),
@@ -2509,7 +2511,7 @@ fn load_form(client: &ErpClient, request: FormLoadRequest) -> Result<Option<Load
             ..FormExtras::default()
         };
         let round_row_wise_tax = round_row_wise_tax_request.join().expect("Desk rounding settings request");
-        Ok(Some(LoadedForm { name: name.clone(), metadata, document, boot, stale_metadata, round_row_wise_tax, journal_refresh, extras }))
+        Ok(Some(LoadedForm { name: name.clone(), metadata, document, boot, stale_metadata, round_row_wise_tax, journal_refresh, price_list_defaulted, extras }))
     })
 }
 
@@ -2557,7 +2559,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         }),
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
-                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, journal_refresh, mut extras } = loaded;
+                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, journal_refresh, price_list_defaulted, mut extras } = loaded;
                 // An explicit preview already includes the edits that requested it.
                 // Only keep the dirty payload if it changed during that load.
                 if state.frappe_form_dirty && draft_before_load.as_ref()
@@ -2604,6 +2606,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                 state.desk_loads.form_loaded = (state.desk_loads.write_revision == write_revision)
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
+                if price_list_defaulted {
+                    state.frappe_form_dirty = true;
+                }
                 state.frappe_current_document_payload = Some(document.clone());
                 extras.party_overview = state.desk_loads.form_extras.as_ref().filter(|_| matching)
                     .and_then(|current| current.party_overview.clone());

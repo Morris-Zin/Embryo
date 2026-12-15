@@ -1,5 +1,5 @@
 // Web source: erpnext/stock/doctype/material_request/material_request.js.
-use crate::frappe_core::form::frappe_truthy;
+use crate::frappe_core::{form::frappe_truthy, transaction_totals::TransactionSettings};
 use khitmee_erp::{friendly_message, ErpClient};
 use serde_json::{json, Map, Value};
 
@@ -30,8 +30,43 @@ pub(crate) fn customer_required(doc: &Value) -> bool {
     doc["doctype"] == DOCTYPE && doc["material_request_type"] == "Customer Provided"
 }
 
+pub(crate) fn apply_default_buying_price_list(client: &ErpClient, boot: Option<&Value>, doc: &mut Value) -> bool {
+    if doc["doctype"] != DOCTYPE || frappe_truthy(doc.get("buying_price_list")) {
+        return false;
+    }
+    let Some(price_list) = boot.and_then(|boot| crate::frappe_core::transaction_defaults::user_default(&boot["user"]["defaults"]["buying_price_list"]))
+    else { return false };
+    let permitted = client.get_method("frappe.client.has_permission", &[
+        ("doctype", "Price List"), ("docname", price_list), ("perm_type", "read"),
+    ]).ok().is_some_and(|reply| reply["has_permission"] == true || reply == true);
+    if permitted {
+        doc["buying_price_list"] = json!(price_list);
+    }
+    permitted
+}
+
 pub(super) fn handles_header(doc: &Value, field: &str) -> bool {
-    doc["doctype"] == DOCTYPE && matches!(field, "transaction_date" | "schedule_date" | "material_request_type" | "set_from_warehouse")
+    doc["doctype"] == DOCTYPE && matches!(field, "transaction_date" | "schedule_date" | "material_request_type" | "set_from_warehouse" | "company")
+}
+
+pub(super) fn apply_company(client: &ErpClient, doc: &mut Value, settings: &TransactionSettings) -> Result<(), String> {
+    if doc["doctype"] != DOCTYPE {
+        return Ok(());
+    }
+    let has_letter_head = settings.metadata.and_then(|meta| super::frappe_root_meta(meta, DOCTYPE))
+        .is_some_and(|meta| super::frappe_fields(&meta).iter().any(|field| field["fieldname"] == "letter_head"));
+    if !has_letter_head {
+        return Ok(());
+    }
+    let Some(company) = doc["company"].as_str().filter(|value| !value.is_empty()).map(str::to_owned)
+    else { return Ok(()) };
+    let defaults = client.get_method("frappe.client.get_value", &[
+        ("doctype", "Company"), ("fieldname", "default_letter_head"), ("filters", &company),
+    ]).map_err(|error| friendly_message(error.as_ref()))?;
+    if frappe_truthy(defaults.get("default_letter_head")) {
+        doc["letter_head"] = defaults["default_letter_head"].clone();
+    }
+    Ok(())
 }
 
 pub(super) fn handles_row(doc: &Value, table: &str, field: &str) -> bool {

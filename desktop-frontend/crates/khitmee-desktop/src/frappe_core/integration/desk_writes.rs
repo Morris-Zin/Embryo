@@ -1859,6 +1859,9 @@ fn apply_edited_header(
         if key == "set_from_warehouse" {
             material_request::refresh_from_warehouse_rows(client, boot, doc)?;
         }
+        if key == "company" {
+            material_request::apply_company(client, doc, settings)?;
+        }
         return Ok(None);
     }
     if super::stock_manufacturing::handles(doc, key) {
