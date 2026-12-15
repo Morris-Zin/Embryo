@@ -1536,9 +1536,6 @@ def run_python_tests(root):
 
 	def tools_verify_suite():
 		assert_tests_ran("tools", run(unittest_parallel_command(root, wsl=wsl), root))
-		# Separate invocation (own -t tools import root, own timeout). Keep it after
-		# the shared tools suite: overlapping both CPU-heavy suites starved the tools
-		# run past its timeout even when their worker counts summed to the host CPUs.
 		assert_tests_ran(
 			VERIFY_FAST_SUITE,
 			run(
