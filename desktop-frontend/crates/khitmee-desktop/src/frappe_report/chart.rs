@@ -23,7 +23,7 @@ pub(crate) fn project_formatted(
         _ => "Bar",
     };
     let values: Vec<f64> = chart.datasets.iter()
-        .flat_map(|series| series.values.iter().take(slots).copied())
+        .flat_map(|series| (0..slots).map(|slot| series.values.get(slot).copied().unwrap_or(0.0)))
         .collect();
     let interval_values = frappe_chart_intervals(&values, matches!(chart.chart_type.as_str(), "line" | "area"));
     let low = interval_values.first().copied().unwrap_or(0.0);
@@ -221,6 +221,10 @@ mod tests {
         let line = project_formatted(&chart("line", &[&[120.0, 240.0]]), short_number, short_number, short_number);
         assert_eq!(ticks(&line), vec!["100", "150", "200", "250"]);
         assert_eq!(line.zero, 0.0);
+
+        let short = project_formatted(&chart("line", &[&[120.0]]), short_number, short_number, short_number);
+        assert_eq!(ticks(&short).first().map(String::as_str), Some("0"));
+        assert!(short.samples.iter().all(|sample| (0.0..=1.0).contains(&sample.ratio)));
 
         let mixed = project_formatted(&chart("bar", &[&[-90.0, 150.0]]), short_number, short_number, short_number);
         assert_eq!(ticks(&mixed), vec!["-100", "-50", "0", "50", "100", "150"]);
