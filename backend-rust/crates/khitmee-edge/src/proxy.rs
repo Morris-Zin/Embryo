@@ -13,11 +13,12 @@ use axum::response::Response;
 use bytes::Bytes;
 use futures_core::Stream;
 use http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
-use tokio::sync::OwnedSemaphorePermit;
+
+use crate::oracle_admission::OraclePermit;
 
 struct PermitGuardedOracleStream {
     inner: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>>,
-    permit: Option<OwnedSemaphorePermit>,
+    permit: Option<OraclePermit>,
 }
 
 impl Stream for PermitGuardedOracleStream {
@@ -56,7 +57,7 @@ pub async fn forward_to_oracle(
     uri: &Uri,
     headers: &HeaderMap,
     body: Bytes,
-    response_permit: Option<OwnedSemaphorePermit>,
+    response_permit: Option<OraclePermit>,
 ) -> Response {
     let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
     let mut target_url = String::with_capacity(oracle_base_url.len() + path_and_query.len());

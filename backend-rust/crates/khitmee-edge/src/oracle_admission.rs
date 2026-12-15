@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, RwLockReadGuard, Semaphore};
 
 use crate::config::EdgeConfig;
 
@@ -149,7 +149,52 @@ impl AdmissionLane {
 }
 
 #[derive(Debug)]
+pub struct StockCoordination {
+    turn: Arc<RwLock<()>>,
+    native_waiters: Semaphore,
+    max_wait: Duration,
+}
+
+impl StockCoordination {
+    fn new(permits: usize, queue: usize, wait_ms: u64) -> Option<Self> {
+        (permits == 1 && queue > 0 && wait_ms > 0).then(|| Self {
+            turn: Arc::new(RwLock::new(())),
+            native_waiters: Semaphore::new(queue),
+            max_wait: Duration::from_millis(wait_ms),
+        })
+    }
+
+    pub async fn native_turn(&self) -> Option<RwLockReadGuard<'_, ()>> {
+        if let Ok(turn) = self.turn.try_read() {
+            return Some(turn);
+        }
+        let Ok(_slot) = self.native_waiters.try_acquire() else {
+            tracing::debug!("stock coordination queue full, using database locks");
+            return None;
+        };
+        tokio::time::timeout(self.max_wait, self.turn.read())
+            .await
+            .inspect_err(|_| tracing::debug!("native stock wait expired, using database locks"))
+            .ok()
+    }
+
+    async fn python_turn(&self) -> Option<OwnedRwLockWriteGuard<()>> {
+        tokio::time::timeout(self.max_wait, self.turn.clone().write_owned())
+            .await
+            .inspect_err(|_| tracing::debug!("Python stock wait expired, using database locks"))
+            .ok()
+    }
+}
+
+#[derive(Debug)]
+pub struct OraclePermit {
+    _stock_turn: Option<OwnedRwLockWriteGuard<()>>,
+    _lane: OwnedSemaphorePermit,
+}
+
+#[derive(Debug)]
 pub struct OracleAdmission {
+    pub stock_coordination: Option<StockCoordination>,
     python_report: AdmissionLane,
     python_stock_write: AdmissionLane,
     retry_after_seconds: u64,
@@ -158,6 +203,11 @@ pub struct OracleAdmission {
 impl OracleAdmission {
     pub fn from_config(config: &EdgeConfig) -> Self {
         Self {
+            stock_coordination: StockCoordination::new(
+                config.oracle_stock_write_permits,
+                config.oracle_stock_write_queue,
+                config.stock_coordination_ms,
+            ),
             python_report: AdmissionLane::new(
                 config.oracle_report_permits,
                 config.oracle_report_queue,
@@ -186,11 +236,23 @@ impl OracleAdmission {
     pub async fn acquire(
         &self,
         class: OracleAdmissionClass,
-    ) -> Result<OwnedSemaphorePermit, AdmissionRejection> {
-        match class {
-            OracleAdmissionClass::PythonReport => self.python_report.acquire().await,
-            OracleAdmissionClass::PythonStockWrite => self.python_stock_write.acquire().await,
-        }
+        authenticated: impl Future<Output = bool>,
+    ) -> Result<OraclePermit, AdmissionRejection> {
+        let lane = match class {
+            OracleAdmissionClass::PythonReport => &self.python_report,
+            OracleAdmissionClass::PythonStockWrite => &self.python_stock_write,
+        };
+        let permit = lane.acquire().await?;
+        let turn = match (&self.stock_coordination, class) {
+            (Some(order), OracleAdmissionClass::PythonStockWrite) if authenticated.await => {
+                order.python_turn().await
+            }
+            _ => None,
+        };
+        Ok(OraclePermit {
+            _stock_turn: turn,
+            _lane: permit,
+        })
     }
 
     pub fn snapshot(&self) -> BTreeMap<String, AdmissionLaneSnapshot> {
@@ -281,6 +343,65 @@ pub fn fallback_admission_class(path: &str, body: &[u8]) -> Option<OracleAdmissi
 mod tests {
     use super::*;
 
+    #[test]
+    fn stock_coordination_requires_opt_in_and_a_single_queued_writer() {
+        for (permits, queue, wait) in [(0, 8, 100), (2, 8, 100), (1, 0, 100), (1, 8, 0)] {
+            assert!(StockCoordination::new(permits, queue, wait).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn only_stock_admission_holds_the_python_turn_until_response_drop() {
+        let admission = OracleAdmission {
+            stock_coordination: StockCoordination::new(1, 1, 500),
+            python_report: AdmissionLane::new(1, 1, Duration::from_secs(1)),
+            python_stock_write: AdmissionLane::new(1, 1, Duration::from_secs(1)),
+            retry_after_seconds: 5,
+        };
+        let order = admission.stock_coordination.as_ref().unwrap();
+        let _report = admission
+            .acquire(OracleAdmissionClass::PythonReport, async { panic!("unexpected auth lookup") })
+            .await
+            .unwrap();
+        assert!(order.turn.try_read().is_ok());
+        let guest = admission
+            .acquire(OracleAdmissionClass::PythonStockWrite, async { false })
+            .await
+            .unwrap();
+        assert!(order.turn.try_read().is_ok());
+        drop(guest);
+        let stock = admission
+            .acquire(OracleAdmissionClass::PythonStockWrite, async { true })
+            .await
+            .unwrap();
+        assert!(order.turn.try_read().is_err());
+        drop(stock);
+        assert!(order.turn.try_read().is_ok());
+        assert_eq!(admission.python_stock_write.semaphore.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn native_writes_can_overlap_but_yield_to_python_with_a_deadline() {
+        let order = StockCoordination::new(1, 1, 10).unwrap();
+        let first = order.native_turn().await.unwrap();
+        let second = order.native_turn().await.unwrap();
+        assert!(order.python_turn().await.is_none());
+        drop((first, second));
+        let exclusive = order.python_turn().await.unwrap();
+        let waiting = order.native_turn();
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("native write did not wait"),
+            _ = std::future::ready(()) => {}
+        }
+        assert!(order.native_turn().await.is_none());
+        assert!(waiting.await.is_none());
+        assert_eq!(order.native_waiters.available_permits(), 1);
+        drop(exclusive);
+        assert!(order.native_turn().await.is_some());
+    }
+
     #[tokio::test]
     async fn cancelled_waiter_releases_its_queue_slot() {
         let lane = AdmissionLane::new(1, 1, Duration::from_secs(60));
@@ -345,6 +466,7 @@ mod tests {
     #[test]
     fn zero_permit_stock_write_lane_is_disabled() {
         let admission = OracleAdmission {
+            stock_coordination: None,
             python_report: AdmissionLane::new(1, 1, Duration::from_millis(20)),
             python_stock_write: AdmissionLane::new(0, 8, Duration::from_millis(20)),
             retry_after_seconds: 5,

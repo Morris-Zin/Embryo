@@ -848,7 +848,8 @@ async fn dispatch_request(State(state): State<AppState>, req: Request) -> Respon
         if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
             && state.oracle_admission.is_enabled(class)
         {
-            match state.oracle_admission.acquire(class).await {
+            let authenticated = verified_stock_submission(&state, &method, &headers);
+            match state.oracle_admission.acquire(class, authenticated).await {
                 Ok(permit) => response_permit = Some(permit),
                 Err(rejection) => {
                     admission_rejection = Some((class, rejection));
@@ -1034,6 +1035,12 @@ async fn execute_hot_route(
         .await;
     }
 
+    let stock_turn = match &state.oracle_admission.stock_coordination {
+        Some(order) if matches!(route, HotRoute::SubmitSale | HotRoute::SubmitTransfer) => {
+            order.native_turn().await
+        }
+        _ => None,
+    };
     let outcome: Result<EngineOutcome<Response>, EngineError> = match route {
         HotRoute::SubmitSale => match parse_submit_sale(&params) {
             Ok(req) => state
@@ -1249,6 +1256,7 @@ async fn execute_hot_route(
         HotRoute::DirectProxy => Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint)),
     };
 
+    drop(stock_turn);
     match outcome {
         Ok(EngineOutcome::Handled(resp)) => {
             state
@@ -1276,6 +1284,30 @@ where
         EngineOutcome::Handled(v) => EngineOutcome::Handled(f(v)),
         EngineOutcome::Fallback(r) => EngineOutcome::Fallback(r),
     }
+}
+
+async fn verified_stock_submission(state: &AppState, method: &Method, headers: &HeaderMap) -> bool {
+    let site = &state.config.site_name;
+    if method != Method::POST
+        || headers.get("x-frappe-site-name").is_some_and(|value| {
+            !value.to_str().is_ok_and(|name| name.trim().eq_ignore_ascii_case(site))
+        })
+    {
+        return false;
+    }
+    matches!(
+        resolve_auth_context(
+            &state.pool,
+            headers,
+            method,
+            site,
+            None,
+            None,
+            state.config.ignore_csrf,
+        )
+        .await,
+        AuthResolution::Authenticated(_)
+    )
 }
 
 async fn proxy_fallback(
@@ -1310,7 +1342,8 @@ async fn proxy_fallback(
     if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
         && state.oracle_admission.is_enabled(class)
     {
-        match state.oracle_admission.acquire(class).await {
+        let authenticated = verified_stock_submission(state, method, headers);
+        match state.oracle_admission.acquire(class, authenticated).await {
             Ok(permit) => response_permit = Some(permit),
             Err(rejection) => {
                 let resp = oracle_admission_rejection_response(
@@ -1833,6 +1866,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 8,
             oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -1964,6 +1998,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 8,
             oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2138,6 +2173,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 8,
             oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2215,6 +2251,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 8,
             oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2342,6 +2379,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 8,
             oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2490,6 +2528,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 1,
             oracle_stock_write_queue_timeout_secs: 2,
+            stock_coordination_ms: 1000,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2622,6 +2661,7 @@ mod tests {
             oracle_stock_write_permits: 0,
             oracle_stock_write_queue: 1,
             oracle_stock_write_queue_timeout_secs: 1,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
