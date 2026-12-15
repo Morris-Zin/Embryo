@@ -1017,9 +1017,14 @@ mod tests {
                 doc["to_warehouse"] = json!("Receipts");
             }
             receipt_fixture.app.invoke_frappe_grid_add("items".into());
-            let state = receipt_fixture.state.borrow();
-            let rows = state.frappe_current_document_payload.as_ref().unwrap()["items"].as_array().unwrap();
-            assert_eq!(rows[1]["t_warehouse"], "Receipts");
+            {
+                let state = receipt_fixture.state.borrow();
+                let rows = state.frappe_current_document_payload.as_ref().unwrap()["items"].as_array().unwrap();
+                assert_eq!(rows[1]["t_warehouse"], "Receipts");
+            }
+            receipt_fixture.app.invoke_frappe_grid_open("items".into(), 0);
+            assert!(receipt_fixture.desk.borrow().write.state.child_row_modal.fields.iter()
+                .any(|field| field.key == "basic_rate" && !field.read_only));
         });
     }
 

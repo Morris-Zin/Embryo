@@ -249,6 +249,7 @@ pub fn extract_child_row_fields(
                         return None;
                     }
                     let locked_manual_rate = stock_entry_row && key == "basic_rate"
+                        && doc["purpose"] != "Material Receipt"
                         && !value_is_truthy(row.get("set_basic_rate_manually"));
                     if key == "exchange_rate" && resolved.get("__stock_company_currency")
                         .is_some_and(|currency| row["account_currency"] == *currency)
