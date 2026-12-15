@@ -8,6 +8,7 @@ export struct ReportChartSample {
     label: string,
     value: string,
     detail: string,
+    detail-value: string,
     ratio: float,
     previous-ratio: float,
     start: float,
@@ -30,6 +31,9 @@ export struct ReportChartPlot {
 export component QueryReportChart inherits Rectangle {
     in property <ReportChartPlot> plot;
     property <string> hovered;
+    property <string> hovered-label;
+    property <int> hovered-slot: -1;
+    property <length> hover-y;
     property <bool> percentage: root.plot.kind == "Percentage";
     property <bool> circular: root.plot.kind == "Pie" || root.plot.kind == "Donut";
     property <[color]> palette: Theme.dark
@@ -104,32 +108,49 @@ export component QueryReportChart inherits Rectangle {
         }
     }
 
-    if root.horizontal: VerticalLayout {
-        padding: 12px; spacing: 6px;
-        for sample in root.plot.samples: HorizontalLayout {
-            spacing: 8px;
-            Text { width: 82px; text: sample.label; color: Theme.text; vertical-alignment: center; }
-            Rectangle {
+    if root.horizontal: Rectangle {
+        VerticalLayout {
+            padding: 12px; spacing: 6px;
+            for sample in root.plot.samples: HorizontalLayout {
+                spacing: 8px;
+                Text { width: 82px; text: sample.label; color: Theme.text; vertical-alignment: center; }
                 Rectangle {
-                    x: parent.width * min(sample.ratio, root.plot.zero);
-                    y: parent.height * 0.2; height: parent.height * 0.6;
-                    width: parent.width * abs(sample.ratio - root.plot.zero);
-                    background: root.ink(sample.series);
-                    accessible-role: text; accessible-label: sample.detail;
+                    Rectangle {
+                        x: parent.width * min(sample.ratio, root.plot.zero);
+                        y: parent.height * 0.2; height: parent.height * 0.6;
+                        width: parent.width * abs(sample.ratio - root.plot.zero);
+                        background: root.ink(sample.series);
+                        accessible-role: text; accessible-label: sample.detail;
+                    }
+                    TouchArea {
+                        changed has-hover => { root.hovered = self.has-hover ? sample.detail : ""; }
+                    }
                 }
-                TouchArea {
-                    changed has-hover => { root.hovered = self.has-hover ? sample.detail : ""; }
+            }
+            HorizontalLayout {
+                height: 20px;
+                Rectangle { width: 82px; }
+                for tick in root.plot.ticks: Text {
+                    text: tick; color: Theme.text; horizontal-alignment: center; font-size: 11px;
                 }
             }
         }
-        HorizontalLayout {
-            height: 20px;
-            Rectangle { width: 82px; }
-            for tick in root.plot.ticks: Text {
-                text: tick; color: Theme.text; horizontal-alignment: center; font-size: 11px;
+        if root.hovered != "": Rectangle {
+            width: min(260px, parent.width - 24px);
+            height: horizontal-tooltip-copy.preferred-height + 12px;
+            x: max(12px, parent.width - self.width - 12px);
+            y: 8px;
+            border-radius: Theme.radius-md;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            horizontal-tooltip-copy := Text {
+                x: 8px; y: 6px; width: parent.width - 16px;
+                text: root.hovered; wrap: word-wrap;
+                accessible-role: text; accessible-label: root.hovered;
+                color: Theme.text; font-size: 12px;
             }
         }
-        Text { height: 20px; text: root.hovered; color: Theme.text; horizontal-alignment: center; }
     }
 
     if !root.circular && !root.percentage && !root.horizontal: Rectangle {
@@ -145,6 +166,12 @@ export component QueryReportChart inherits Rectangle {
                 x: -56px; y: -7px; width: 48px; height: 14px;
                 text: tick; color: Theme.text; font-size: 11px; horizontal-alignment: right;
             }
+        }
+        if root.hovered-slot >= 0: Rectangle {
+            x: root.plot.kind == "Bar" ? parent.slot * root.hovered-slot : parent.slot * (root.hovered-slot + 0.5) - 0.5px;
+            width: root.plot.kind == "Bar" ? parent.slot : 1px;
+            height: parent.height;
+            background: Theme.text.with-alpha(0.06);
         }
         for sample in root.plot.samples: Path {
             visible: root.plot.kind == "Area" && sample.slot > 0;
@@ -177,12 +204,6 @@ export component QueryReportChart inherits Rectangle {
             height: line ? 6px : parent.height * abs(sample.ratio - root.plot.zero);
             border-radius: line ? 3px : 0px;
             background: root.ink(sample.series);
-            if root.plot.kind == "Bar": TouchArea {
-                changed has-hover => {
-                    if (self.has-hover) { root.hovered = sample.detail; }
-                    else if (root.hovered == sample.detail) { root.hovered = ""; }
-                }
-            }
         }
         for label[index] in root.plot.labels: Text {
             visible: mod(index, parent.label-step) == 0;
@@ -192,19 +213,62 @@ export component QueryReportChart inherits Rectangle {
             color: Theme.text; font-size: 11px;
         }
         for sample in root.plot.samples: TouchArea {
-            enabled: root.line;
-            x: parent.slot * sample.slot + parent.slot * sample.series / max(1, root.plot.series.length);
-            width: parent.slot / max(1, root.plot.series.length); height: parent.height;
+            visible: sample.series == 0;
+            enabled: root.line || root.plot.kind == "Bar";
+            x: parent.slot * sample.slot;
+            width: parent.slot; height: parent.height;
             changed has-hover => {
-                if (self.has-hover) { root.hovered = sample.detail; }
-                else if (root.hovered == sample.detail) { root.hovered = ""; }
+                if (self.has-hover) {
+                    root.hovered = sample.detail;
+                    root.hovered-label = sample.label;
+                    root.hovered-slot = sample.slot;
+                    root.hover-y = self.mouse-y;
+                } else if (root.hovered-slot == sample.slot) {
+                    root.hovered = "";
+                    root.hovered-label = "";
+                    root.hovered-slot = -1;
+                }
+            }
+            changed mouse-y => {
+                if (self.has-hover) { root.hover-y = self.mouse-y; }
             }
         }
-        if root.hovered != "": Text {
-            x: 0; y: -22px; width: parent.width;
-            text: root.hovered; horizontal-alignment: center; overflow: elide;
-            accessible-role: text; accessible-label: root.hovered;
-            color: Theme.text; font-size: 12px;
+        if root.hovered-slot >= 0: Rectangle {
+            width: min(240px, parent.width);
+            height: 30px + root.plot.series.length * 20px;
+            x: parent.slot * (root.hovered-slot + 0.5) + (root.plot.kind == "Bar" ? parent.slot / 2 : 0.5px) + 8px + self.width <= parent.width
+                ? parent.slot * (root.hovered-slot + 0.5) + (root.plot.kind == "Bar" ? parent.slot / 2 : 0.5px) + 8px
+                : max(0px, parent.slot * (root.hovered-slot + 0.5) - (root.plot.kind == "Bar" ? parent.slot / 2 : 0.5px) - 8px - self.width);
+            y: max(0px, min(parent.height - self.height, root.hover-y - self.height / 2));
+            border-radius: Theme.radius-md;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            accessible-role: text;
+            accessible-label: root.hovered;
+            Text {
+                x: 10px; y: 7px; width: parent.width - 20px; height: 16px;
+                text: root.hovered-label; color: Theme.text; font-size: 12px; font-weight: Theme.font-weight-semibold;
+                overflow: elide; vertical-alignment: center;
+            }
+            for sample in root.plot.samples: Rectangle {
+                visible: sample.slot == root.hovered-slot;
+                x: 10px; y: 27px + sample.series * 20px; width: parent.width - 20px; height: 18px;
+                Rectangle {
+                    x: 0px; y: 5px; width: 8px; height: 8px; border-radius: 4px;
+                    background: root.ink(sample.series);
+                }
+                Text {
+                    x: 14px; width: parent.width - 88px; height: parent.height;
+                    text: root.plot.series[sample.series]; color: Theme.text-muted; font-size: 12px;
+                    overflow: elide; vertical-alignment: center;
+                }
+                Text {
+                    x: parent.width - 70px; width: 70px; height: parent.height;
+                    text: sample.detail-value; color: Theme.text; font-size: 12px; font-weight: Theme.font-weight-semibold;
+                    overflow: elide; horizontal-alignment: right; vertical-alignment: center;
+                }
+            }
         }
         HorizontalLayout {
             y: parent.height + 26px; height: 26px; spacing: 16px; alignment: center;

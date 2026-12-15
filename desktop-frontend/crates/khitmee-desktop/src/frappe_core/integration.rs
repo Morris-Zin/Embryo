@@ -5983,7 +5983,7 @@ mod tests {
     }
 
     #[test]
-    fn grouped_report_bar_tooltips_follow_the_drawn_bars() {
+    fn grouped_report_bar_tooltip_covers_each_x_slot() {
         use super::desktop_test_support::{run_ui, visible_element};
         use slint::{platform::WindowEvent, LogicalPosition, LogicalSize};
         run_ui(|_| {
@@ -6004,16 +6004,17 @@ mod tests {
             let chart = visible_element(&app, "Bar report chart").unwrap();
             let origin = chart.absolute_position();
             let center = origin.x + 60.0 + (chart.size().width - 84.0) / 4.0;
-            for (offset, tip) in [(-32.0, "East · Actual · 8"), (0.0, "East · Budget · 9"), (32.0, "East · Forecast · 10")] {
+            let tip = "East\nActual  8\nBudget  9\nForecast  10";
+            for offset in [-32.0, 0.0, 32.0] {
                 app.window().dispatch_event(WindowEvent::PointerMoved {
                     position: LogicalPosition::new(center + offset, origin.y + 130.0),
                 });
-                assert!(visible_element(&app, tip).is_some(), "missing {tip}");
+                assert!(visible_element(&app, tip).is_some(), "missing {tip:?} at offset {offset}");
             }
             app.window().dispatch_event(WindowEvent::PointerMoved {
-                position: LogicalPosition::new(center - 80.0, origin.y + 130.0),
+                position: LogicalPosition::new(origin.x + 5.0, origin.y + 130.0),
             });
-            assert!(visible_element(&app, "East · Forecast · 10").is_none());
+            assert!(visible_element(&app, tip).is_none());
         });
     }
 

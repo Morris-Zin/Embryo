@@ -3738,6 +3738,7 @@ fn apply_frappe_form(
     let mut cursor_y = if tabs.is_empty() { 48.0 } else { 90.0 };
     let mut dashboard_groups: Vec<FrappeDashboardGroup> = Vec::new();
     let mut dashboard_links: Vec<FrappeDashboardLink> = Vec::new();
+    let mut dashboard_indicators: Vec<FrappeDashboardIndicator> = Vec::new();
     let mut heatmap_cells: Vec<FrappeHeatmapCell> = Vec::new();
     let mut heatmap_months: Vec<FrappeHeatmapMonth> = Vec::new();
     let mut heatmap_message = String::new();
@@ -3856,6 +3857,19 @@ fn apply_frappe_form(
                         cursor_y += head_height + island_height + 20.0;
                     }
                 }
+            }
+            let (indicators, indicator_height) = super::integration::party_overview::dashboard_indicators(
+                doctype, document, base_x, cursor_y + 31.0, content_width,
+            );
+            if !indicators.is_empty() {
+                dashboard_groups.push(FrappeDashboardGroup {
+                    label: "Stats".into(),
+                    x: base_x,
+                    y: cursor_y,
+                    width: content_width,
+                });
+                dashboard_indicators.extend(indicators);
+                cursor_y += 31.0 + indicator_height + 20.0;
             }
             if let Some(transactions) = dashboard.get("transactions").and_then(|value| value.as_array()) {
                 for group in transactions {
@@ -4498,6 +4512,9 @@ fn apply_frappe_form(
     replace_model_if_changed(app.get_frappe_dashboard_links(), dashboard_links, |model| {
         app.set_frappe_dashboard_links(model);
     });
+    replace_model_if_changed(app.get_frappe_dashboard_indicators(), dashboard_indicators, |model| {
+        app.set_frappe_dashboard_indicators(model);
+    });
     app.set_frappe_heatmap_cells(slint_model(heatmap_cells));
     app.set_frappe_heatmap_months(slint_model(heatmap_months));
     app.set_frappe_heatmap_message(heatmap_message.into());
@@ -4577,6 +4594,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_form_avatar_image(slint::Image::default());
     app.set_frappe_dashboard_groups(slint_model(Vec::<FrappeDashboardGroup>::new()));
     app.set_frappe_dashboard_links(slint_model(Vec::<FrappeDashboardLink>::new()));
+    app.set_frappe_dashboard_indicators(slint_model(Vec::<FrappeDashboardIndicator>::new()));
     app.set_frappe_heatmap_cells(slint_model(Vec::<FrappeHeatmapCell>::new()));
     app.set_frappe_heatmap_months(slint_model(Vec::<FrappeHeatmapMonth>::new()));
     app.set_frappe_heatmap_message("".into());

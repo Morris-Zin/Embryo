@@ -1,6 +1,6 @@
 use crate::frappe_core::state::slint_model;
 use crate::{ReportChartPlot, ReportChartSample};
-use khitmee_erp::report::ReportChart;
+use khitmee_erp::report::{ReportChart, ReportChartDataset};
 
 pub(crate) fn project(chart: &ReportChart) -> ReportChartPlot {
     project_formatted(chart, short_number, short_number, |value| value.to_string())
@@ -22,22 +22,36 @@ pub(crate) fn project_formatted(
         "horizontal-bar" => "Horizontal Bar",
         _ => "Bar",
     };
-    let (low, high) = chart.datasets.iter().flat_map(|series| series.values.iter().take(slots))
-        .fold((0.0_f64, 0.0_f64), |(low, high), &value| (low.min(value), high.max(value)));
+    let values: Vec<f64> = chart.datasets.iter()
+        .flat_map(|series| series.values.iter().take(slots).copied())
+        .collect();
+    let interval_values = frappe_chart_intervals(&values, matches!(chart.chart_type.as_str(), "line" | "area"));
+    let low = interval_values.first().copied().unwrap_or(0.0);
+    let high = interval_values.last().copied().unwrap_or(1.0);
     let range = if high > low { high - low } else { 1.0 };
+    let series: Vec<String> = chart.datasets.iter().enumerate().map(|(index, dataset)| {
+        if dataset.name.is_empty() { format!("Series {}", index + 1) } else { dataset.name.clone() }
+    }).collect();
+    let slot_details: Vec<String> = (0..slots).map(|slot| {
+        let rows = chart.datasets.iter().zip(&series).map(|(dataset, name)| {
+            let amount = dataset.values.get(slot).copied().unwrap_or(0.0);
+            format!("{name}  {}", detail(amount))
+        }).collect::<Vec<_>>();
+        format!("{}\n{}", chart.labels[slot], rows.join("\n"))
+    }).collect();
     let mut samples = Vec::new();
-    let mut series = Vec::new();
     for (index, dataset) in chart.datasets.iter().enumerate() {
         let mut previous_ratio = 0.0;
-        let name = if dataset.name.is_empty() { format!("Series {}", index + 1) } else { dataset.name.clone() };
-        for (slot, (label, amount)) in chart.labels.iter().zip(&dataset.values).enumerate() {
+        for (slot, label) in chart.labels.iter().enumerate() {
+            let amount = dataset.values.get(slot).copied().unwrap_or(0.0);
             let ratio = (amount - low) / range;
-            let formatted = value(*amount);
+            let formatted = value(amount);
             samples.push(ReportChartSample {
                 slot: slot as i32,
                 series: index as i32,
                 label: label.as_str().into(),
-                detail: format!("{label} · {name} · {}", detail(*amount)).into(),
+                detail: slot_details[slot].clone().into(),
+                detail_value: detail(amount).into(),
                 value: formatted.into(),
                 ratio: ratio as f32,
                 previous_ratio,
@@ -46,9 +60,8 @@ pub(crate) fn project_formatted(
             });
             previous_ratio = ratio as f32;
         }
-        series.push(name.into());
     }
-    let ticks = (0..=4).map(|index| axis(low + range * index as f64 / 4.0).into()).collect();
+    let ticks = interval_values.iter().map(|tick| axis(*tick).into()).collect::<Vec<_>>();
     ReportChartPlot {
         kind: kind.into(),
         title: chart.title.as_str().into(),
@@ -57,9 +70,72 @@ pub(crate) fn project_formatted(
         ticks: slint_model(ticks),
         labels: slint_model(chart.labels.iter().map(|label| label.as_str().into()).collect()),
         samples: slint_model(samples),
-        series: slint_model(series),
+        series: slint_model(series.into_iter().map(Into::into).collect()),
         ..Default::default()
     }
+}
+
+// frappe-charts 2.0.0-rc31 calcChartIntervals.
+fn frappe_chart_intervals(values: &[f64], with_minimum: bool) -> Vec<f64> {
+    let max = values.iter().copied().filter(|value| value.is_finite()).fold(f64::NEG_INFINITY, f64::max);
+    let min = values.iter().copied().filter(|value| value.is_finite()).fold(f64::INFINITY, f64::min);
+    if !max.is_finite() || !min.is_finite() { return vec![0.0, 1.0]; }
+    if max >= 0.0 && min >= 0.0 {
+        return chart_intervals(max, if with_minimum { min } else { 0.0 });
+    }
+    if max > 0.0 && min < 0.0 {
+        let abs_min = min.abs();
+        if max >= abs_min {
+            return positive_first_intervals(max, abs_min);
+        }
+        let mut intervals = positive_first_intervals(abs_min, max);
+        intervals.reverse();
+        return intervals.into_iter().map(|value| -value).collect();
+    }
+    let pseudo_max = min.abs();
+    let pseudo_min = max.abs();
+    let mut intervals = chart_intervals(pseudo_max, if with_minimum { pseudo_min } else { 0.0 });
+    intervals.reverse();
+    intervals.into_iter().map(|value| -value).collect()
+}
+
+fn positive_first_intervals(max: f64, abs_min: f64) -> Vec<f64> {
+    let mut intervals = chart_intervals(max, 0.0);
+    let interval = intervals.get(1).copied().unwrap_or(1.0) - intervals.first().copied().unwrap_or(0.0);
+    let mut value = 0.0;
+    while value < abs_min {
+        value += interval;
+        intervals.insert(0, -value);
+    }
+    intervals
+}
+
+fn chart_intervals(max: f64, min: f64) -> Vec<f64> {
+    let exponent = if max == 0.0 { 0 } else { max.abs().log10().floor() as i32 };
+    let magnitude = 10_f64.powi(exponent);
+    let mut lower = (min / magnitude).floor() * magnitude;
+    let mut step = magnitude;
+    let mut parts = 5_i32;
+    if max > lower {
+        step = nice_step(max - lower);
+        lower = (lower / step).floor() * step;
+        parts = ((max - lower) / step).ceil() as i32;
+    }
+    (0..=parts).map(|index| precision12(lower + step * index as f64)).collect()
+}
+
+fn precision12(value: f64) -> f64 {
+    if !value.is_finite() { return value; }
+    format!("{value:.11e}").parse().unwrap_or(value)
+}
+
+fn nice_step(range: f64) -> f64 {
+    let rough = range / 5.0;
+    if rough <= 0.0 || !rough.is_finite() { return 1.0; }
+    let magnitude = 10_f64.powi(rough.log10().floor() as i32);
+    [1.0, 2.0, 2.5, 5.0, 10.0].into_iter()
+        .find(|step| step * magnitude >= rough)
+        .unwrap_or(10.0) * magnitude
 }
 
 fn chart_colors(chart: &ReportChart) -> slint::ModelRc<slint::Color> {
@@ -111,4 +187,58 @@ fn short_number(value: f64) -> String {
     };
     let text = format!("{:.2}", value / scale);
     format!("{}{suffix}", text.trim_end_matches('0').trim_end_matches('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slint::Model;
+
+    fn chart(chart_type: &str, values: &[&[f64]]) -> ReportChart {
+        ReportChart {
+            chart_type: chart_type.into(),
+            title: String::new(),
+            colors: Vec::new(),
+            options: Default::default(),
+            labels: vec!["Jan".into(), "Feb".into()],
+            datasets: values.iter().enumerate().map(|(index, values)| ReportChartDataset {
+                name: format!("Series {}", index + 1),
+                values: values.to_vec(),
+            }).collect(),
+        }
+    }
+
+    fn ticks(plot: &ReportChartPlot) -> Vec<String> {
+        plot.ticks.iter().map(|tick| tick.to_string()).collect()
+    }
+
+    #[test]
+    fn axis_ticks_use_frappe_charts_nice_intervals() {
+        let bar = project_formatted(&chart("bar", &[&[120.0, 240.0]]), short_number, short_number, short_number);
+        assert_eq!(ticks(&bar), vec!["0", "50", "100", "150", "200", "250"]);
+        assert_eq!(bar.samples.iter().map(|sample| sample.ratio).max_by(f32::total_cmp).unwrap(), 0.96);
+
+        let line = project_formatted(&chart("line", &[&[120.0, 240.0]]), short_number, short_number, short_number);
+        assert_eq!(ticks(&line), vec!["100", "150", "200", "250"]);
+
+        let mixed = project_formatted(&chart("bar", &[&[-90.0, 150.0]]), short_number, short_number, short_number);
+        assert_eq!(ticks(&mixed), vec!["-100", "-50", "0", "50", "100", "150"]);
+
+        let tight = project_formatted(&chart("line", &[&[190.0, 240.0]]), short_number, short_number, short_number);
+        assert_eq!(ticks(&tight), vec!["100", "150", "200", "250"]);
+    }
+
+    #[test]
+    fn hover_detail_groups_every_series_at_the_label() {
+        let plot = project_formatted(
+            &chart("line", &[&[10.0, 20.0], &[30.0, 40.0]]),
+            short_number,
+            |value| format!("{value:.0}"),
+            |value| format!("{value:.0}"),
+        );
+        let samples = plot.samples.iter().collect::<Vec<_>>();
+        assert_eq!(samples[0].detail.as_str(), "Jan\nSeries 1  10\nSeries 2  30");
+        assert_eq!(samples[0].detail, samples[2].detail);
+        assert_eq!(samples[1].detail.as_str(), "Feb\nSeries 1  20\nSeries 2  40");
+    }
 }
