@@ -558,6 +558,9 @@ pub(crate) fn frappe_mandatory_depends_on(
 }
 
 pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if field["fieldname"] == "customer" && doc["doctype"] == "Material Request" {
+        return super::integration::material_request::customer_required(doc);
+    }
     if field["fieldname"] == "represents_company" {
         match doc["doctype"].as_str() {
             Some("Customer") => return frappe_boolish(doc.get("is_internal_customer")),
@@ -1493,6 +1496,11 @@ pub(crate) fn append_frappe_child_table(
                     .and_then(|value| value.as_str())
                     .unwrap_or(&fieldname)
                     .to_owned();
+                let label = if document["doctype"] == "Material Request" && table_fieldname == "items" && fieldname == "warehouse" {
+                    super::integration::material_request::warehouse_label(document).to_owned()
+                } else {
+                    label
+                };
                 let fieldtype = field
                     .get("fieldtype")
                     .and_then(|value| value.as_str())
@@ -2341,6 +2349,7 @@ struct LoadedForm {
     stale_metadata: bool,
     round_row_wise_tax: Option<bool>,
     journal_refresh: (bool, Option<String>),
+    price_list_defaulted: bool,
     extras: FormExtras,
 }
 
@@ -2379,7 +2388,7 @@ struct FormLoadRequest {
 }
 
 fn load_form(client: &ErpClient, request: FormLoadRequest) -> Result<Option<LoadedForm>, String> {
-    use super::integration::{exchange_rate_revaluation, journal_entry, payment_reconciliation};
+    use super::integration::{exchange_rate_revaluation, journal_entry, material_request, payment_reconciliation};
     let FormLoadRequest { target, name, pending, loaded, metadata, boot, dimensions, dirty, refresh_journal, hide_empty, defaults } = request;
     let name = if name.is_empty() && pending.is_none() {
         let Some(name) = super::integration::form_document_fallback(client, &target) else {
@@ -2491,6 +2500,7 @@ fn load_form(client: &ErpClient, request: FormLoadRequest) -> Result<Option<Load
             }
             document
         };
+        let price_list_defaulted = material_request::apply_default_buying_price_list(client, boot.as_ref(), &mut document);
         let journal_refresh = if refresh_journal {
             journal_entry::refresh_draft(client, &mut document, &super::transaction_totals::TransactionSettings {
                 defaults: &defaults, boot: boot.as_ref(), metadata: Some(&metadata),
@@ -2522,7 +2532,7 @@ fn load_form(client: &ErpClient, request: FormLoadRequest) -> Result<Option<Load
             ..FormExtras::default()
         };
         let round_row_wise_tax = round_row_wise_tax_request.join().expect("Desk rounding settings request");
-        Ok(Some(LoadedForm { name: name.clone(), metadata, document, boot, stale_metadata, round_row_wise_tax, journal_refresh, extras }))
+        Ok(Some(LoadedForm { name: name.clone(), metadata, document, boot, stale_metadata, round_row_wise_tax, journal_refresh, price_list_defaulted, extras }))
     })
 }
 
@@ -2570,7 +2580,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         }),
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
-                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, journal_refresh, mut extras } = loaded;
+                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, journal_refresh, price_list_defaulted, mut extras } = loaded;
                 // An explicit preview already includes the edits that requested it.
                 // Only keep the dirty payload if it changed during that load.
                 if state.frappe_form_dirty && draft_before_load.as_ref()
@@ -2617,6 +2627,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                 state.desk_loads.form_loaded = (state.desk_loads.write_revision == write_revision)
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
+                if price_list_defaulted {
+                    state.frappe_form_dirty = true;
+                }
                 state.frappe_current_document_payload = Some(document.clone());
                 extras.party_overview = state.desk_loads.form_extras.as_ref().filter(|_| matching)
                     .and_then(|current| current.party_overview.clone());
@@ -3520,10 +3533,14 @@ fn apply_frappe_form(
         .chain(group_details)
         .chain(party_link)
         .map(SharedString::from).collect()));
-    app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
-        && !is_unsaved_new && has_form_permission("submit")
-    {
-        super::integration::page_head::sales_order_status_labels(document).map(SharedString::from).collect()
+    app.set_frappe_form_status_actions(slint_model(if !is_unsaved_new && has_form_permission("submit") {
+        match doctype {
+            "Sales Order" => super::integration::page_head::sales_order_status_labels(document)
+                .map(SharedString::from).collect(),
+            "Material Request" => super::integration::page_head::material_request_status_labels(document, boot.as_ref())
+                .map(SharedString::from).collect(),
+            _ => Vec::new(),
+        }
     } else {
         Vec::new()
     }));
@@ -4099,6 +4116,11 @@ fn apply_frappe_form(
                     (true, "set_target_warehouse", Some("Warehouse")) => "Source Warehouse",
                     _ => label,
                 };
+                let label = if doctype == "Material Request" && fieldname == "set_warehouse" {
+                    std::borrow::Cow::Owned(format!("Set {}", super::integration::material_request::warehouse_label(&document)))
+                } else {
+                    std::borrow::Cow::Borrowed(label)
+                };
                 let currency_label = if transaction && fieldtype == "Currency" {
                     match field["options"].as_str() {
                         Some("currency") => document["currency"].as_str(),
@@ -4112,7 +4134,7 @@ fn apply_frappe_form(
                 } else {
                     None
                 };
-                let label = currency_label.as_deref().unwrap_or(label);
+                let label = currency_label.as_deref().unwrap_or(label.as_ref());
                 let metadata_description = field
                     .get("description")
                     .and_then(|value| value.as_str())
