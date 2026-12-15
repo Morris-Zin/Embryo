@@ -14,6 +14,28 @@ pub(super) fn handles(doc: &Value, table: &str, field: &str) -> bool {
         && matches!(field, "account" | "bank_account" | "debit_in_account_currency" | "credit_in_account_currency" | "exchange_rate" | "reference_name" | "party")
 }
 
+pub(in crate::frappe_core) fn payment_reference_error(doc: &Value) -> Option<String> {
+    if doc["doctype"] != "Journal Entry" || number(&doc["docstatus"]) != 0.0 || truthy(&doc["is_system_generated"]) {
+        return None;
+    }
+    let rows: Vec<String> = doc["accounts"].as_array()?.iter().enumerate()
+        .filter(|(_, row)| row["reference_type"] == "Payment Entry")
+        .map(|(position, row)| {
+            let idx = number(&row["idx"]) as i64;
+            format!("#{}", if idx > 0 { idx } else { position as i64 + 1 })
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let list = match rows.len() {
+        1 => rows[0].clone(),
+        2 => format!("{} and {}", rows[0], rows[1]),
+        _ => format!("{} and {}", rows[..rows.len() - 1].join(", "), rows[rows.len() - 1].as_str()),
+    };
+    Some(format!("Rows: {list} have 'Payment Entry' as reference_type. This should not be set manually."))
+}
+
 pub(in crate::frappe_core) fn refresh_draft(
     client: &ErpClient, doc: &mut Value, settings: &TransactionSettings<'_>,
 ) -> (bool, Option<String>) {
