@@ -83,6 +83,7 @@ pub struct DashboardViewState {
 pub struct DynamicContext {
     pub default_company: String,
     pub fiscal_year: Option<(String, String)>,
+    pub fiscal_year_name: Option<String>,
     pub today: String,
 }
 
@@ -103,6 +104,7 @@ impl DynamicContext {
         Self {
             default_company: company.to_owned(),
             fiscal_year: fiscal(1).zip(fiscal(2)),
+            fiscal_year_name: fiscal(0),
             today,
         }
     }
@@ -123,6 +125,9 @@ impl DynamicContext {
     /// anything that would need a JavaScript engine.
     pub(crate) fn evaluate(&self, expression: &str) -> Option<Value> {
         let expression = expression.trim();
+        if expression == "erpnext.utils.get_fiscal_year()" {
+            return self.fiscal_year_name.as_deref().map(|year| json!(year));
+        }
         let lowered = expression.to_ascii_lowercase();
         if lowered.contains("current_fiscal_year") {
             let year = self.today.get(0..4).unwrap_or("1970");
@@ -938,11 +943,13 @@ mod tests {
         let empty = DynamicContext::from_boot(&Value::Null, "2026-12-02".to_owned());
         assert_eq!(empty.default_company, "");
         assert_eq!(empty.fiscal_year, None);
+        assert_eq!(empty.fiscal_year_name, None);
         let boot = json!({"user": {"defaults": {"company": "Khit"}},
             "current_fiscal_year": ["FY", "2026-04-01", "2027-03-31"]});
         let context = DynamicContext::from_boot(&boot, "2026-12-02".to_owned());
         assert_eq!(context.default_company, "Khit");
         assert_eq!(context.fiscal_year.unwrap().0, "2026-04-01");
+        assert_eq!(context.fiscal_year_name.as_deref(), Some("FY"));
     }
 
     #[test]
@@ -950,6 +957,7 @@ mod tests {
         let context = DynamicContext {
             default_company: String::new(),
             fiscal_year: Some(("2026-01-01".to_owned(), "2026-12-31".to_owned())),
+            fiscal_year_name: Some("FY 2026".to_owned()),
             today: "2026-12-02".to_owned(),
         };
         let doc = json!({
@@ -981,6 +989,44 @@ mod tests {
         assert_eq!(
             merged_filters(&doctype_with_empty_dynamic_object, &context),
             json!([])
+        );
+    }
+
+    #[test]
+    fn report_chart_dynamic_filters_evaluate_get_fiscal_year() {
+        let boot = json!({
+            "user": {"defaults": {"company": "Khit Co"}},
+            "current_fiscal_year": ["2026-2027", "2026-04-01", "2027-03-31"]
+        });
+        let context = DynamicContext::from_boot(&boot, "2026-12-02".to_owned());
+        assert_eq!(
+            context.evaluate("erpnext.utils.get_fiscal_year()"),
+            Some(json!("2026-2027"))
+        );
+        let report_chart = json!({
+            "filters_json": r#"{"periodicity":"Yearly"}"#,
+            "dynamic_filters_json": r#"{"company":"frappe.defaults.get_user_default(\"Company\")","fiscal_year":"erpnext.utils.get_fiscal_year()"}"#,
+        });
+        assert_eq!(
+            merged_filters(&report_chart, &context),
+            json!({
+                "periodicity": "Yearly",
+                "company": "Khit Co",
+                "fiscal_year": "2026-2027",
+            })
+        );
+
+        let missing_fy = DynamicContext::from_boot(
+            &json!({"user": {"defaults": {"company": "Khit Co"}}}),
+            "2026-12-02".to_owned(),
+        );
+        assert_eq!(missing_fy.evaluate("erpnext.utils.get_fiscal_year()"), None);
+        assert_eq!(
+            merged_filters(&report_chart, &missing_fy),
+            json!({
+                "periodicity": "Yearly",
+                "company": "Khit Co",
+            })
         );
     }
 }
