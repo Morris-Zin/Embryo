@@ -408,6 +408,7 @@ pub struct ChildRowModalState {
     pub total_rows: usize,
     pub fields: Vec<DialogFieldSpec>,
     pub read_only: bool,
+    pub perpetual_inventory: Option<bool>,
 }
 
 impl ChildRowModalState {

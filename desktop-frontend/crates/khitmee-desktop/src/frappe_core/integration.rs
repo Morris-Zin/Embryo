@@ -4940,7 +4940,12 @@ pub fn bind_full_desk_callbacks(
                         accounting_dimensions::copy_first_row(desk_loads.form_extras.as_ref(), doc, &table, index, meta);
                     }
                     desk.write.state.child_row_modal.fields =
-                        crate::frappe_write::child_table::extract_child_row_fields(doc, &doc[table.as_str()][index], meta.as_ref());
+                        crate::frappe_write::child_table::extract_child_row_fields(
+                            doc,
+                            &doc[table.as_str()][index],
+                            meta.as_ref(),
+                            desk.write.state.child_row_modal.perpetual_inventory,
+                        );
                 }
                 desk_writes::refresh_grid(&app, &mut state);
             }

@@ -401,7 +401,7 @@ mod tests {
                 }));
             }
             fixture.desk.borrow_mut().write.open_child_row_modal(
-                &doc, "references", "References", "Payment Entry Reference", 0, Some(&child), false,
+                &doc, "references", "References", "Payment Entry Reference", 0, Some(&child), false, None,
             );
             fixture.app.invoke_child_modal_field_edited("reference_doctype".into(), "Sales Invoice".into());
             fixture.app.invoke_child_modal_link_search_requested("reference_name".into(), "reference_doctype".into());
