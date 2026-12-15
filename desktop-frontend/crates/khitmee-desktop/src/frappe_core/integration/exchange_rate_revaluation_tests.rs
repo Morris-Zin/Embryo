@@ -153,12 +153,24 @@ fn account_and_party_edits_fetch_details_and_merge_without_erasing_existing_valu
         assert_eq!(row["account_currency"], "USD");
         assert_eq!(doc["total_gain_loss"].as_f64(), Some(0.0));
 
+        app.invoke_frappe_grid_open("accounts".into(), 0);
+        app.invoke_child_modal_field_committed("party".into(), "Other Buyer".into());
+        events.until("modal party details", || {
+            server.requests.lock().unwrap().iter().filter(|request| request.route == ACCOUNT_DETAILS).count() == 2
+        });
+        assert!(fixture.desk.borrow().write.state.child_row_modal.open);
+        assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["accounts"][0]["party"], "Other Buyer");
+
         let requests = server.requests.lock().unwrap();
         let details: Vec<_> = requests.iter().filter(|request| request.route == ACCOUNT_DETAILS).collect();
-        assert_eq!(details.len(), 1);
+        assert_eq!(details.len(), 2);
         assert_eq!(serde_json::from_str::<Value>(&details[0].body).unwrap(), json!({
             "account":"Receivable - Co","company":"Co","posting_date":"2026-12-09",
             "party_type":"Customer","party":"Buyer","rounding_loss_allowance":0.05
+        }));
+        assert_eq!(serde_json::from_str::<Value>(&details[1].body).unwrap(), json!({
+            "account":"Receivable - Co","company":"Co","posting_date":"2026-12-09",
+            "party_type":"Customer","party":"Other Buyer","rounding_loss_allowance":0.05
         }));
     });
 }
