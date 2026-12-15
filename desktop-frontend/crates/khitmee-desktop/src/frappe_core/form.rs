@@ -1307,6 +1307,19 @@ pub(crate) fn frappe_child_grid_in_list_view_overrides(
             }
         }
     }
+    if document["doctype"] == "Stock Entry" {
+        let child = frappe_meta_docs(meta).iter().find(|doc| doc["name"] == "Stock Entry Detail");
+        let account_fields = child.into_iter().flat_map(|doc| frappe_fields(doc)).filter(|field| {
+            matches!(field["fieldname"].as_str(), Some("cost_center" | "expense_account"))
+                && field["depends_on"].as_str().is_some_and(|expression| {
+                    expression.contains("erpnext.is_perpetual_inventory_enabled(parent.company)")
+                })
+        }).filter_map(|field| field["fieldname"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+        let visible = super::boot::frappe_perpetual_inventory_enabled(boot, document).unwrap_or(true);
+        for fieldname in account_fields {
+            overrides.entry("items".to_owned()).or_default().insert(fieldname, visible);
+        }
+    }
     overrides
 }
 

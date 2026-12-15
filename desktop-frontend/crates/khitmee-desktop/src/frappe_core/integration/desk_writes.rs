@@ -435,6 +435,7 @@ pub(super) fn bind_grid(
                 row,
                 Some(&child),
                 grid_read_only(&app, doc, &table),
+                crate::frappe_core::boot::frappe_perpetual_inventory_enabled(state.frappe_boot.as_ref(), doc),
             );
             sync_write_dialogs_to_ui(&app, &desk);
         }
