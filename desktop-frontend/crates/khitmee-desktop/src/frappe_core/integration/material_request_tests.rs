@@ -2,6 +2,7 @@ use super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
 use super::desk_writes;
 use crate::frappe_core::Route;
 use serde_json::{json, Value};
+use slint::Model;
 
 const DETAILS: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_details";
 
@@ -11,6 +12,8 @@ fn metadata() -> Value {
             {"fieldname": "transaction_date", "fieldtype": "Date"},
             {"fieldname": "schedule_date", "fieldtype": "Date"},
             {"fieldname": "material_request_type", "fieldtype": "Select"},
+            {"fieldname": "customer", "fieldtype": "Link", "options": "Customer", "label": "Customer"},
+            {"fieldname": "set_warehouse", "fieldtype": "Link", "options": "Warehouse", "label": "Set Target Warehouse"},
             {"fieldname": "set_from_warehouse", "fieldtype": "Link", "options": "Warehouse"},
             {"fieldname": "items", "fieldtype": "Table", "options": "Material Request Item"}
         ]},
@@ -18,7 +21,7 @@ fn metadata() -> Value {
             {"fieldname": "item_code", "fieldtype": "Link", "options": "Item"},
             {"fieldname": "qty", "fieldtype": "Float"},
             {"fieldname": "rate", "fieldtype": "Currency"},
-            {"fieldname": "warehouse", "fieldtype": "Link", "options": "Warehouse"},
+            {"fieldname": "warehouse", "fieldtype": "Link", "options": "Warehouse", "label": "Target Warehouse", "in_list_view": 1},
             {"fieldname": "from_warehouse", "fieldtype": "Link", "options": "Warehouse"},
             {"fieldname": "conversion_factor", "fieldtype": "Float"},
             {"fieldname": "schedule_date", "fieldtype": "Date"}
@@ -300,5 +303,55 @@ fn material_request_added_row_copies_first_row_schedule_date_when_header_is_empt
         let state = fixture.state.borrow();
         let doc = state.frappe_current_document_payload.as_ref().unwrap();
         assert_eq!(doc["items"][1]["schedule_date"], "2026-12-01");
+    });
+}
+
+#[test]
+fn material_request_type_controls_customer_required_and_warehouse_labels() {
+    run_ui(|_| {
+        for (request_type, set_label, row_label, customer_required) in [
+            ("Purchase", "Set Warehouse", "Warehouse", false),
+            ("Material Transfer", "Set Target Warehouse", "Target Warehouse", false),
+            ("Material Issue", "Set From Warehouse", "From Warehouse", false),
+            ("Customer Provided", "Set Warehouse", "Warehouse", true),
+        ] {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+            let mut doc = base_doc(json!([
+                {"doctype": "Material Request Item", "name": "row-1", "item_code": "SKU-1"}
+            ]));
+            doc["material_request_type"] = json!(request_type);
+            let fixture = fixture(&server, doc);
+            crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut fixture.state.borrow_mut());
+
+            let fields = fixture.app.get_frappe_form_fields();
+            let set_warehouse = fields.iter().find(|field| field.key == "set_warehouse").unwrap();
+            assert_eq!(set_warehouse.label, set_label, "{request_type}");
+            let customer = fields.iter().find(|field| field.key == "customer").unwrap();
+            assert_eq!(customer.required, customer_required, "{request_type}");
+            let columns = fixture.app.get_frappe_child_columns();
+            assert!(columns.iter().any(|column| column.label == row_label), "{request_type}: {columns:?}");
+
+            fixture.app.invoke_frappe_grid_open("items".into(), 0);
+            let modal = fixture.app.get_child_modal_fields();
+            assert_eq!(modal.iter().find(|field| field.key == "warehouse").unwrap().label, row_label, "{request_type}");
+            fixture.app.invoke_child_modal_closed();
+        }
+    });
+}
+
+#[test]
+fn material_request_type_edit_refreshes_warehouse_labels() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let fixture = fixture(&server, base_doc(json!([
+            {"doctype": "Material Request Item", "name": "row-1", "item_code": "SKU-1"}
+        ])));
+        crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut fixture.state.borrow_mut());
+        assert!(desk_writes::edit_transaction_header(
+            &fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(), "material_request_type", "Select", "Material Issue"
+        ));
+        events.until("material request labels", || fixture.app.get_frappe_form_fields().iter()
+            .any(|field| field.key == "set_warehouse" && field.label == "Set From Warehouse"));
+        assert!(fixture.app.get_frappe_child_columns().iter().any(|column| column.label == "From Warehouse"));
     });
 }

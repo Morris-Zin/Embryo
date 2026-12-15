@@ -558,6 +558,9 @@ pub(crate) fn frappe_mandatory_depends_on(
 }
 
 pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if field["fieldname"] == "customer" && doc["doctype"] == "Material Request" {
+        return super::integration::material_request::customer_required(doc);
+    }
     if field["fieldname"] == "represents_company" {
         match doc["doctype"].as_str() {
             Some("Customer") => return frappe_boolish(doc.get("is_internal_customer")),
@@ -1493,6 +1496,11 @@ pub(crate) fn append_frappe_child_table(
                     .and_then(|value| value.as_str())
                     .unwrap_or(&fieldname)
                     .to_owned();
+                let label = if document["doctype"] == "Material Request" && table_fieldname == "items" && fieldname == "warehouse" {
+                    super::integration::material_request::warehouse_label(document).to_owned()
+                } else {
+                    label
+                };
                 let fieldtype = field
                     .get("fieldtype")
                     .and_then(|value| value.as_str())
@@ -4082,6 +4090,11 @@ fn apply_frappe_form(
                     (true, "set_target_warehouse", Some("Warehouse")) => "Source Warehouse",
                     _ => label,
                 };
+                let label = if doctype == "Material Request" && fieldname == "set_warehouse" {
+                    std::borrow::Cow::Owned(format!("Set {}", super::integration::material_request::warehouse_label(&document)))
+                } else {
+                    std::borrow::Cow::Borrowed(label)
+                };
                 let currency_label = if transaction && fieldtype == "Currency" {
                     match field["options"].as_str() {
                         Some("currency") => document["currency"].as_str(),
@@ -4095,7 +4108,7 @@ fn apply_frappe_form(
                 } else {
                     None
                 };
-                let label = currency_label.as_deref().unwrap_or(label);
+                let label = currency_label.as_deref().unwrap_or(label.as_ref());
                 let metadata_description = field
                     .get("description")
                     .and_then(|value| value.as_str())

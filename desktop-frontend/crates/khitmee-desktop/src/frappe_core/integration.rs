@@ -14,7 +14,7 @@ mod item_transactions;
 pub(super) mod party_items;
 pub(super) mod party_overview;
 mod link_queries;
-mod material_request;
+pub(crate) mod material_request;
 #[cfg(test)]
 mod material_request_tests;
 pub(super) mod item_opening;

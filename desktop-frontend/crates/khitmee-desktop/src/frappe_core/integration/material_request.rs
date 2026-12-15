@@ -18,6 +18,18 @@ const DETAIL_FIELDS: [&str; 8] = [
 ];
 const OVERWRITE_FIELDS: [&str; 3] = ["description", "manufacturer", "manufacturer_part_no"];
 
+pub(crate) fn warehouse_label(doc: &Value) -> &'static str {
+    match doc["material_request_type"].as_str() {
+        Some("Material Transfer") => "Target Warehouse",
+        Some("Material Issue") => "From Warehouse",
+        _ => "Warehouse",
+    }
+}
+
+pub(crate) fn customer_required(doc: &Value) -> bool {
+    doc["doctype"] == DOCTYPE && doc["material_request_type"] == "Customer Provided"
+}
+
 pub(super) fn handles_header(doc: &Value, field: &str) -> bool {
     doc["doctype"] == DOCTYPE && matches!(field, "transaction_date" | "schedule_date" | "material_request_type" | "set_from_warehouse")
 }
