@@ -12,7 +12,7 @@ fn template(url: &str) -> DeskFixture {
         state.frappe_metadata.insert("Item".into(), json!({"docs":[
             {"doctype":"DocType", "name":"Item", "fields":[
                 {"fieldname":"has_variants","fieldtype":"Check"},
-                {"fieldname":"description","fieldtype":"Text Editor"},
+                {"fieldname":"description","label":"Description","fieldtype":"Text Editor"},
                 {"fieldname":"variant_of","fieldtype":"Link","options":"Item","read_only":1,"depends_on":"variant_of"},
                 {"fieldname":"attributes","fieldtype":"Table","options":"Item Variant Attribute","hidden":1}
             ]},
@@ -40,7 +40,8 @@ fn variant_actions_send_desk_arguments_and_open_the_result() {
             match request.route.as_str() {
                 "POST /api/method/erpnext.stock.doctype.item.item.get_item_attribute" => {
                     let args: Value = serde_json::from_str(&request.body).unwrap();
-                    assert_eq!(args, json!({"parent":"Color", "attribute_value":"Bl"}));
+                    assert_eq!(args["parent"], "Color");
+                    assert!(matches!(args["attribute_value"].as_str(), Some("" | "Bl" | "Blue")));
                     DeskReply::json(json!({"message":[{"attribute_value":"Blue"}]}))
                 }
                 "POST /api/method/erpnext.controllers.item_variant.get_variant" => {
@@ -70,6 +71,18 @@ fn variant_actions_send_desk_arguments_and_open_the_result() {
         assert!(app.get_quick_entry_open());
         app.invoke_quick_entry_field_edited("Color".into(), "Bl".into());
         events.until("attribute suggestions", || app.get_link_popup_options().row_count() > 0);
+        let attribute_queries = || server.requests.lock().unwrap().iter()
+            .filter(|request| request.route.ends_with(".get_item_attribute")).count();
+        let queries = attribute_queries();
+        app.invoke_quick_entry_field_focus_gained("Color".into());
+        events.until("focus refreshes attribute suggestions", || attribute_queries() > queries);
+        let fields = app.get_quick_entry_fields();
+        assert!((0..fields.row_count()).any(|row| {
+            let field = fields.row_data(row).unwrap();
+            field.key == "Color" && field.value.is_empty()
+        }));
+        app.invoke_quick_entry_field_edited("Color".into(), "Blue".into());
+        events.until("refreshed attribute suggestions", || attribute_queries() > queries + 1);
         app.invoke_link_popup_option_selected("Blue".into());
         app.invoke_quick_entry_field_edited("use_template_image".into(), "1".into());
         app.invoke_quick_entry_field_edited("Length".into(), "1.25".into());
@@ -132,6 +145,16 @@ fn item_variant_attribute_grid_fetches_values_and_locks_saved_variant_rows() {
         let doc = state.frappe_current_document_payload.as_mut().unwrap();
         assert_eq!(doc["attributes"][0], json!({"doctype":"Item Variant Attribute","name":"attr-1",
             "attribute":"Length","numeric_values":1,"from_range":1,"to_range":2,"increment":0.5,"disabled":0}));
+        drop(state);
+        app.invoke_frappe_grid_edit("attributes".into(), 0, "attribute".into(), "".into());
+        let row = fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["attributes"][0].clone();
+        assert_eq!((row["numeric_values"].clone(), row["from_range"].clone(), row["to_range"].clone(), row["increment"].clone()),
+            (json!(""), json!(""), json!(""), json!("")));
+        assert_eq!(attribute_requests(), 1);
+        app.invoke_frappe_grid_edit("attributes".into(), 0, "attribute".into(), "Length".into());
+        events.until("refetched attribute range", || attribute_requests() == 2 && !app.get_frappe_form_busy());
+        let mut state = fixture.state.borrow_mut();
+        let doc = state.frappe_current_document_payload.as_mut().unwrap();
         doc["has_variants"] = json!(0);
         doc["variant_of"] = json!("TEMPLATE");
         doc["attributes"][0]["attribute_value"] = json!("1.5");
@@ -142,13 +165,13 @@ fn item_variant_attribute_grid_fetches_values_and_locks_saved_variant_rows() {
         drop(state);
         app.invoke_frappe_grid_edit("attributes".into(), 0, "attribute".into(), "Other".into());
         assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["attributes"][0]["attribute"], "Length");
-        assert_eq!(attribute_requests(), 1);
+        assert_eq!(attribute_requests(), 2);
         let mut state = fixture.state.borrow_mut();
         state.frappe_current_document_payload = Some(json!({"doctype":"Item Attribute",
             "numeric_values":0,"item_attribute_values":[{"attribute_value":"Blue"}]}));
         assert!(edit_frappe_form_field(app, &mut state, "numeric_values", "Check", "1"));
         assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()["item_attribute_values"], json!([]));
-        assert_eq!(attribute_requests(), 1);
+        assert_eq!(attribute_requests(), 2);
     });
 }
 
@@ -190,9 +213,9 @@ fn item_variant_settings_options_and_template_save_use_desk_contracts() {
     use crate::frappe_core::form::save_frappe_form;
     assert_eq!(copy_field_options(
         &json!({"fields":[{"fieldname":"item_code","fieldtype":"Data"},
-            {"fieldname":"stock_uom","fieldtype":"Link"}, {"fieldname":"description","fieldtype":"Text Editor"},
+            {"fieldname":"stock_uom","fieldtype":"Link"}, {"fieldname":"description","label":"Description","fieldtype":"Text Editor"},
             {"fieldname":"supplier_items","fieldtype":"Table","no_copy":1}]}),
-        &json!({"fields":[{"field_name":"stock_uom"}]})), ["", "description"]);
+        &json!({"fields":[{"field_name":"stock_uom"}]})), ["", "Description (description)"]);
     run_ui(|events| {
         let server = DeskServer::new(|request| {
             if request.route.ends_with(".load.getdoc") &&
@@ -237,7 +260,9 @@ fn item_variant_settings_options_and_template_save_use_desk_contracts() {
         });
         fixture.app.invoke_frappe_grid_open("fields".into(), 0);
         assert!(fixture.app.get_child_modal_fields().row_data(0).unwrap().select_options.iter()
-            .any(|option| option == "description"));
+            .any(|option| option == "Description (description)"));
+        fixture.app.invoke_child_modal_field_edited("field_name".into(), "Description (description)".into());
+        assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["fields"][0]["field_name"], "description");
     });
 }
 
@@ -280,21 +305,59 @@ fn multiple_variants_send_the_selected_attribute_values() {
             doc["attributes"].as_array_mut().unwrap().push(json!({"attribute":"Length"}));
         }
         let app = &fixture.app;
+        crate::runtime::services::alerts::install(app);
         app.invoke_frappe_action_selected("Multiple Variants".into());
         events.until("multiple variant dialog", || app.get_quick_entry_open());
         let fields = app.get_quick_entry_fields();
-        assert_eq!(fields.row_data(0).unwrap().label, "Color");
-        assert_eq!(fields.row_data(1).unwrap().label, "Select all Color values");
+        let color = (0..fields.row_count()).find_map(|row| {
+            let field = fields.row_data(row)?;
+            (field.key == "0:0").then_some(field)
+        }).unwrap();
+        assert_eq!(color.label, "Blue");
+        assert_eq!(color.fieldtype, "Pill Check");
+        let length = (0..fields.row_count()).find_map(|row| {
+            let field = fields.row_data(row)?;
+            (field.key == "1").then_some(field)
+        }).unwrap();
+        assert_eq!(length.fieldtype, "Variant Number");
+        assert_eq!(length.select_options.iter().map(|option| option.to_string()).collect::<Vec<_>>(), ["1", "1.5", "2"]);
+        let length_field = || {
+            let rows = app.get_quick_entry_fields();
+            (0..rows.row_count()).find_map(|row| {
+                let field = rows.row_data(row)?;
+                (field.key == "1").then_some(field)
+            }).unwrap()
+        };
+        let dialog_field = |key: &str| {
+            let rows = app.get_quick_entry_fields();
+            (0..rows.row_count()).find_map(|row| {
+                let field = rows.row_data(row)?;
+                (field.key == key).then_some(field)
+            })
+        };
         assert_eq!(app.get_quick_entry_prompt_action(), "Create Variants");
-        app.invoke_quick_entry_field_edited("all:0".into(), "1".into());
+        app.invoke_quick_entry_field_edited("search:0".into(), "bl".into());
+        assert!(dialog_field("0:0").is_some());
+        assert!(dialog_field("0:1").is_none());
+        app.invoke_quick_entry_field_edited("0:0".into(), "1".into());
+        assert_eq!(dialog_field("search:0").unwrap().value, "");
+        assert!(dialog_field("0:1").is_some());
+        app.invoke_quick_entry_field_edited("0:1".into(), "1".into());
         assert_eq!(app.get_quick_entry_prompt_action(), "Make 2 Variants");
         app.invoke_quick_entry_field_edited("0:1".into(), "0".into());
-        assert!(!app.get_quick_entry_fields().row_data(1).unwrap().checked);
         assert_eq!(app.get_quick_entry_prompt_action(), "Make 1 Variant");
-        app.invoke_quick_entry_field_edited("all:0".into(), "1".into());
+        app.invoke_quick_entry_field_edited("0:1".into(), "1".into());
+        app.invoke_quick_entry_field_edited("1".into(), "1..".into());
+        assert_eq!(length_field().select_options.iter().count(), 0);
+        app.invoke_quick_entry_field_edited("1".into(), "1, ".into());
+        assert_eq!(length_field().select_options.iter().count(), 3);
+        app.invoke_quick_entry_field_edited("choose:1".into(), "1.5".into());
+        let length = length_field();
+        assert_eq!(length.value, "1, 1.5");
+        assert_eq!(length.select_options.iter().count(), 0);
         app.invoke_quick_entry_field_edited("1".into(), "1.25".into());
         app.invoke_quick_entry_save_clicked();
-        assert!(app.get_quick_entry_error().contains("outside the configured values"));
+        assert!(app.get_quick_entry_error().contains("Length: remove invalid value(s) 1.25"));
         assert!(server.requests.lock().unwrap().iter().all(|request| !request.route.ends_with(".enqueue_multiple_variant_creation")));
         app.invoke_quick_entry_field_edited("1".into(), "1, 1.5, 1.5".into());
         assert_eq!(app.get_quick_entry_prompt_action(), "Make 4 Variants");
@@ -303,6 +366,54 @@ fn multiple_variants_send_the_selected_attribute_values() {
         assert_eq!(fixture.state.borrow().frappe_current_document, "SHIRT");
         assert!(server.requests.lock().unwrap().iter().any(|request| {
             request.route.ends_with(".enqueue_multiple_variant_creation")
+        }));
+        let alerts = app.global::<crate::Theme>().get_desk_alerts();
+        assert!((0..alerts.row_count()).any(|row| {
+            let alert = alerts.row_data(row).unwrap();
+            alert.kind == "success" && alert.text == "4 variants created."
+        }));
+    });
+}
+
+#[test]
+fn multiple_variant_values_filter_to_fifty_and_report_queued_creation() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| {
+            let args: Value = serde_json::from_str(&request.body).unwrap_or_default();
+            let message = match request.route.as_str() {
+                "POST /api/method/frappe.client.get_list" if args["doctype"] == "Item Attribute Value" => {
+                    json!((0..55).map(|index| json!({"attribute_value":format!("V{index:02}")})).collect::<Vec<_>>())
+                }
+                "POST /api/method/erpnext.controllers.item_variant.enqueue_multiple_variant_creation" => {
+                    assert_eq!(args, json!({"item":"SHIRT", "args":{"Color":["V54"]}, "use_template_image":0}));
+                    json!("queued")
+                }
+                _ => Value::Null,
+            };
+            DeskReply::json(json!({"message":message}))
+        });
+        let fixture = template(&server.url);
+        let app = &fixture.app;
+        crate::runtime::services::alerts::install(app);
+        app.invoke_frappe_action_selected("Multiple Variants".into());
+        events.until("multiple variant dialog", || app.get_quick_entry_open());
+        let visible_choices = || {
+            let rows = app.get_quick_entry_fields();
+            (0..rows.row_count()).filter(|row| rows.row_data(*row).is_some_and(|field|
+                field.key.as_str().contains(":") && !field.key.as_str().starts_with("search:"))).count()
+        };
+        assert_eq!(visible_choices(), 50);
+        app.invoke_quick_entry_field_edited("search:0".into(), "v54".into());
+        assert_eq!(visible_choices(), 1);
+        app.invoke_quick_entry_field_edited("0:54".into(), "1".into());
+        assert_eq!(visible_choices(), 51);
+        assert_eq!(app.get_quick_entry_prompt_action(), "Make 1 Variant");
+        app.invoke_quick_entry_save_clicked();
+        events.until("queued variant creation feedback", || !app.get_quick_entry_open());
+        let alerts = app.global::<crate::Theme>().get_desk_alerts();
+        assert!((0..alerts.row_count()).any(|row| {
+            let alert = alerts.row_data(row).unwrap();
+            alert.kind == "warning" && alert.text == "Variant creation has been queued."
         }));
     });
 }
@@ -357,4 +468,25 @@ fn existing_and_manufacturer_variants_open_saved_items() {
                 !request.route.ends_with(".create_variant")));
         }
     });
+}
+
+#[test]
+fn ordinary_select_keeps_blank_option_while_variant_numbers_drop_it() {
+    use slint::Model;
+    let spec = |fieldtype: &str| crate::frappe_write::state::DialogFieldSpec {
+        key: "target".into(),
+        label: "Target".into(),
+        value: String::new(),
+        fieldtype: fieldtype.into(),
+        options: "\nFG-1\nFG-2".into(),
+        required: false,
+        checked: false,
+        read_only: false,
+        description: String::new(),
+    };
+    let select = crate::frappe_core::integration::dialog_field_to_slint(&spec("Select"));
+    assert_eq!(select.select_options.iter().map(|option| option.to_string()).collect::<Vec<_>>(), ["", "FG-1", "FG-2"]);
+    assert_eq!(select.select_index, 0);
+    let numbers = crate::frappe_core::integration::dialog_field_to_slint(&spec("Variant Number"));
+    assert_eq!(numbers.select_options.iter().map(|option| option.to_string()).collect::<Vec<_>>(), ["FG-1", "FG-2"]);
 }
