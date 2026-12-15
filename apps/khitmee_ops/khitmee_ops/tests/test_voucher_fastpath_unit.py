@@ -235,6 +235,46 @@ class TestPurchaseReads(unittest.TestCase):
 			self.db.sql.return_value = (state,)
 			self.assertIsNone(purchase_reads._new_scope(self.doc))
 
+	def test_landed_cost_requires_current_empty_receipt_and_native_controller(self):
+		class StockController:
+			def set_landed_cost_voucher_amount(self):
+				return "native"
+
+		class Receipt(purchase_reads.PurchaseReceiptMixin, StockController):
+			name = "PR-001"
+
+		doc = Receipt()
+		doc.__dict__.update(vars(self.doc))
+		for row in doc.items:
+			row.landed_cost_voucher_amount = 7
+			row.cost_center = "Stores"
+		self.assertEqual(doc.set_landed_cost_voucher_amount(), "native")
+		module = SimpleNamespace(StockController=StockController)
+		with patch.dict(sys.modules, {"erpnext.controllers.stock_controller": module}), purchase_reads._purchase_scope(doc):
+			self.db.sql.reset_mock()
+			self.db.sql.return_value = ()
+			self.assertIsNone(doc.set_landed_cost_voucher_amount())
+			self.db.sql.assert_called_once()
+			query, params = self.db.sql.call_args.args
+			self.assertIn("receipt_document = %s AND docstatus = 1 LIMIT 1", query)
+			self.assertEqual(params, (doc.name,))
+			self.assertEqual([(r.landed_cost_voucher_amount, r.cost_center) for r in doc.items], [(None, "Stores")] * 5)
+			doc.items[0].landed_cost_voucher_amount = 27
+			for result in (((1,),), None):
+				self.db.sql.return_value = result
+				self.assertEqual(doc.set_landed_cost_voucher_amount(), "native")
+
+			def invalidate(*args):
+				self.db.transaction_writes += 1
+				return []
+
+			self.db.sql.side_effect = invalidate
+			self.assertEqual(doc.set_landed_cost_voucher_amount(), "native")
+			self.db.sql.reset_mock()
+			self.assertEqual(doc.set_landed_cost_voucher_amount(), "native")
+			self.db.sql.assert_not_called()
+			self.assertEqual(doc.items[0].landed_cost_voucher_amount, 27)
+
 	def test_receipt_status_only_skips_missing_native_links(self):
 		class Updater:
 			def _update_children(self, args, update_modified):

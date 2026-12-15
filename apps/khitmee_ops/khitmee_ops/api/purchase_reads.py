@@ -102,6 +102,25 @@ class PurchaseReadsMixin:
 
 
 class PurchaseReceiptMixin(PurchaseReadsMixin):
+	def set_landed_cost_voucher_amount(self):
+		native = super().set_landed_cost_voucher_amount
+		scope = _active_purchase.get()
+		if not (scope and scope.document is self and self.name and scope.still_current()):
+			return native()
+
+		from erpnext.controllers.stock_controller import StockController
+
+		if getattr(native, "__func__", None) is not StockController.set_landed_cost_voucher_amount:
+			return native()
+		rows = frappe.db.sql(
+			"SELECT 1 FROM `tabLanded Cost Item` WHERE receipt_document = %s AND docstatus = 1 LIMIT 1",
+			(self.name,),
+		)
+		if not isinstance(rows, (list, tuple)) or rows or not scope.still_current():
+			return native()
+		for row in self.items:
+			row.landed_cost_voucher_amount = None
+
 	def update_stock_ledger(self, *args, **kwargs):
 		with _purchase_scope(self):
 			return super().update_stock_ledger(*args, **kwargs)
