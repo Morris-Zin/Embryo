@@ -105,7 +105,7 @@ pub(in crate::frappe_core) struct Overview {
     errors: [bool; 3],
 }
 
-// erpnext/public/js/utils.js set_party_dashboard_indicators; customer.js adds loyalty rows itself.
+// erpnext/public/js/utils.js set_party_dashboard_indicators.
 pub(in crate::frappe_core) fn dashboard_indicators(doctype: &str, document: &Value, base_x: f32, y: f32, width: f32) -> (Vec<FrappeDashboardIndicator>, f32) {
     let Some(companies) = document["__onload"]["dashboard_info"].as_array() else { return (Vec::new(), 0.0) };
     if companies.is_empty() { return (Vec::new(), 0.0) }

@@ -66,7 +66,7 @@ pub(crate) fn project_formatted(
         kind: kind.into(),
         title: chart.title.as_str().into(),
         colors: chart_colors(chart),
-        zero: (-low / range) as f32,
+        zero: (-low / range).clamp(0.0, 1.0) as f32,
         ticks: slint_model(ticks),
         labels: slint_model(chart.labels.iter().map(|label| label.as_str().into()).collect()),
         samples: slint_model(samples),
@@ -220,6 +220,7 @@ mod tests {
 
         let line = project_formatted(&chart("line", &[&[120.0, 240.0]]), short_number, short_number, short_number);
         assert_eq!(ticks(&line), vec!["100", "150", "200", "250"]);
+        assert_eq!(line.zero, 0.0);
 
         let mixed = project_formatted(&chart("bar", &[&[-90.0, 150.0]]), short_number, short_number, short_number);
         assert_eq!(ticks(&mixed), vec!["-100", "-50", "0", "50", "100", "150"]);
