@@ -273,10 +273,9 @@ pub(super) fn request_transit_event(app: &AppWindow, state: &mut PilotState, des
             if state.frappe_form_dirty {
                 return show_alert("You have unsaved changes in this form. Please save before you continue.", "orange");
             }
-            let mut args = mapped_doc_args(REQUEST_TRANSIT, &state.frappe_current_document, &selected_children(app, doc));
-            args["args"] = json!(json!({"in_transit_warehouse": warehouse.trim()}).to_string());
+            let args = json!({"source_name": state.frappe_current_document, "in_transit_warehouse": warehouse.trim()});
             app.set_request_transit_open(false);
-            fetch_draft(app, state, desk, "Stock Entry", MAPPED_DOC, args);
+            fetch_draft(app, state, desk, "Stock Entry", REQUEST_TRANSIT, args);
         }
         _ => {}
     }
@@ -2096,12 +2095,10 @@ mod tests {
                     assert_eq!(args["filters"], json!({"company": "Test Co", "is_group": 0, "warehouse_type": "Transit"}));
                     DeskReply::json(json!({"message": [{"value": "Transit Warehouse"}]}))
                 }
-                "POST /api/method/frappe.model.mapper.make_mapped_doc" => {
+                "POST /api/method/erpnext.stock.doctype.material_request.material_request.make_in_transit_stock_entry" => {
                     assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
-                        "method": "erpnext.stock.doctype.material_request.material_request.make_in_transit_stock_entry",
                         "source_name": "MR-1",
-                        "args": "{\"in_transit_warehouse\":\"Transit Warehouse\"}",
-                        "selected_children": "{}"
+                        "in_transit_warehouse": "Transit Warehouse"
                     }));
                     DeskReply::json(json!({"message": {"doctype": "Stock Entry", "name": "new-stock-entry-1",
                         "docstatus": 0, "__islocal": 1, "add_to_transit": 1, "to_warehouse": "Transit Warehouse"}}))
@@ -2129,7 +2126,7 @@ mod tests {
             app.invoke_request_transit_event("submit".into(), "".into());
             assert!(app.get_request_transit_open());
             assert!(server.requests.lock().unwrap().iter().all(|request|
-                request.route != "POST /api/method/frappe.model.mapper.make_mapped_doc"));
+                request.route != "POST /api/method/erpnext.stock.doctype.material_request.material_request.make_in_transit_stock_entry"));
             fixture.state.borrow_mut().frappe_form_dirty = false;
             app.invoke_request_transit_event("submit".into(), "".into());
             events.until("in-transit Stock Entry", || fixture.state.borrow().frappe_current_document_payload
