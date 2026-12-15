@@ -2761,6 +2761,37 @@ mod list_format_tests {
     }
 
     #[test]
+    fn restored_page_size_uses_the_screen_default_not_saved_user_settings() {
+        let client = ErpClient::from_session_sid("http://127.0.0.1", "fixture").unwrap();
+        let metadata = serde_json::json!({"docs": [{"name": "Sales Invoice", "fields": []}]});
+        let meta = serde_json::json!({"name": "Sales Invoice", "fields": []});
+        for default in [20, 100] {
+            let user_settings = serde_json::json!({
+                "List": {"page_length": 100, "sort_by": "modified", "sort_order": "desc"}
+            }).as_object().unwrap().clone();
+            let preferences = ListPreferences::restore(
+                &client,
+                Some(user_settings),
+                "Sales Invoice",
+                &metadata,
+                &meta,
+                &serde_json::json!({}),
+                &FrappeListJsConfig {
+                    add_fields: Vec::new(),
+                    filters: Vec::new(),
+                    formatters: std::collections::HashMap::new(),
+                    renames: std::collections::HashMap::new(),
+                },
+                default,
+                false,
+            );
+            assert_eq!(preferences.page_size, default);
+            assert_eq!(preferences.limit, default);
+            assert_eq!(preferences.sort_field, "modified");
+        }
+    }
+
+    #[test]
     fn group_by_preferences_read_root_user_settings_fields() {
         let settings = serde_json::json!({
             "group_by_fields": ["status", "owner", "status"],
