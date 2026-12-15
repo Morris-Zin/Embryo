@@ -239,6 +239,17 @@ pub fn extract_child_row_fields(
                         return None;
                     }
                     let key = field.get("fieldname").and_then(Value::as_str)?.to_owned();
+                    let stock_entry_row = doc["doctype"] == "Stock Entry" && row["doctype"] == "Stock Entry Detail";
+                    if stock_entry_row && field["depends_on"].as_str().is_some_and(|expression| {
+                        let expression = expression.trim();
+                        !expression.is_empty() && !crate::frappe_core::form::frappe_eval_condition_expression_with_parent(
+                            expression.strip_prefix("eval:").unwrap_or(expression), row, doc,
+                        )
+                    }) {
+                        return None;
+                    }
+                    let locked_manual_rate = stock_entry_row && key == "basic_rate"
+                        && !value_is_truthy(row.get("set_basic_rate_manually"));
                     if key == "exchange_rate" && resolved.get("__stock_company_currency")
                         .is_some_and(|currency| row["account_currency"] == *currency)
                     {
@@ -278,7 +289,14 @@ pub fn extract_child_row_fields(
                         options,
                         required: tax_editable.unwrap_or_else(|| value_is_truthy(field.get("reqd"))),
                         checked: value_is_truthy(val),
-                        read_only: value_is_truthy(field.get("read_only")) || tax_editable == Some(false),
+                        read_only: value_is_truthy(field.get("read_only")) || tax_editable == Some(false)
+                            || locked_manual_rate
+                            || stock_entry_row && field["read_only_depends_on"].as_str().is_some_and(|expression| {
+                                let expression = expression.trim();
+                                !expression.is_empty() && crate::frappe_core::form::frappe_eval_condition_expression_with_parent(
+                                    expression.strip_prefix("eval:").unwrap_or(expression), row, doc,
+                                )
+                            }),
                         description: field
                             .get("description")
                             .and_then(Value::as_str)

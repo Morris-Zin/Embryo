@@ -32,6 +32,22 @@ pub(super) fn inherit_row_defaults(doc: &mut Value, index: usize) {
             }
         }
     }
+    if doc["purpose"] == "Receive from Customer" {
+        let target = doc["items"].as_array().into_iter().flatten()
+            .find(|row| truthy(&row["scio_detail"]))
+            .and_then(|row| row["t_warehouse"].as_str().filter(|warehouse| !warehouse.is_empty()).map(str::to_owned));
+        if let Some(target) = target {
+            doc["items"][index]["t_warehouse"] = json!(target);
+        }
+    }
+    if truthy(&doc["items"][index]["is_finished_item"]) {
+        let process_loss = number(&doc["process_loss_qty"]);
+        let completed: f64 = doc["items"].as_array().into_iter().flatten()
+            .filter(|row| truthy(&row["is_finished_item"]))
+            .map(|row| number(&row["transfer_qty"]) + process_loss)
+            .sum();
+        doc["fg_completed_qty"] = json!(completed);
+    }
 }
 
 pub(super) fn apply_header(
@@ -272,6 +288,7 @@ mod tests {
     use super::super::{desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer}, desk_writes};
     use crate::frappe_core::Route;
     use serde_json::{json, Value};
+    use slint::Model;
 
     #[test]
     fn stock_entry_type_defaults_transit_then_header_warehouse_revalues_each_line() {
@@ -398,8 +415,9 @@ mod tests {
                     state.frappe_current_document = "STE-1".into();
                     state.frappe_metadata.insert("Stock Entry".into(), json!({"docs":[
                         {"name":"Stock Entry","fields":[
-                            {"fieldname":"purchase_order","fieldtype":"Link","options":"Purchase Order"},
-                            {"fieldname":"subcontracting_order","fieldtype":"Link","options":"Subcontracting Order"},
+                            {"fieldname":"subcontracting_section","fieldtype":"Section Break"},
+                            {"fieldname":"purchase_order","fieldtype":"Link","options":"Purchase Order","depends_on":"eval:erpnext.stock.is_subcontracting_or_return_transfer(doc)"},
+                            {"fieldname":"subcontracting_order","fieldtype":"Link","options":"Subcontracting Order","depends_on":"eval:erpnext.stock.is_subcontracting_or_return_transfer(doc)"},
                         ]},
                     ]}));
                     let mut doc = json!({
@@ -409,6 +427,9 @@ mod tests {
                     doc[field] = Value::Null;
                     doc[other] = json!("OTHER");
                     state.frappe_current_document_payload = Some(doc);
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut state);
+                    assert!(fixture.app.get_frappe_form_fields().iter().any(|form_field| form_field.key == field));
                 }
                 desk_writes::choose_form_link(&fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(),
                     field.into(), target.into(), source.into());

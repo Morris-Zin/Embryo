@@ -1,5 +1,6 @@
 use super::*;
-use crate::frappe_core::list::frappe_js_truthy as truthy;
+use crate::frappe_core::list::{frappe_js_number as number, frappe_js_truthy as truthy};
+use crate::frappe_core::transaction_totals::{rounded_field, TransactionPrecision};
 use crate::frappe_write::state::{DialogFieldSpec, QuickEntryState, json_value_to_display_string};
 use serde_json::{Value, json};
 
@@ -11,7 +12,8 @@ pub(in crate::frappe_core) const DISASSEMBLE: &str = "Disassemble";
 
 pub(super) fn handles(doc: &Value, field: &str) -> bool {
     doc["doctype"] == DOCTYPE && doc["docstatus"] == 0
-        && matches!(field, "work_order" | "source_stock_entry" | "fg_completed_qty")
+        && matches!(field, "work_order" | "source_stock_entry" | "fg_completed_qty"
+            | "process_loss_qty" | "process_loss_percentage")
 }
 
 pub(in crate::frappe_core) fn field_read_only(doc: &Value, field: &str) -> bool {
@@ -49,8 +51,27 @@ fn available_quantity(client: &ErpClient, name: &Value) -> Result<Value, String>
         .map_err(|error| friendly_message(error.as_ref()))
 }
 
-pub(super) fn edit_header(client: &ErpClient, doc: &mut Value, field: &str) -> Result<(), String> {
+pub(super) fn edit_header(
+    client: &ErpClient,
+    doc: &mut Value,
+    field: &str,
+    precision: &TransactionPrecision<'_>,
+) -> Result<(), String> {
     doc["__unsaved"] = json!(1);
+    if field == "process_loss_qty" && truthy(&doc["process_loss_qty"]) {
+        doc["process_loss_percentage"] = json!(rounded_field(
+            number(&doc["process_loss_qty"]) / number(&doc["fg_completed_qty"]) * 100.0,
+            "process_loss_qty", doc, precision,
+        ));
+        return Ok(());
+    }
+    if field == "process_loss_percentage" && truthy(&doc["process_loss_percentage"]) {
+        doc["process_loss_qty"] = json!(rounded_field(
+            number(&doc["fg_completed_qty"]) * number(&doc["process_loss_percentage"]) / 100.0,
+            "process_loss_qty", doc, precision,
+        ));
+        return Ok(());
+    }
     match field {
         "work_order" if truthy(&doc["work_order"]) && !truthy(&doc["job_card"]) => {
             let details = client.post_method(WORK_DETAILS, &json!({"work_order":doc["work_order"],"company":doc["company"]}))
