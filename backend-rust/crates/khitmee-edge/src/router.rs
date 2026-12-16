@@ -1445,9 +1445,24 @@ fn gross_profit_capacity_response(
 
 fn gross_profit_preflight_applies(
     fallback_reason: &FallbackReason,
-    has_session_credentials: bool,
+    has_credentials: bool,
 ) -> bool {
-    fallback_reason != &FallbackReason::UnauthenticatedOrSessionMiss || has_session_credentials
+    fallback_reason != &FallbackReason::UnauthenticatedOrSessionMiss || has_credentials
+}
+
+fn has_non_session_auth_credentials(headers: &HeaderMap) -> bool {
+    let Some(value) = headers
+        .get(http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let mut parts = value.split(' ');
+    let scheme = parts.next().unwrap_or_default();
+    let credential = parts.next().unwrap_or_default();
+    matches!(scheme.to_ascii_lowercase().as_str(), "basic" | "bearer" | "token")
+        && !credential.is_empty()
+        && parts.next().is_none()
 }
 
 async fn gross_profit_fallback_capacity(
@@ -1461,9 +1476,9 @@ async fn gross_profit_fallback_capacity(
         return None;
     }
     let params = extract_frappe_params(uri, headers, body_bytes);
-    let has_session_credentials =
-        extract_raw_sid(headers, param_str(&params, "sid").as_deref()).is_some();
-    if !gross_profit_preflight_applies(fallback_reason, has_session_credentials) {
+    let has_credentials = extract_raw_sid(headers, param_str(&params, "sid").as_deref()).is_some()
+        || has_non_session_auth_credentials(headers);
+    if !gross_profit_preflight_applies(fallback_reason, has_credentials) {
         return None;
     }
     let report_name = params.get("report_name").and_then(Value::as_str)?;
@@ -2099,6 +2114,25 @@ mod tests {
             &FallbackReason::UnsupportedEndpoint,
             false
         ));
+    }
+
+    #[test]
+    fn non_session_frappe_auth_headers_count_as_credentials() {
+        let mut headers = HeaderMap::new();
+        assert!(!has_non_session_auth_credentials(&headers));
+        for value in [
+            "token key:secret",
+            "Basic a2V5OnNlY3JldA==",
+            "Bearer oauth-access-token",
+        ] {
+            headers.insert(http::header::AUTHORIZATION, HeaderValue::from_static(value));
+            assert!(has_non_session_auth_credentials(&headers));
+        }
+        headers.insert(
+            http::header::AUTHORIZATION,
+            HeaderValue::from_static("malformed"),
+        );
+        assert!(!has_non_session_auth_credentials(&headers));
     }
 
     #[test]
