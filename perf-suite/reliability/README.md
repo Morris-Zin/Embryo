@@ -50,9 +50,9 @@ Additional campaign programs:
 | --- | --- |
 | coverage.py --json-out OUT/coverage.json --markdown-out OUT/coverage.md | Validate and render the machine-readable supported/unsupported workflow matrix |
 | extended.py OUT KEY --offset 400 | Partial payments, sales tax plus discount, partial return, stock reconciliation, purchase-order partial receipts and customer-search pagination |
-| stateful_campaign.py OUT LANE SEED... | Generate Hypothesis shop-day sequences, replay each deterministic artifact on a freshly reset pair and compare documents, ledgers, Bins and invariants |
+| stateful_campaign.py OUT LANE SEED... | Generate Hypothesis shop-day sequences, project them onto the seeded executable fixture (whole-number Nos only), replay each deterministic artifact on a freshly reset pair and compare documents, ledgers, Bins and invariants |
 | stateful_minimize.py OUT ARTIFACT LANE | Remove independent operations while preserving a live failure fingerprint; write the minimized replay artifact and rounds |
-| concurrency_matrix.py OUT SEED COUNT --levels 1 5 10 20 30 --single --reports | Reset per level, exercise exact concurrent-session levels and aggregate exactly-once, invariant, latency and resource evidence ; the 30-session level reuses six of the 24 provisioned cashier identities as simultaneous sessions |
+| concurrency_matrix.py OUT SEED COUNT --levels 1 5 10 20 30 --single --reports | Reset per level, exercise exact concurrent-session levels and aggregate exactly-once, invariant, report-completion, latency and resource evidence ; the 30-session level reuses six of the 24 provisioned cashier identities as simultaneous sessions |
 | mutation_proof.py OUT LANE SEED | Start one lane with an isolated file-level candidate mutation, require the comparator to detect quantity/SLE/GL evidence, then restore the unmutated lane |
 | campaign_runner.py OUT SEED [--parallel 3] | Run the independent lanes and write machine-readable per-step exits |
 | campaign_report.py OUT | Aggregate runner status, severity-ranked findings and coverage gaps into JSON and Markdown |

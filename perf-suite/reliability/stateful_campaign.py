@@ -1,6 +1,8 @@
 import argparse
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -8,8 +10,19 @@ from pathlib import Path
 import reset_lane
 from bench import LANE, Log
 
-PYENV312 = Path("/home/ubuntu/.pyenv/versions/3.12.16/bin/python")
 TOOLS = Path(__file__).parents[2] / "tools"
+
+
+def generation_python():
+    configured = os.environ.get("RELIABILITY_GENERATION_PYTHON")
+    if configured:
+        return configured
+    if sys.version_info >= (3, 12) and importlib.util.find_spec("hypothesis") is not None:
+        return sys.executable
+    pyenv = Path.home() / ".pyenv/versions/3.12.16/bin/python"
+    if pyenv.exists():
+        return str(pyenv)
+    return shutil.which("python3.12") or sys.executable
 
 
 def run_seed(root, lane, seed, minimum_classes):
@@ -17,7 +30,7 @@ def run_seed(root, lane, seed, minimum_classes):
     env = dict(os.environ, PYTHONPATH=str(TOOLS), RELIABILITY_LANE=str(lane))
     generate = subprocess.run(
         [
-            str(PYENV312),
+            generation_python(),
             "stateful_generate.py",
             str(artifact),
             str(seed),
@@ -26,6 +39,7 @@ def run_seed(root, lane, seed, minimum_classes):
         ],
         cwd=Path(__file__).parent,
         env=env,
+        check=False,
         stdout=(root / f"generate-{seed}.log").open("w"),
         stderr=subprocess.STDOUT,
     )
@@ -37,6 +51,7 @@ def run_seed(root, lane, seed, minimum_classes):
         [sys.executable, "stateful.py", str(output), str(artifact)],
         cwd=Path(__file__).parent,
         env=env,
+        check=False,
         stdout=(root / f"stateful-{seed}.log").open("w"),
         stderr=subprocess.STDOUT,
     )

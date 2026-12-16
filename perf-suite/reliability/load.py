@@ -213,6 +213,19 @@ def wave(
     return names
 
 
+REPORT_KINDS = {"Stock Balance", "Gross Profit"}
+
+
+def report_outcome(events):
+    successful = {
+        event["step"]
+        for event in events
+        if event.get("status") == 200 and event.get("step") in REPORT_KINDS
+    }
+    failed = any("failure" in event for event in events)
+    return {"complete": REPORT_KINDS <= successful, "failed": failed}
+
+
 def observe(manager, stop, interval=20):
     today = datetime.datetime.now(ZoneInfo("Asia/Yangon")).date()
     index = 0
@@ -299,11 +312,20 @@ def run(args, after_wave=None):
             if after_wave:
                 after_wave()
     finally:
+        if observer:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                outcome = report_outcome(manager.log.events)
+                if outcome["failed"] or outcome["complete"]:
+                    break
+                time.sleep(0.1)
         stop.set()
         if observer:
             observer.join()
         for worker in pool:
             worker.shutdown()
+    if observer:
+        log.save("reports", report_outcome(manager.log.events))
     docs = snapshot("edge", names, True)
     errors = audit("edge", before, docs)
     missing = sorted(
@@ -329,14 +351,10 @@ def run(args, after_wave=None):
             ),
         },
     )
-    report_failure = bool(
-        observer
-        and (
-            any("failure" in e for e in manager.log.events)
-            or not {"Stock Balance", "Gross Profit"}
-            <= {e["step"] for e in manager.log.events if e.get("status") == 200}
-        )
-    )
+    report_failure = False
+    if observer:
+        outcome = report_outcome(manager.log.events)
+        report_failure = outcome["failed"] or not outcome["complete"]
     if not LANE:
         resources = sample()
         failed = any(resources[k] > baseline[k] for k in ("oom", "oom_kill"))

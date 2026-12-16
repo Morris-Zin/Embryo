@@ -159,6 +159,9 @@ def collect(root):
                 ),
                 "latency_ms": latency.get(users),
                 "load_exit": row.get("load_exit"),
+                "report_complete": row.get("report_complete"),
+                "report_failed": row.get("report_failed"),
+                "wall_time": row.get("wall_time"),
             }
         if concurrency.get("failures"):
             add(

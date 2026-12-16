@@ -44,7 +44,12 @@ BACKDATE_WINDOW_DAYS = 3
 
 _ITEM_CODES = ("ITEM-A", "ITEM-B", "ITEM-C", "ITEM-D")
 _WAREHOUSES = ("SHOP-A", "SHOP-B")
-_UOMS = (("Nos", Decimal(1)),)
+_UOMS = (
+	("Nos", Decimal(1)),
+	("Pair", Decimal(2)),
+	("Box", Decimal(6)),
+	("Pack", Decimal(12)),
+)
 _BOUNDARY_TIMES = (time(0, 0, 0), time(23, 59, 59))
 _CENT = Decimal("0.01")
 _ZERO = Decimal(0)
@@ -139,22 +144,6 @@ def _scaled_line(line: SaleLine, qty: Decimal) -> SaleLine:
 		return line
 	discount = line.discount_amount * qty / line.qty
 	return replace(line, qty=qty, discount_amount=discount)
-
-
-def _line_quantities(lines: tuple[SaleLine, ...]) -> dict[str, Decimal]:
-	quantities: dict[str, Decimal] = {}
-	for line in lines:
-		quantities[line.item_code] = quantities.get(line.item_code, _ZERO) + line.qty
-	return quantities
-
-
-def _partial_qty(draw: Any, qty: Decimal) -> Decimal:
-	if qty != qty.to_integral_value():
-		return qty / 2
-	maximum = int(qty) - 1
-	if maximum < 1:
-		return qty
-	return Decimal(draw(st.integers(1, maximum)))
 
 
 @st.composite
@@ -265,7 +254,7 @@ def return_of(
 		lines = sale.lines
 	elif len(sale.lines) == 1:
 		line = sale.lines[0]
-		lines = (_scaled_line(line, _partial_qty(draw, line.qty)),)
+		lines = (_scaled_line(line, line.qty / 2),)
 	else:
 		subset_size = draw(st.integers(1, len(sale.lines) - 1))
 		indexes = draw(
@@ -280,13 +269,12 @@ def return_of(
 		partial_lines = []
 		for position, index in enumerate(sorted(indexes)):
 			line = sale.lines[index]
-			qty = _partial_qty(draw, line.qty) if position == 0 and halve_first else line.qty
+			qty = line.qty / 2 if position == 0 and halve_first else line.qty
 			partial_lines.append(_scaled_line(line, qty))
 		lines = tuple(partial_lines)
 
 	operation = Return(ref=ref, against_ref=sale.ref, posting=posting, lines=tuple(lines))
-	full_document = _line_quantities(operation.lines) == _line_quantities(sale.lines)
-	return operation, _return_classes(operation, full_return=full_document)
+	return operation, _return_classes(operation, full_return=full)
 
 
 @st.composite
@@ -487,15 +475,14 @@ def operations(
 				line = eligible[index]
 				qty = remaining[line.item_code]
 				if position == 0 and halve_first:
-					qty = _partial_qty(draw, qty)
+					qty = qty / 2
 				partial_lines.append(_scaled_line(line, qty))
 			lines = tuple(partial_lines)
 
 		index = counts["return"]
 		counts["return"] += 1
 		operation = Return(ref=f"RET-{index:03d}", against_ref=sale_ref, posting=posting, lines=tuple(lines))
-		full_document = _line_quantities(operation.lines) == _line_quantities(sale_operation.lines)
-		append_op(operation, _return_classes(operation, full_return=full_document))
+		append_op(operation, _return_classes(operation, full_return=full_return))
 		for line in operation.lines:
 			returned[sale_ref][line.item_code] = returned[sale_ref].get(line.item_code, _ZERO) + line.qty
 			key = (line.item_code, sale_operation.warehouse)

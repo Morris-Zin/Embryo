@@ -36,6 +36,11 @@ DETECTION_MARKERS = (
 
 
 
+def append_harness_error(existing, error):
+    message = str(error)[:500]
+    return f"{existing}; {message}" if existing else message
+
+
 def mutant_copy(directory):
     source = SOURCE.read_text()
     if source.count(NEEDLE) != 1:
@@ -118,6 +123,9 @@ def run(log, lane, seed):
     stateful_output = output / "stateful"
     restored = False
     started = time.time()
+    proc = None
+    hits = []
+    harness_error = None
     try:
         start_mutant_lane(lane, mutation)
         env = dict(os.environ, RELIABILITY_LANE=str(lane))
@@ -125,21 +133,28 @@ def run(log, lane, seed):
             [sys.executable, "stateful.py", str(stateful_output), str(artifact_path)],
             cwd=Path(__file__).parent,
             env=env,
+            check=False,
             stdout=(output / "stateful.stdout").open("w"),
             stderr=subprocess.STDOUT,
         )
         hits, _ = detection_evidence(stateful_output)
-        detected = bool(hits)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        harness_error = append_harness_error(harness_error, exc)
     finally:
-        reset_lane.reset_pair(lane)
-        restored = True
+        try:
+            reset_lane.reset_pair(lane)
+            restored = True
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            harness_error = append_harness_error(harness_error, exc)
+    detected = bool(hits)
     result = {
         "lane": lane,
         "seed": seed,
         "mutation": "stock-posting document quantities doubled in an isolated file-level backend mount",
         "comparator_detected": detected,
         "detection_markers": hits,
-        "stateful_exit": proc.returncode,
+        "stateful_exit": proc.returncode if proc is not None else None,
+        "harness_error": harness_error,
         "restored_unmutated_lane": restored,
         "wall_time": time.time() - started,
     }

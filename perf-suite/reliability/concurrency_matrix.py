@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 
 import reset_lane
-
 from bench import LANE, Log
 
 LEVELS = (1, 5, 10, 20, 30)
@@ -54,6 +53,13 @@ def collect(output):
             invariant_errors=len(audit["errors"]),
             duplicate_acknowledgments=audit["acknowledged"] - audit["distinct"],
         )
+    reports_path = output / "reports.json"
+    if reports_path.exists():
+        reports = load_json(reports_path)
+        result.update(
+            report_complete=reports.get("complete"),
+            report_failed=reports.get("failed"),
+        )
     if wave_path.exists():
         wave = load_json(wave_path)
         result.update(
@@ -87,7 +93,7 @@ def run_level(output, seed, count, users, rate, single, reports):
     env = dict(os.environ)
     if LANE:
         env["RELIABILITY_LANE"] = str(LANE)
-    proc = subprocess.run(command, cwd=Path(__file__).parent, env=env)
+    proc = subprocess.run(command, check=False, cwd=Path(__file__).parent, env=env)
     result = collect(output)
     invariant_exit = int(bool(
         result.get("missing")
@@ -98,7 +104,7 @@ def run_level(output, seed, count, users, rate, single, reports):
     result.update(
         users=users,
         load_exit=proc.returncode,
-        exit=invariant_exit,
+        exit=int(bool(proc.returncode or invariant_exit)),
         wall_time=time.time() - started,
     )
     return result

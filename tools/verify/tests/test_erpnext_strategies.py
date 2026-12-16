@@ -146,7 +146,6 @@ def assert_valid_sequence(case: unittest.TestCase, generated: tuple[tuple[Operat
 				case.assertIsInstance(line.conversion_factor, Decimal)
 				case.assertIsInstance(line.discount_amount, Decimal)
 				case.assertGreater(line.qty, ZERO)
-				case.assertEqual(line.qty, line.qty.to_integral_value())
 				if _precision_edge(line.rate) or _precision_edge(line.discount_amount):
 					observed.add(PRECISION_EDGE)
 				prior = returned[op.against_ref].get(line.item_code, ZERO)

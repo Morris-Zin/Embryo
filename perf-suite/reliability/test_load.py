@@ -93,5 +93,26 @@ class LoadResourceSamplingTests(unittest.TestCase):
         self.assertEqual(resources[-1]["pending"], 0)
 
 
+class LoadReportOutcomeTests(unittest.TestCase):
+    def test_report_outcome_requires_both_report_kinds(self):
+        self.assertEqual(
+            load.report_outcome([{"step": "Stock Balance", "status": 200}]),
+            {"complete": False, "failed": False},
+        )
+        self.assertEqual(
+            load.report_outcome([
+                {"step": "Stock Balance", "status": 200},
+                {"step": "Gross Profit", "status": 200},
+            ]),
+            {"complete": True, "failed": False},
+        )
+
+    def test_report_outcome_records_failures(self):
+        self.assertEqual(
+            load.report_outcome([{"step": "Gross Profit", "failure": "timeout"}]),
+            {"complete": False, "failed": True},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
