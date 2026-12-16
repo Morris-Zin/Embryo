@@ -11,6 +11,7 @@ use sqlx::{MySql, Pool, Row};
 use crate::sql_batch::{row_i64, row_rs_tag, sql_in_str_list, sql_quote};
 
 pub const PROFIT_REPORT_NAME: &str = "Fast Gross Profit";
+pub const STOCK_GROSS_PROFIT_REPORT_NAME: &str = "Gross Profit";
 
 /// Link filter fields checked for `read` DocPerm matching `eligibility.py::LINK_FILTER_DOCTYPES`.
 pub const LINK_FILTER_DOCTYPES: [(&str, &str); 10] = [
@@ -93,6 +94,29 @@ pub async fn authorize_profit_request(
     link_filters: &[(&str, String)],
     require_export: bool,
 ) -> Result<ProfitAuthOutcome, EngineError> {
+    authorize_profit_request_for_report(
+        pool,
+        auth,
+        PROFIT_REPORT_NAME,
+        company,
+        from_date,
+        to_date,
+        link_filters,
+        require_export,
+    )
+    .await
+}
+
+pub async fn authorize_profit_request_for_report(
+    pool: &Pool<MySql>,
+    auth: &AuthContext,
+    report_name: &str,
+    company: &str,
+    from_date: &str,
+    to_date: &str,
+    link_filters: &[(&str, String)],
+    require_export: bool,
+) -> Result<ProfitAuthOutcome, EngineError> {
     if auth.is_guest() || !auth.enabled {
         return Err(EngineError::Permission("Not permitted".to_string()));
     }
@@ -128,7 +152,7 @@ pub async fn authorize_profit_request(
     }
 
     let dt_in = sql_in_str_list(&all_doctypes);
-    let report_q = sql_quote(PROFIT_REPORT_NAME);
+    let report_q = sql_quote(report_name);
     let user_q = sql_quote(&auth.user);
     let batch_sql = format!(
         "SELECT 1 AS `_rs`, `role` FROM `{}` WHERE `parent` = {report_q} AND `parenttype` = 'Report'; \
@@ -234,7 +258,7 @@ pub async fn authorize_profit_request(
     let report_perm = grants_for("Report");
     if !report_perm.read {
         return Err(EngineError::Permission(
-            "Not permitted to read Fast Gross Profit".to_string(),
+            format!("Not permitted to read {report_name}"),
         ));
     }
     if report_perm.if_owner {
@@ -248,7 +272,7 @@ pub async fn authorize_profit_request(
         && !allowed_report_roles.iter().any(|r| auth.roles.contains(r))
     {
         return Err(EngineError::Permission(
-            "Not permitted to run Fast Gross Profit".to_string(),
+            format!("Not permitted to run {report_name}"),
         ));
     }
 

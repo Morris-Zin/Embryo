@@ -18,7 +18,9 @@ use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Map, Value, json};
 use sqlx::{MySql, MySqlConnection, Pool, Row};
 
-use crate::authz::{ProfitAuthOutcome, authorize_profit_request, collect_link_filters};
+use crate::authz::{
+    ProfitAuthOutcome, authorize_profit_request_for_report, collect_link_filters,
+};
 use crate::rounding::{
     SiteProfitFlags, flt, is_rounding_ambiguous, parse_site_profit_flags_from_pairs,
 };
@@ -814,7 +816,7 @@ fn build_detail_input_count_sql(rs_tag: i64, filters: &InvoiceFilters) -> String
 pub async fn run_invoice_detail_page(
     pool: &Pool<MySql>,
     auth: &AuthContext,
-    _req: &QueryReportRequest,
+    req: &QueryReportRequest,
     filter_map: &Map<String, Value>,
 ) -> EngineResult<QueryReportResponse> {
     let started = Instant::now();
@@ -838,9 +840,10 @@ pub async fn run_invoice_detail_page(
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
     let link_filters = collect_link_filters(filter_map);
-    match authorize_profit_request(
+    match authorize_profit_request_for_report(
         pool,
         auth,
+        &req.report_name,
         &filters.company,
         &from_str,
         &to_str,
@@ -888,9 +891,10 @@ pub async fn run_invoice_detail_full(
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
     let link_filters = collect_link_filters(filter_map);
-    match authorize_profit_request(
+    match authorize_profit_request_for_report(
         pool,
         auth,
+        &req.report_name,
         &filters.company,
         &from_str,
         &to_str,
@@ -912,6 +916,7 @@ pub async fn run_invoice_detail_full(
 pub async fn run_invoice_detail_full_spooled(
     pool: &Pool<MySql>,
     auth: &AuthContext,
+    report_name: &str,
     filter_map: &Map<String, Value>,
 ) -> EngineResult<QueryReportSpool> {
     let started = Instant::now();
@@ -937,9 +942,10 @@ pub async fn run_invoice_detail_full_spooled(
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
     let link_filters = collect_link_filters(filter_map);
-    match authorize_profit_request(
+    match authorize_profit_request_for_report(
         pool,
         auth,
+        report_name,
         &filters.company,
         &from_str,
         &to_str,

@@ -16,7 +16,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "tools"))
 import rust_oracle_diff as oracle
 
-PROJECTS = {"stock": ("reliability-oracle", 18087), "edge": ("khitmee-perf", 18086)}
+PERF_HTTP_PORT = int(os.environ.get("PERF_HTTP_PORT", "18086"))
+PERF_EDGE_PORT = int(os.environ.get("PERF_EDGE_PORT", "18088"))
+PROJECTS = {
+    "stock": ("reliability-oracle", 18087),
+    "edge": ("khitmee-perf", PERF_HTTP_PORT),
+}
 LANES = range(1, 16)
 LANE = int(os.environ.get("RELIABILITY_LANE", "0"))
 if LANE:
@@ -120,6 +125,7 @@ class Employee:
     def __init__(self, arm, name, log):
         check(arm)
         self.arm, self.name, self.log = arm, name, log
+        self.last_event = None
         self.client = oracle.FrappeHttpClient(
             f"http://127.0.0.1:{PROJECTS[arm][1]}", SITE, timeout=120
         )
@@ -172,6 +178,7 @@ class Employee:
             ms=round((end - start) / 1e6, 3),
             expected=status in expected,
         )
+        self.last_event = event
         self.log.write(event)
         if status not in expected:
             raise RuntimeError(event)
