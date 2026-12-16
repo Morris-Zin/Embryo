@@ -179,6 +179,79 @@ pub fn is_duplicate_entry(err: &sqlx::Error) -> bool {
     false
 }
 
+const GENERATED_ROW_TABLES: &[&str] = &[
+    TAB_GL_ENTRY,
+    TAB_PAYMENT_LEDGER_ENTRY,
+    TAB_SALES_INVOICE_ITEM,
+    TAB_SALES_INVOICE_PAYMENT,
+    TAB_STOCK_ENTRY_DETAIL,
+    TAB_STOCK_LEDGER_ENTRY,
+];
+
+fn parse_duplicate_entry_key(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix("Duplicate entry '")?;
+    let sep = "' for key '";
+    let value_end = rest.find(sep)?;
+    let value = &rest[..value_end];
+    let key_rest = &rest[value_end + sep.len()..];
+    let key_end = key_rest.find('\'')?;
+    Some((value, &key_rest[..key_end]))
+}
+
+fn trim_mysql_identifier(identifier: &str) -> &str {
+    identifier.trim().trim_matches('`')
+}
+
+fn is_generated_row_table(table: &str) -> bool {
+    GENERATED_ROW_TABLES.contains(&trim_mysql_identifier(table))
+}
+
+fn is_generated_primary_key_name(key_name: &str) -> bool {
+    let key_name = key_name.trim();
+    if key_name.eq_ignore_ascii_case("PRIMARY") {
+        return true;
+    }
+    let Some((table, constraint)) = key_name.rsplit_once('.') else {
+        return false;
+    };
+    trim_mysql_identifier(constraint).eq_ignore_ascii_case("PRIMARY")
+        && is_generated_row_table(table)
+}
+
+fn is_clustered_row_name(value: &str) -> bool {
+    value.len() == 10
+        && value.starts_with('z')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+/// Return the colliding value when a duplicate-key error is a generated clustered row name on `PRIMARY`.
+pub fn generated_name_primary_duplicate_value(err: &sqlx::Error) -> Option<&str> {
+    if !is_duplicate_entry(err) {
+        return None;
+    }
+    let sqlx::Error::Database(db_err) = err else {
+        return None;
+    };
+    if let Some(table) = db_err.table() {
+        if !is_generated_row_table(table) {
+            return None;
+        }
+    }
+    let (value, key_name) = parse_duplicate_entry_key(db_err.message())?;
+    if is_clustered_row_name(value) && is_generated_primary_key_name(key_name) {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+/// Check whether a duplicate-key error is a generated clustered row name colliding on `PRIMARY`.
+pub fn is_generated_name_primary_duplicate(err: &sqlx::Error) -> bool {
+    generated_name_primary_duplicate_value(err).is_some()
+}
+
 /// Check if an `sqlx::Error` is a retryable MySQL/MariaDB deadlock (1213) or lock wait timeout (1205).
 pub fn is_retryable_lock_error(err: &sqlx::Error) -> bool {
     if let sqlx::Error::Database(db_err) = err {
