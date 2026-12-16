@@ -2150,6 +2150,43 @@ def refuse_local_enforcement(repo: Path, run_id: str) -> None:
         shadow_diagnostic("verification contract discovery", exc)
 
 
+def _tree_identity_from_entries(entries: Iterable[TreeEntry]) -> dict[str, tuple[str, str]]:
+    return {entry.path: (entry.mode, entry.sha) for entry in entries}
+
+
+def _tree_identity_by_path(repo: Path, tree_ish: str) -> dict[str, tuple[str, str]]:
+    return _tree_identity_from_entries(git_ls_tree(repo, tree_ish))
+
+
+def _merge_entries_excluding_parent_state(
+    repo: Path,
+    merge_diff: list[Any] | tuple[Any, ...],
+    merge_entries: list[TreeEntry],
+    trusted_target_sha: str,
+    pinned_parent_sha: str | None,
+) -> list[Any]:
+    if pinned_parent_sha is None:
+        return list(merge_diff)
+    parent_state = _tree_identity_by_path(repo, pinned_parent_sha)
+    merge_state = _tree_identity_from_entries(merge_entries)
+    parent_base = git_merge_base(repo, trusted_target_sha, pinned_parent_sha)
+    parent_base_state = _tree_identity_by_path(repo, parent_base)
+    return [
+        entry
+        for entry in merge_diff
+        if not (
+            merge_state.get(entry.path) == parent_state.get(entry.path)
+            and parent_state.get(entry.path) != parent_base_state.get(entry.path)
+        )
+    ]
+
+
+def _is_net_zero_scoped_change(entry: Any) -> bool:
+    old_oid = getattr(entry, "old_oid", getattr(entry, "old_sha", None))
+    new_oid = getattr(entry, "new_oid", getattr(entry, "new_sha", None))
+    return (entry.old_mode, old_oid) == (entry.new_mode, new_oid)
+
+
 def _dropped_scope_changes(diff, contract, run_id, *, shard_id=None):
     scopes = contract["shards"]
     former_scopes = [
@@ -2444,6 +2481,7 @@ def verify_pr_integrity(
 
     target_diff = git_diff_tree_entries(repo, mb_target, resolved_head)
     main_diff = target_diff if mb_main == mb_target else git_diff_tree_entries(repo, mb_main, resolved_head)
+    merge_diff = target_diff if is_fast_forward else git_diff_tree_entries(repo, resolved_base, merge_tree_oid)
     merge_entries = git_ls_tree(repo, merge_tree_oid)
 
     # Mode bans (120000 symlink, 160000 gitlink) across diffs and merge result
@@ -2607,9 +2645,9 @@ def verify_pr_integrity(
     if ever_owner_autoloop_labeled and not has_autoloop_label:
         raise GuardError("enrollment stickiness violation: owner-applied 'autoloop' label was removed")
 
-    # Critical Policy Path Guard (checked over mb_main..head_sha to block stacked-PR smuggling)
+    # Critical Policy Path Guard (checked over head and merge-result deltas to block stacked-PR smuggling)
     touched_policy_paths = sorted(
-        {e.path for e in main_diff if matches_any_glob(e.path, policy_globs)}
+        {e.path for e in [*main_diff, *merge_diff] if matches_any_glob(e.path, policy_globs)}
     )
     if touched_policy_paths:
         policy_allowed = False
@@ -2617,7 +2655,7 @@ def verify_pr_integrity(
             # Verify every commit in mb_main..head_sha touching policy paths has verified trusted-owner provenance.
             git_commits = git_commits_touching_paths(repo, mb_main, resolved_head, touched_policy_paths)
             api_by_sha = {c["sha"]: c for c in pr_commits_api}
-            bot_or_untrusted = False
+            bot_or_untrusted = not git_commits
             for c in git_commits:
                 if _is_bot_identity(c["author_name"], c["author_email"]) or _is_bot_identity(
                     c["committer_name"], c["committer_email"]
@@ -2919,12 +2957,6 @@ def verify_pr_integrity(
     if run_data.get("dropped_shards", []) != contract.get("dropped_shards", []):
         raise GuardError("run checkpoint dropped shards do not match FrozenContractV1")
 
-    # Candidate and shard jobs execute the head checkout. Review hashes can
-    # omit metadata or preserve stack review across base movement, so compare
-    # the complete Git trees independently of the code review identity.
-    if not pinned_head_tree:
-        require_tested_merge_tree(repo, resolved_head, merge_tree_oid)
-
     # Verify FrozenContractV1 fields match run record
     contract_shards = contract.get("shards") or {}
     run_shards = run_data.get("shards") or {}
@@ -2948,9 +2980,9 @@ def verify_pr_integrity(
             **({"runs_on": runner} if "runs_on" in cshard else {}),
         })
 
-    # Check PR-introduced scope against allowed_paths + strict metadata. Stacked
-    # contracts use the independently attributed B delta; legacy contracts keep
-    # the historical mb_target..head diff byte-for-byte.
+    # Check PR-introduced and merge-result scope against allowed_paths + strict metadata.
+    # Stacked contracts use the independently attributed B delta; legacy contracts
+    # keep the historical mb_target..head diff byte-for-byte.
     scope_diff_entries: list[Any] | tuple[Any, ...] = target_diff
     if stack_contract is not None:
         live_base_ref = base_branch or str(contract.get("base_branch") or "")
@@ -2976,20 +3008,60 @@ def verify_pr_integrity(
         except (GuardError, StackProofError) as exc:
             raise GuardError(f"scope.paths: unable to attribute stacked changes: {exc}") from exc
 
+    merge_scope_entries = merge_diff
+    if stack_contract is not None:
+        merge_scope_entries = _merge_entries_excluding_parent_state(
+            repo,
+            merge_diff,
+            merge_entries,
+            resolved_base,
+            stack_contract.parent.reviewed_head_sha if stack_contract.parent is not None else None,
+        )
+
     dropped = _dropped_scope_changes(scope_diff_entries, contract, run_id)
     if dropped:
         raise GuardError(f"PR modifies paths outside FrozenContractV1 allowed_paths (dropped shard scope): {', '.join(dropped[:10])}")
+    merge_dropped = _dropped_scope_changes(merge_scope_entries, contract, run_id)
+    if merge_dropped:
+        raise GuardError(f"merge result modifies paths outside FrozenContractV1 allowed_paths (dropped shard scope): {', '.join(merge_dropped[:10])}")
     all_allowed_paths = [*(contract.get("allowed_paths") or []), *active_paths]
-    outside_scope: list[str] = []
-    for entry in scope_diff_entries:
-        if is_framework_metadata_path(entry.path, run_id):
-            continue
-        if not matches_any_glob(entry.path, all_allowed_paths):
-            outside_scope.append(entry.path)
+
+    def _outside_allowed(entries: list[Any] | tuple[Any, ...]) -> list[str]:
+        return [
+            entry.path
+            for entry in entries
+            if not is_framework_metadata_path(entry.path, run_id)
+            and not matches_any_glob(entry.path, all_allowed_paths)
+        ]
+
+    outside_scope = _outside_allowed(scope_diff_entries)
     if outside_scope:
         raise GuardError(
             f"PR modifies paths outside FrozenContractV1 allowed_paths: {', '.join(outside_scope[:10])}"
         )
+    merge_outside_scope = _outside_allowed(merge_scope_entries)
+    if merge_outside_scope:
+        raise GuardError(
+            f"merge result modifies paths outside FrozenContractV1 allowed_paths: {', '.join(merge_outside_scope[:10])}"
+        )
+    if stack_contract is not None:
+        reviewed_scope = {
+            entry.path
+            for entry in scope_diff_entries
+            if not entry.path.startswith(".autoloop/runs/") and not _is_net_zero_scoped_change(entry)
+        }
+        merge_scope = {entry.path for entry in merge_scope_entries if not entry.path.startswith(".autoloop/runs/")}
+        if reviewed_scope != merge_scope:
+            raise GuardError(
+                "review.identity: merge result scope differs from the reviewed scoped change set: "
+                + ", ".join(sorted(reviewed_scope ^ merge_scope)[:10])
+            )
+
+    # Candidate and shard jobs execute the head checkout. Review hashes can
+    # omit metadata or preserve stack review across base movement, so compare
+    # the complete Git trees independently of the code review identity.
+    if not pinned_head_tree:
+        require_tested_merge_tree(repo, resolved_head, merge_tree_oid)
 
     # Compute authoritative code_tree_sha256
     if stack_contract is not None:
