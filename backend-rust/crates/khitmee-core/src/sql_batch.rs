@@ -15,7 +15,7 @@ use crate::{
     gl_ple::{PendingGlEntry, PendingPleEntry},
     sql_literal::{
         push_sql_date, push_sql_datetime, push_sql_dec, push_sql_i8, push_sql_i32, push_sql_opt_date,
-        push_sql_opt_dec, push_sql_opt_str, push_sql_pair_list, push_sql_str, push_sql_str_list, push_sql_time,
+        push_sql_opt_str, push_sql_pair_list, push_sql_str, push_sql_str_list, push_sql_time,
     },
 };
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
@@ -692,7 +692,7 @@ pub struct SalesInvoiceItemInsert {
     pub warehouse: String,
     pub incoming_rate: Decimal,
     pub actual_qty: Decimal,
-    pub company_total_stock: Option<Decimal>,
+    pub company_total_stock: Decimal,
     pub cost_center: String,
     pub grant_commission: i8,
 }
@@ -822,7 +822,7 @@ pub fn append_sales_invoice_items_batch(
             sql.push(',');
             push_sql_dec(sql, r.actual_qty);
             sql.push(',');
-            push_sql_opt_dec(sql, r.company_total_stock);
+            push_sql_dec(sql, r.company_total_stock);
             sql.push(',');
             push_sql_str(sql, &r.cost_center);
             sql.push(',');
@@ -1832,7 +1832,7 @@ mod tests {
             conversion_factor: Decimal::ONE,
             stock_qty: Decimal::new(2, 0),
             price_list_rate: Decimal::new(98_765, 4),
-            margin_type: Some(String::new()),
+            margin_type: None,
             margin_rate_or_amount: Decimal::ZERO,
             rate_with_margin: rate,
             discount_percentage: Decimal::ZERO,
@@ -1845,7 +1845,7 @@ mod tests {
             warehouse: "Shop 1 - KMD".to_string(),
             incoming_rate: Decimal::new(44_444, 4),
             actual_qty: Decimal::new(10, 0),
-            company_total_stock: Some(Decimal::new(10, 0)),
+            company_total_stock: Decimal::new(10, 0),
             cost_center: "Main - KMD".to_string(),
             grant_commission: 1,
         };

@@ -59,15 +59,6 @@ pub fn push_sql_dec(out: &mut String, d: Decimal) {
     }
 }
 
-/// Format an optional exact `Decimal` literal.
-#[inline]
-pub fn push_sql_opt_dec(out: &mut String, opt: Option<Decimal>) {
-    match opt {
-        Some(d) => push_sql_dec(out, d),
-        None => out.push_str("NULL"),
-    }
-}
-
 /// Format an integer literal.
 #[inline]
 pub fn push_sql_i64(out: &mut String, v: i64) {

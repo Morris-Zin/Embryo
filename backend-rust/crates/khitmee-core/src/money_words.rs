@@ -166,8 +166,14 @@ pub fn money_in_words_en(number: Decimal, spec: &CurrencyWordsSpec<'_>) -> Strin
 
     let main_value = main.parse::<u128>().unwrap_or(0);
     let fraction_value = fraction.parse::<u128>().unwrap_or(0);
+    let fraction_scale = 10u128.pow(fraction_length as u32);
+    let scaled_fraction_value = if fraction_units > 0 {
+        fraction_value * (fraction_units as u128) / fraction_scale
+    } else {
+        0
+    };
     let fraction_words =
-        || python_title_ascii(&number_in_words_en(fraction_value, spec.in_million));
+        || python_title_ascii(&number_in_words_en(scaled_fraction_value, spec.in_million));
 
     let main_currency = spec.main_currency;
     let fraction_currency = spec.fraction_currency.unwrap_or("");
@@ -187,7 +193,7 @@ pub fn money_in_words_en(number: Decimal, spec: &CurrencyWordsSpec<'_>) -> Strin
                 python_title_ascii(&number_in_words_en(main_value, spec.in_million))
             )
         };
-        if fraction_value != 0 {
+        if fraction.parse::<u128>().unwrap_or(0) != 0 {
             words.push_str(" and ");
             words.push_str(&fraction_words());
             words.push(' ');
@@ -247,6 +253,17 @@ mod tests {
             money_in_words_en(Decimal::new(2675, 3), &usd()),
             "USD Two and Sixty Seven Cent only."
         );
+    }
+
+    #[test]
+    fn money_words_use_ceil_fraction_length_like_python() {
+        let spec = CurrencyWordsSpec {
+            main_currency: "USD",
+            fraction_currency: Some("Bit"),
+            fraction_units: Some(20),
+            in_million: true,
+        };
+        assert_eq!(money_in_words_en(Decimal::new(15, 1), &spec), "USD One and Ten Bit only.");
     }
 
     #[test]

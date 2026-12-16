@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! `khitmee-core`: Direct-MariaDB transactional counter write & ledger posting engine.
 //!
 //! Modules:

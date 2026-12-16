@@ -728,6 +728,16 @@ impl DirectLedgerEngine {
             p_row.against_voucher_no = invoice_name.clone();
         }
 
+        if g.currency_fraction_units.is_some_and(|units| units < 0)
+            || (g.currency_fraction_units.unwrap_or(0) > 0
+                && g.currency_fraction.as_deref().is_none_or(str::is_empty))
+        {
+            tx.rollback().await?;
+            return Ok(EngineOutcome::Fallback(FallbackReason::UnknownEdgeCase(
+                "unsupported_currency_fraction".to_string(),
+            )));
+        }
+
         let amount_eligible_for_commission = validated_lines
             .iter()
             .zip(line_amounts.iter())
@@ -844,7 +854,7 @@ impl DirectLedgerEngine {
                 warehouse: wh.name.clone(),
                 incoming_rate: sle_out.consumed_unit_rate,
                 actual_qty: bin_before.actual_qty,
-                company_total_stock: item_snap.company_total_stock,
+                company_total_stock: item_snap.company_total_stock.unwrap_or_default(),
                 cost_center: line.cost_center.clone(),
                 grant_commission: i8::from(line.grant_commission),
             });
@@ -2285,7 +2295,6 @@ fn build_rtt1_sql(
         );
     }
 
-    // 7/8. Session language inputs for English money-in-words parity.
     sql.push_str("SELECT 7 AS `__rs`, `language` FROM `tabUser` WHERE `name` = ");
     push_sql_str(&mut sql, user);
     sql.push_str(" LIMIT 1;\n");
@@ -2817,7 +2826,6 @@ fn build_sale_rtt2_sql(
         bin_pairs,
     );
 
-    // __rs = 25: ERPNext `get_company_total_stock` aggregate.
     for chunk in loaded_item_codes.chunks(LOCK_BATCH_SIZE) {
         sql.push_str("SELECT 25 AS `__rs`, b.`item_code`, CAST(SUM(b.`actual_qty`) AS DECIMAL(65,30)) AS `company_total_stock`");
         sql.push_str(" FROM `tabBin` AS b INNER JOIN `tabWarehouse` AS w ON w.`name` = b.`warehouse`");
@@ -3400,7 +3408,7 @@ fn sale_margin_pricing(
     let calculated_rate = flt(price_list_rate, Some(currency_precision), rounding_method);
     if rate == calculated_rate {
         return SaleMarginPricing {
-            margin_type: Some(String::new()),
+            margin_type: None,
             margin_rate_or_amount: Decimal::ZERO,
             rate_with_margin: price_list_rate,
             discount_percentage: Decimal::ZERO,
@@ -3802,10 +3810,10 @@ async fn read_back_sale_parity_tables(
     let si_sql = format!(
         "SELECT `company`, `customer`, `posting_date`, `currency`, `conversion_rate`, \
                 `selling_price_list`, `price_list_currency`, `plc_conversion_rate`, \
-                `is_pos`, `update_stock`, `set_warehouse`, `total_qty`, `base_total`, `total`, \
+                `is_pos`, `update_stock`, `set_warehouse`, `cost_center`, `tax_category`, `po_no`, `language`, `title`, `letter_head`, `total_qty`, `base_total`, `total`, \
                 `base_net_total`, `net_total`, `base_grand_total`, `grand_total`, \
                 `rounding_adjustment`, `base_rounding_adjustment`, `rounded_total`, \
-                `base_rounded_total`, `disable_rounded_total`, `paid_amount`, `base_paid_amount`, \
+                `base_rounded_total`, `amount_eligible_for_commission`, `in_words`, `base_in_words`, `disable_rounded_total`, `paid_amount`, `base_paid_amount`, \
                 `outstanding_amount`, `change_amount`, `base_change_amount`, `discount_amount`, \
                 `total_taxes_and_charges`, `status`, `debit_to`, `is_return`, `docstatus` \
          FROM `{TAB_SALES_INVOICE}` WHERE `name` = ? LIMIT 1"
@@ -3827,6 +3835,12 @@ async fn read_back_sale_parity_tables(
             "is_pos": r.try_get::<i8, _>("is_pos")?,
             "update_stock": r.try_get::<i8, _>("update_stock")?,
             "set_warehouse": r.try_get::<Option<String>, _>("set_warehouse")?,
+            "cost_center": r.try_get::<Option<String>, _>("cost_center")?,
+            "tax_category": r.try_get::<Option<String>, _>("tax_category")?,
+            "po_no": r.try_get::<Option<String>, _>("po_no")?,
+            "language": r.try_get::<Option<String>, _>("language")?,
+            "title": r.try_get::<Option<String>, _>("title")?,
+            "letter_head": r.try_get::<Option<String>, _>("letter_head")?,
             "total_qty": r.try_get::<Decimal, _>("total_qty")?.to_string(),
             "base_total": r.try_get::<Decimal, _>("base_total")?.to_string(),
             "total": r.try_get::<Decimal, _>("total")?.to_string(),
@@ -3838,6 +3852,9 @@ async fn read_back_sale_parity_tables(
             "base_rounding_adjustment": r.try_get::<Decimal, _>("base_rounding_adjustment")?.to_string(),
             "rounded_total": r.try_get::<Decimal, _>("rounded_total")?.to_string(),
             "base_rounded_total": r.try_get::<Decimal, _>("base_rounded_total")?.to_string(),
+            "amount_eligible_for_commission": r.try_get::<Decimal, _>("amount_eligible_for_commission")?.to_string(),
+            "in_words": r.try_get::<Option<String>, _>("in_words")?,
+            "base_in_words": r.try_get::<Option<String>, _>("base_in_words")?,
             "disable_rounded_total": r.try_get::<i8, _>("disable_rounded_total")?,
             "paid_amount": r.try_get::<Decimal, _>("paid_amount")?.to_string(),
             "base_paid_amount": r.try_get::<Decimal, _>("base_paid_amount")?.to_string(),
@@ -3856,8 +3873,8 @@ async fn read_back_sale_parity_tables(
 
     let sii_sql = format!(
         "SELECT `idx`, `item_code`, `item_name`, `qty`, `stock_qty`, `uom`, `stock_uom`, \
-                `conversion_factor`, `price_list_rate`, `rate`, `amount`, `net_rate`, `net_amount`, \
-                `base_rate`, `base_amount`, `base_net_rate`, `base_net_amount`, `incoming_rate`, \
+                `conversion_factor`, `price_list_rate`, `margin_type`, `margin_rate_or_amount`, `rate_with_margin`, `discount_percentage`, `discount_amount`, `base_rate_with_margin`, `rate`, `amount`, `net_rate`, `net_amount`, \
+                `base_rate`, `base_amount`, `base_net_rate`, `base_net_amount`, `incoming_rate`, `company_total_stock`, `image`, \
                 `warehouse`, `income_account`, `expense_account`, `cost_center` \
          FROM `{TAB_SALES_INVOICE_ITEM}` WHERE `parent` = ? ORDER BY `idx` ASC"
     );
@@ -3873,6 +3890,12 @@ async fn read_back_sale_parity_tables(
             "stock_uom": r.try_get::<Option<String>, _>("stock_uom")?,
             "conversion_factor": r.try_get::<Decimal, _>("conversion_factor")?.to_string(),
             "price_list_rate": r.try_get::<Decimal, _>("price_list_rate")?.to_string(),
+            "margin_type": r.try_get::<Option<String>, _>("margin_type")?,
+            "margin_rate_or_amount": r.try_get::<Decimal, _>("margin_rate_or_amount")?.to_string(),
+            "rate_with_margin": r.try_get::<Decimal, _>("rate_with_margin")?.to_string(),
+            "discount_percentage": r.try_get::<Decimal, _>("discount_percentage")?.to_string(),
+            "discount_amount": r.try_get::<Decimal, _>("discount_amount")?.to_string(),
+            "base_rate_with_margin": r.try_get::<Decimal, _>("base_rate_with_margin")?.to_string(),
             "rate": r.try_get::<Decimal, _>("rate")?.to_string(),
             "amount": r.try_get::<Decimal, _>("amount")?.to_string(),
             "net_rate": r.try_get::<Decimal, _>("net_rate")?.to_string(),
@@ -3882,6 +3905,8 @@ async fn read_back_sale_parity_tables(
             "base_net_rate": r.try_get::<Decimal, _>("base_net_rate")?.to_string(),
             "base_net_amount": r.try_get::<Decimal, _>("base_net_amount")?.to_string(),
             "incoming_rate": r.try_get::<Decimal, _>("incoming_rate")?.to_string(),
+            "company_total_stock": r.try_get::<Decimal, _>("company_total_stock")?.to_string(),
+            "image": r.try_get::<Option<String>, _>("image")?,
             "warehouse": r.try_get::<Option<String>, _>("warehouse")?,
             "income_account": r.try_get::<Option<String>, _>("income_account")?,
             "expense_account": r.try_get::<Option<String>, _>("expense_account")?,
@@ -4629,7 +4654,7 @@ mod tests {
             3,
             rm,
         );
-        assert_eq!(standard.margin_type.as_deref(), Some(""));
+        assert_eq!(standard.margin_type, None);
         assert_eq!(standard.margin_rate_or_amount, Decimal::ZERO);
         assert_eq!(standard.rate_with_margin, Decimal::new(3809, 2));
         assert_eq!(standard.discount_amount, Decimal::ZERO);
@@ -4665,7 +4690,7 @@ mod tests {
             3,
             rm,
         );
-        assert_eq!(rounded_equal.margin_type.as_deref(), Some(""));
+        assert_eq!(rounded_equal.margin_type, None);
         assert_eq!(rounded_equal.rate_with_margin, Decimal::new(10004, 3));
     }
 }

@@ -55,6 +55,12 @@ def _sample_sale_snapshot(*, voucher_no="ACC-SINV-2026-317830", grand_total="76.
 				"is_pos": 1,
 				"update_stock": 1,
 				"set_warehouse": "Shop 1 - KMD",
+				"cost_center": None,
+				"tax_category": "",
+				"po_no": "",
+				"language": "en",
+				"title": None,
+				"letter_head": "Company Letterhead - Grey",
 				"total_qty": "2.0",
 				"base_total": grand_total,
 				"total": grand_total,
@@ -66,6 +72,9 @@ def _sample_sale_snapshot(*, voucher_no="ACC-SINV-2026-317830", grand_total="76.
 				"base_rounding_adjustment": "0",
 				"rounded_total": grand_total,
 				"base_rounded_total": grand_total,
+				"amount_eligible_for_commission": grand_total,
+				"in_words": "USD Seventy Six and Eighteen Cent only.",
+				"base_in_words": "USD Seventy Six and Eighteen Cent only.",
 				"disable_rounded_total": 0,
 				"paid_amount": grand_total,
 				"base_paid_amount": grand_total,
@@ -90,6 +99,12 @@ def _sample_sale_snapshot(*, voucher_no="ACC-SINV-2026-317830", grand_total="76.
 					"stock_uom": "Nos",
 					"conversion_factor": "1",
 					"price_list_rate": "38.09",
+					"margin_type": None,
+					"margin_rate_or_amount": "0",
+					"rate_with_margin": "38.09",
+					"discount_percentage": "0",
+					"discount_amount": "0",
+					"base_rate_with_margin": "38.09",
 					"rate": "38.09",
 					"amount": grand_total,
 					"net_rate": "38.09",
@@ -99,6 +114,8 @@ def _sample_sale_snapshot(*, voucher_no="ACC-SINV-2026-317830", grand_total="76.
 					"base_net_rate": "38.09",
 					"base_net_amount": grand_total,
 					"incoming_rate": "26.46",
+					"company_total_stock": "12",
+					"image": "",
 					"warehouse": "Shop 1 - KMD",
 					"income_account": "Sales - KMD",
 					"expense_account": "Cost of Goods Sold - KMD",
@@ -359,6 +376,28 @@ class TestRustOracleDiff(unittest.TestCase):
 		oracle = _sample_sale_snapshot(voucher_no="ACC-SINV-2026-317831", sle_queue="[[10.0, 26.46]]")
 		diffs = rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale")
 		self.assertEqual(diffs, [])
+
+	def test_new_sale_business_fields_are_diffed_exactly(self):
+		oracle = _sample_sale_snapshot()
+		for mutate, path in (
+			(lambda snap: snap["tables"]["sales_invoice"].update(cost_center="Main - KMD"), "tabSales Invoice.cost_center"),
+			(lambda snap: snap["tables"]["sales_invoice"].update(title="Customer 30"), "tabSales Invoice.title"),
+			(lambda snap: snap["tables"]["sales_invoice"].update(language=None), "tabSales Invoice.language"),
+			(lambda snap: snap["tables"]["sales_invoice"].update(tax_category=None), "tabSales Invoice.tax_category"),
+			(lambda snap: snap["tables"]["sales_invoice"].update(po_no=None), "tabSales Invoice.po_no"),
+			(lambda snap: snap["tables"]["sales_invoice"].update(letter_head=None), "tabSales Invoice.letter_head"),
+			(lambda snap: snap["tables"]["sales_invoice"].update(amount_eligible_for_commission="0"), "tabSales Invoice.amount_eligible_for_commission"),
+			(lambda snap: snap["tables"]["sales_invoice"].update(in_words="wrong"), "tabSales Invoice.in_words"),
+			(lambda snap: snap["tables"]["sales_invoice"].update(base_in_words="wrong"), "tabSales Invoice.base_in_words"),
+			(lambda snap: snap["tables"]["sales_invoice_items"][0].update(company_total_stock="11"), "company_total_stock"),
+			(lambda snap: snap["tables"]["sales_invoice_items"][0].update(image=None), "image"),
+			(lambda snap: snap["tables"]["sales_invoice_items"][0].update(margin_type=""), "margin_type"),
+		):
+			with self.subTest(path=path):
+				rust = _sample_sale_snapshot()
+				mutate(rust)
+				diffs = rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale")
+				self.assertTrue(any(d["path"].endswith(path) for d in diffs), (path, diffs))
 
 	def test_transfer_against_equivalence_accepts_pair_for_both_residual_signs(self):
 		source = "Stock - Dist Hub 1 - KMD"

@@ -77,7 +77,7 @@ fn sale_rows(lines: usize) -> (Vec<SalesInvoiceItemInsert>, Vec<SleInsert>, Vec<
             conversion_factor: Decimal::ONE,
             stock_qty: qty,
             price_list_rate: rate,
-            margin_type: Some(String::new()),
+            margin_type: None,
             margin_rate_or_amount: Decimal::ZERO,
             rate_with_margin: rate,
             discount_percentage: Decimal::ZERO,
@@ -90,7 +90,7 @@ fn sale_rows(lines: usize) -> (Vec<SalesInvoiceItemInsert>, Vec<SleInsert>, Vec<
             warehouse: "Shop 1 - KMD".to_string(),
             incoming_rate: dec(39 + (i % 13) as i64, 2),
             actual_qty: dec(1000 + i as i64, 0),
-            company_total_stock: Some(dec(1000 + i as i64, 0)),
+            company_total_stock: dec(1000 + i as i64, 0),
             cost_center: "Main - KMD".to_string(),
             grant_commission: 1,
         });
