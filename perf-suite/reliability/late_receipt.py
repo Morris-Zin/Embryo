@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from bench import LANE, PROJECTS, Employee, Log, item, quote, rows
+from bench import LANE, PROJECTS, SITE, Employee, Log, docker, item, quote, rows
 from journeys import INSERT, SHOP, TARGET, move, purchase
 from ledger import audit, balances, snapshot
 
@@ -64,8 +64,21 @@ def run(log, key, code):
                 and list(map(Decimal, data[0])) == list(map(Decimal, data[1]))
             )
 
+        if not consistent(immediate):
+            try:
+                docker(
+                    "exec",
+                    f"{PROJECTS[arm][0]}-backend-1",
+                    "bench",
+                    "--site",
+                    SITE,
+                    "execute",
+                    "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries",
+                )
+            except Exception as exc:
+                errors.append(["repost drain failed", str(exc)[:500]])
         final = immediate
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 10
         while not consistent(final) and time.monotonic() < deadline:
             time.sleep(0.5)
             final = rows(arm, sql)
