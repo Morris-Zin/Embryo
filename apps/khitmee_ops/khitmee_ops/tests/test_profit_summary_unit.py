@@ -1,3 +1,5 @@
+import os
+import re
 import sqlite3
 import sys
 import types
@@ -9,6 +11,15 @@ from unittest.mock import patch
 APP_ROOT = Path(__file__).resolve().parents[2]
 if str(APP_ROOT) not in sys.path:
 	sys.path.insert(0, str(APP_ROOT))
+
+try:
+	from hypothesis import given, settings, strategies as st
+except ModuleNotFoundError:
+	if os.environ.get("KHITMEE_REQUIRE_DEV_TOOLS") == "1":
+		raise
+	given = None
+	settings = None
+	st = None
 
 
 def install_frappe_stub():
@@ -154,6 +165,110 @@ def budget_counts(mode="summary", **overrides):
 	return counts
 
 
+def sqlite_preflight_count(db, filters, cap=1_000):
+	sql, params = build_detail_preflight_query(filters, cap)
+	sql = re.sub(r"\s+FORCE INDEX \(`[^`]+`\)", "", sql)
+	sql = sql.replace("STRAIGHT_JOIN", "JOIN").replace("%s", "?")
+	return int(db.execute(sql, params).fetchone()[0])
+
+
+def preflight_fixture_db(*, target_parent_line=True, cross_warehouse_return=True, packed=False):
+	db = sqlite3.connect(":memory:")
+	db.row_factory = sqlite3.Row
+	db.executescript(
+		"""
+		CREATE TABLE `tabSales Invoice` (name, company, docstatus, is_return, is_opening, posting_date, return_against, customer);
+		CREATE TABLE `tabSales Invoice Item` (name, parent, item_code, warehouse, project, cost_center, brand);
+		CREATE TABLE `tabPacked Item` (name, parent, parenttype, parent_item, parent_detail_docname, docstatus);
+		CREATE TABLE `tabSales Team` (parent, sales_person);
+		CREATE TABLE `tabPayment Schedule` (parent, payment_term);
+		"""
+	)
+	db.executemany(
+		"INSERT INTO `tabSales Invoice` VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		[
+			("SI-1", "C", 1, 0, "No", "2026-01-10", None, "CUST-1"),
+			("SI-2", "C", 1, 0, "No", "2026-01-10", None, "CUST-2"),
+			("RET-1", "C", 1, 1, "No", "2026-01-11", "SI-1", "CUST-1"),
+			("RET-2", "C", 1, 1, "No", "2026-01-11", "SI-2", "CUST-2"),
+			("UNRET", "C", 1, 1, "No", "2026-01-12", None, "CUST-1"),
+			("OUT-RET", "C", 1, 1, "No", "2026-02-01", "SI-1", "CUST-1"),
+		],
+	)
+	first_line = ("O1", "SI-1", "ITEM-1", "W1", "P1", "CC1", "BRAND-1") if target_parent_line else ("O1", "SI-1", "ITEM-1", "W2", "P2", "CC2", "BRAND-2")
+	item_rows = [
+		first_line,
+		("O2", "SI-1", "ITEM-2", "W2", "P2", "CC2", "BRAND-2"),
+		("S1", "SI-2", "ITEM-1", "W1", "P1", "CC1", "BRAND-1"),
+		("R1", "RET-1", "ITEM-1", "W2", "P2", "CC2", "BRAND-2"),
+		("X1", "RET-2", "ITEM-1", "W1", "P1", "CC1", "BRAND-1"),
+		("U1", "UNRET", "ITEM-1", "W1", "P1", "CC1", "BRAND-1"),
+		("OR1", "OUT-RET", "ITEM-1", "W2", "P2", "CC2", "BRAND-2"),
+	]
+	if cross_warehouse_return:
+		item_rows.append(("R2", "RET-1", "ITEM-1", "W3", "P3", "CC3", "BRAND-3"))
+	db.executemany("INSERT INTO `tabSales Invoice Item` VALUES (?, ?, ?, ?, ?, ?, ?)", item_rows)
+	if packed:
+		db.executemany(
+			"INSERT INTO `tabPacked Item` VALUES (?, ?, ?, ?, ?, ?)",
+			[
+				("PI-1", "SI-1", "Sales Invoice", "ITEM-1", "O1", 1),
+				("PI-2", "SI-1", "Sales Invoice", "ITEM-1", "O1", 1),
+				("PI-3", "SI-2", "Sales Invoice", "ITEM-1", "S1", 1),
+			],
+		)
+	return db
+
+
+def _filter_value_in(filter_value, value) -> bool:
+	if isinstance(filter_value, (list, tuple, set)):
+		return value in filter_value
+	return value == filter_value
+
+
+def simulated_loader_input_rows(db, filters) -> int:
+	rows = db.execute(
+		"""
+		SELECT i.name AS invoice, i.is_return, i.return_against, r.name AS item_row,
+			r.item_code, r.warehouse, r.project, r.cost_center
+		FROM `tabSales Invoice` AS i
+		JOIN `tabSales Invoice Item` AS r ON r.parent = i.name
+		WHERE i.company = 'C' AND i.docstatus = 1 AND i.is_opening != 'Yes'
+			AND i.posting_date BETWEEN '2026-01-01' AND '2026-01-31'
+		"""
+	).fetchall()
+	include_unlinked = bool(filters.get("include_returned_invoices"))
+	base_rows = []
+	for row in rows:
+		is_unlinked = row["is_return"] == 1 and not row["return_against"]
+		is_linked = row["is_return"] == 1 and bool(row["return_against"])
+		if row["is_return"] != 0 and not is_linked and not (include_unlinked and is_unlinked):
+			continue
+		if filters.get("sales_invoice") and row["invoice"] != filters["sales_invoice"]:
+			continue
+		if filters.get("warehouse") and row["warehouse"] != filters["warehouse"]:
+			continue
+		if filters.get("project") and not _filter_value_in(filters["project"], row["project"]):
+			continue
+		if filters.get("cost_center") and not _filter_value_in(filters["cost_center"], row["cost_center"]):
+			continue
+		base_rows.append(row)
+
+	parents = {row["invoice"] for row in base_rows}
+	adjustment_rows = [
+		row for row in rows
+		if row["is_return"] == 1 and row["return_against"] and row["return_against"] in parents
+	]
+	bundle_keys = {(row["invoice"], row["item_code"]) for row in base_rows}
+	packed_rows = [
+		row for row in db.execute(
+			"SELECT parent, parent_item FROM `tabPacked Item` WHERE parenttype = 'Sales Invoice' AND docstatus = 1"
+		).fetchall()
+		if (row["parent"], row["parent_item"]) in bundle_keys
+	]
+	return len(base_rows) + len(adjustment_rows) + len(packed_rows)
+
+
 class TestSetAPartition(unittest.TestCase):
 	def test_positive_sle_invoice_is_set_a_and_unlinked_return_uses_separate_bucket(self):
 		rows = [
@@ -289,6 +404,179 @@ class TestBudget(unittest.TestCase):
 				sql, params = build_detail_preflight_query(filters, cap)
 				sql = sql.replace("STRAIGHT_JOIN", "JOIN").replace("%s", "?")
 				self.assertEqual(db.execute(sql, params).fetchone(), (expected,))
+
+	def test_detail_preflight_scopes_project_cost_center_and_accounting_dimensions(self):
+		def fake_cached_value(doctype, name, fields):
+			if doctype == "Cost Center":
+				return (4, 9)
+			if doctype == "DocType" and name == "Branch":
+				return 1
+			if doctype == "Branch":
+				return (7, 12)
+			return None
+
+		dimensions = [SimpleNamespace(fieldname="branch", document_type="Branch")]
+		filters = {
+			"company": "C",
+			"from_date": "2026-01-01",
+			"to_date": "2026-12-31",
+			"cost_center": '["CC-Root"]',
+			"project": '["P1", "P2"]',
+			"branch": ["Branch Root"],
+		}
+		with patch.object(budget, "_accounting_dimensions", return_value=dimensions), patch.object(
+			FRAPPE, "get_cached_value", side_effect=fake_cached_value, create=True
+		):
+			sql, params = build_detail_preflight_query(filters, cap=20)
+
+		self.assertIn("`sii`.`cost_center` IN (SELECT `d`.`name` FROM `tabCost Center` AS `d`", sql)
+		self.assertIn("`sii`.`project` IN (%s, %s)", sql)
+		self.assertIn("`sii`.`branch` IN (SELECT `d`.`name` FROM `tabBranch` AS `d`", sql)
+		self.assertEqual(params.count("P1"), 3)
+		self.assertEqual(params.count("P2"), 3)
+		self.assertEqual(params.count(4), 3)
+		self.assertEqual(params.count(9), 3)
+		self.assertEqual(params.count(7), 3)
+		self.assertEqual(params.count(12), 3)
+		self.assertEqual(params[-1], 21)
+
+	def test_detail_preflight_narrow_project_and_cost_center_passes_budget(self):
+		db = preflight_fixture_db()
+		self.addCleanup(db.close)
+		filters = {
+			"company": "C",
+			"from_date": "2026-01-01",
+			"to_date": "2026-01-31",
+			"project": ["P1"],
+			"cost_center": ["CC1"],
+		}
+
+		broad_filters = {key: filters[key] for key in ("company", "from_date", "to_date")}
+		broad_count = sqlite_preflight_count(db, broad_filters, cap=8)
+		broad_counts = budget_counts("detail", detail_input_rows=broad_count, estimated_output_rows=broad_count)
+		count = sqlite_preflight_count(db, filters, cap=8)
+		counts = budget_counts("detail", detail_input_rows=count, estimated_output_rows=count)
+		decision = evaluate_work_budget({"sync_row_budget": 8}, counts)
+
+		self.assertEqual(evaluate_work_budget({"sync_row_budget": 8}, broad_counts)["outcome"], "budget_exceeded")
+		self.assertLess(count, broad_count)
+		self.assertEqual(decision["outcome"], "ok")
+		self.assertGreaterEqual(count, simulated_loader_input_rows(db, filters))
+
+	def test_detail_preflight_counts_selected_invoice_return_rows_outside_the_warehouse_filter(self):
+		db = sqlite3.connect(":memory:")
+		self.addCleanup(db.close)
+		db.executescript(
+			"""
+			CREATE TABLE `tabSales Invoice` (name, company, docstatus, is_return, is_opening, posting_date, return_against);
+			CREATE TABLE `tabSales Invoice Item` (name, parent, item_code, warehouse);
+			CREATE TABLE `tabPacked Item` (name, parent, parenttype, parent_item, parent_detail_docname, docstatus);
+			INSERT INTO `tabSales Invoice` VALUES
+				('SI-1', 'C', 1, 0, 'No', '2026-01-10', NULL),
+				('RET-1', 'C', 1, 1, 'No', '2026-01-11', 'SI-1'),
+				('SI-2', 'C', 1, 0, 'No', '2026-01-10', NULL),
+				('RET-2', 'C', 1, 1, 'No', '2026-01-11', 'SI-2');
+			INSERT INTO `tabSales Invoice Item` VALUES
+				('O1', 'SI-1', 'ITEM-1', 'W1'),
+				('R1', 'RET-1', 'ITEM-1', 'W2'),
+				('R2', 'RET-1', 'ITEM-1', 'W3'),
+				('S1', 'SI-2', 'ITEM-1', 'W1'),
+				('X1', 'RET-2', 'ITEM-1', 'W1');
+			"""
+		)
+		filters = {
+			"company": "C",
+			"from_date": "2026-01-01",
+			"to_date": "2026-01-31",
+			"sales_invoice": "SI-1",
+			"warehouse": "W1",
+		}
+
+		self.assertEqual(sqlite_preflight_count(db, filters, cap=20), 3)
+
+	def assert_preflight_covers_loader_rows(
+		self,
+		selected,
+		warehouse_filtered,
+		project_filtered,
+		cost_center_filtered,
+		target_parent_line,
+		cross_warehouse_return,
+		include_unlinked,
+		packed,
+	):
+		db = preflight_fixture_db(
+			target_parent_line=target_parent_line,
+			cross_warehouse_return=cross_warehouse_return,
+			packed=packed,
+		)
+		try:
+			filters = {
+				"company": "C",
+				"from_date": "2026-01-01",
+				"to_date": "2026-01-31",
+				"include_returned_invoices": include_unlinked,
+			}
+			if selected:
+				filters["sales_invoice"] = "SI-1"
+			if warehouse_filtered:
+				filters["warehouse"] = "W1"
+			if project_filtered:
+				filters["project"] = ["P1"]
+			if cost_center_filtered:
+				filters["cost_center"] = ["CC1"]
+			self.assertGreaterEqual(
+				sqlite_preflight_count(db, filters),
+				simulated_loader_input_rows(db, filters),
+			)
+		finally:
+			db.close()
+
+	if given is not None:
+
+		@given(
+			st.booleans(),
+			st.booleans(),
+			st.booleans(),
+			st.booleans(),
+			st.booleans(),
+			st.booleans(),
+			st.booleans(),
+			st.booleans(),
+		)
+		@settings(max_examples=32, deadline=None)
+		def test_preflight_count_is_never_below_loader_rows(
+			self,
+			selected,
+			warehouse_filtered,
+			project_filtered,
+			cost_center_filtered,
+			target_parent_line,
+			cross_warehouse_return,
+			include_unlinked,
+			packed,
+		):
+			self.assert_preflight_covers_loader_rows(
+				selected,
+				warehouse_filtered,
+				project_filtered,
+				cost_center_filtered,
+				target_parent_line,
+				cross_warehouse_return,
+				include_unlinked,
+				packed,
+			)
+
+	else:
+
+		def test_preflight_count_is_never_below_loader_rows(self):
+			for case in [
+				(True, True, True, True, True, True, True, True),
+				(True, True, False, False, False, True, False, False),
+				(False, False, True, True, True, False, True, True),
+			]:
+				with self.subTest(case=case):
+					self.assert_preflight_covers_loader_rows(*case)
 
 
 class TestPrecisionAndOrdering(unittest.TestCase):
@@ -547,12 +835,28 @@ class TestPrecisionAndOrdering(unittest.TestCase):
 		with patch.object(FRAPPE, "get_cached_value", return_value=(1, 10), create=True):
 			sql_group, params_group = build_detail_preflight_query(base_filters, cap=100)
 		self.assertIn("FROM `tabWarehouse` AS `w` WHERE `w`.`lft` >= %s AND `w`.`rgt` <= %s", sql_group)
-		self.assertEqual(params_group, ["C", "2026-01-01", "2026-01-31", 1, 10, "C", "2026-01-01", "2026-01-31", 1, 10, 101])
+		self.assertEqual(
+			params_group,
+			[
+				"C", "2026-01-01", "2026-01-31", 1, 10,
+				"C", "2026-01-01", "2026-01-31", 1, 10,
+				"C", "2026-01-01", "2026-01-31",
+				"C", "2026-01-01", "2026-01-31", 1, 10, 101,
+			],
+		)
 
 		with patch.object(FRAPPE, "get_cached_value", return_value=(2, 3), create=True):
 			sql_leaf, params_leaf = build_detail_preflight_query(base_filters, cap=100)
 		self.assertIn("`sii`.`warehouse` = %s", sql_leaf)
-		self.assertEqual(params_leaf, ["C", "2026-01-01", "2026-01-31", "W-PARENT", "C", "2026-01-01", "2026-01-31", "W-PARENT", 101])
+		self.assertEqual(
+			params_leaf,
+			[
+				"C", "2026-01-01", "2026-01-31", "W-PARENT",
+				"C", "2026-01-01", "2026-01-31", "W-PARENT",
+				"C", "2026-01-01", "2026-01-31",
+				"C", "2026-01-01", "2026-01-31", "W-PARENT", 101,
+			],
+		)
 
 	def test_get_summary_columns_wraps_plain_dict_and_fallback_matches_stock_metadata(self):
 		seen = {}
@@ -1315,7 +1619,7 @@ class TestPr12ReviewFixes(unittest.TestCase):
 			{"company": "C", "from_date": "2026-01-01", "to_date": "2026-12-31", "sales_invoice": "SI-9"}, cap=10
 		)
 		self.assertIn("(`si`.`name` = %s OR `si`.`return_against` = %s)", sql)
-		self.assertEqual(params.count("SI-9"), 4)
+		self.assertEqual(params.count("SI-9"), 6)
 
 	def test_preflight_scopes_customer_item_brand_item_group_and_sales_person_filters(self):
 		sql, params = build_detail_preflight_query(
@@ -1341,11 +1645,11 @@ class TestPr12ReviewFixes(unittest.TestCase):
 		self.assertIn("AND `st_f`.`sales_person` = %s)", sql)
 		self.assertEqual(sql.count("LEFT JOIN `tabSales Team`"), 1)
 		self.assertEqual(params[-1], 51)
-		self.assertEqual(params.count("CUST-1"), 2)
-		self.assertEqual(params.count("ITEM-1"), 2)
-		self.assertEqual(params.count("Phsar Select"), 2)
-		self.assertEqual(params.count("Beverages"), 2)
-		self.assertEqual(params.count("SP-1"), 2)
+		self.assertEqual(params.count("CUST-1"), 3)
+		self.assertEqual(params.count("ITEM-1"), 3)
+		self.assertEqual(params.count("Phsar Select"), 3)
+		self.assertEqual(params.count("Beverages"), 3)
+		self.assertEqual(params.count("SP-1"), 3)
 
 		def fake_cached_value(doctype, name, fields):
 			if doctype == "Item Group":
@@ -1365,9 +1669,17 @@ class TestPr12ReviewFixes(unittest.TestCase):
 				},
 				cap=20,
 			)
-		self.assertIn("FROM `tabItem Group` AS `ig` WHERE `ig`.`lft` >= %s AND `ig`.`rgt` <= %s", sql_tree)
+		self.assertIn("FROM `tabItem Group` AS `d` WHERE `d`.`lft` >= %s AND `d`.`rgt` <= %s", sql_tree)
 		self.assertIn("AND `st_f`.`sales_person` = %s)", sql_tree)
-		self.assertEqual(params_tree, ["C", "2026-01-01", "2026-12-31", 10, 25, "Sales Team", "C", "2026-01-01", "2026-12-31", 10, 25, "Sales Team", 21])
+		self.assertEqual(
+			params_tree,
+			[
+				"C", "2026-01-01", "2026-12-31", 10, 25, "Sales Team",
+				"C", "2026-01-01", "2026-12-31", 10, 25, "Sales Team",
+				"C", "2026-01-01", "2026-12-31",
+				"C", "2026-01-01", "2026-12-31", 10, 25, "Sales Team", 21,
+			],
+		)
 
 	def test_preflight_uses_covering_index_range_scan_and_straight_join_packed_drive(self):
 		sql, _params = build_detail_preflight_query(
