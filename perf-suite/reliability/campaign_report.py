@@ -189,9 +189,9 @@ def collect(root):
                 findings,
                 "high",
                 "backdated valuation consistency",
-                "backdated receipt leaves Bin inconsistent with cumulative SLE while repost remains queued",
+                "backdated receipt fails final Bin/SLE consistency after the repost wait",
                 [f"errors stock={counts.get('stock')} edge={counts.get('edge')}"],
-                "Measure final consistency after the repost worker drains; candidate risk is tracked by issue #508, but oracle parity means the immediate inconsistency is shared.",
+                "Inspect repost worker draining and valuation ordering; immediate inconsistency alone is an asynchronous permitted state, but final inconsistency violates conservation.",
                 differential=False,
             )
         else:

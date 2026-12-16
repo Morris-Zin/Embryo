@@ -1940,6 +1940,33 @@
       "residual_risks": []
     },
     {
+      "id": "unsupported.alternate-uom",
+      "area": "unsupported",
+      "workflow": "Alternate sales/purchase UOM conversion lifecycle",
+      "actors": [],
+      "surfaces": {
+        "oracle": "ERPNext UOM conversion",
+        "candidate": null
+      },
+      "documents": [
+        "Sales Invoice Item",
+        "Purchase Receipt Item",
+        "UOM Conversion Detail",
+        "Stock Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "unsupported",
+      "verification": "not_applicable",
+      "notes": "Seeded items expose only whole-number Nos with conversion factor 1; alternate UOM conversion is explicitly untested.",
+      "residual_risks": []
+    },
+    {
       "id": "unsupported.pos-profile",
       "area": "unsupported",
       "workflow": "ERPNext POS profile and POS invoice UI",
