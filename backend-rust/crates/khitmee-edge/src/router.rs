@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Path, Request, State};
@@ -16,11 +16,12 @@ use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use khitmee_profit::authz::{authorize_profit_request_for_report, collect_link_filters};
 use khitmee_profit::fallback_budget::{
     GROSS_PROFIT_FALLBACK_SYNC_ROW_BUDGET, GrossProfitFallbackPreflight,
     preflight_gross_profit_fallback,
 };
-use khitmee_profit::summary::normalize_filter_map;
+use khitmee_profit::summary::{get_filter_str, normalize_filter_map};
 use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, FallbackReason, FrappeEnvelope, FrappeErrorEnvelope,
     LedgerEngine, PrinterType, ProfitEngine, ReadEngine, TransferMode,
@@ -947,6 +948,7 @@ async fn execute_hot_route(
                 uri,
                 headers,
                 body_bytes,
+                None,
                 started,
             )
             .await;
@@ -967,6 +969,7 @@ async fn execute_hot_route(
             uri,
             headers,
             body_bytes,
+            None,
             started,
         )
         .await;
@@ -984,6 +987,7 @@ async fn execute_hot_route(
             uri,
             headers,
             body_bytes,
+            None,
             started,
         )
         .await;
@@ -1018,7 +1022,7 @@ async fn execute_hot_route(
             return (engine_error_to_response(err), "khitmee-edge", None);
         }
         AuthResolution::Fallback(reason) => {
-            return proxy_fallback(state, reason, method, uri, headers, body_bytes, started).await;
+            return proxy_fallback(state, reason, method, uri, headers, body_bytes, None, started).await;
         }
     };
 
@@ -1035,6 +1039,7 @@ async fn execute_hot_route(
             uri,
             headers,
             body_bytes,
+            None,
             started,
         )
         .await;
@@ -1279,7 +1284,7 @@ async fn execute_hot_route(
             (resp, "khitmee-edge", None)
         }
         Ok(EngineOutcome::Fallback(reason)) => {
-            proxy_fallback(state, reason, method, uri, headers, body_bytes, started).await
+            proxy_fallback(state, reason, method, uri, headers, body_bytes, Some(&auth), started).await
         }
         Err(err) => {
             state
@@ -1331,6 +1336,7 @@ async fn proxy_fallback(
     uri: &Uri,
     headers: &HeaderMap,
     body_bytes: Bytes,
+    authenticated_auth: Option<&AuthContext>,
     started: Instant,
 ) -> (Response, &'static str, Option<&'static str>) {
     let code = reason.code();
@@ -1353,7 +1359,7 @@ async fn proxy_fallback(
         return (resp, "oracle-proxy", Some(code));
     }
     if let Some((response, reason)) =
-        gross_profit_fallback_capacity(state, uri, headers, &body_bytes, &reason).await
+        gross_profit_fallback_capacity(state, uri, headers, &body_bytes, authenticated_auth).await
     {
         state
             .metrics
@@ -1410,7 +1416,6 @@ const GROSS_PROFIT_INPUT_CAPACITY_REASON: &str =
 const GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON: &str = "gross_profit_preflight_unavailable";
 
 fn gross_profit_capacity_response(
-    input_rows: Option<i64>,
     retry_after_seconds: u64,
     preflight_unavailable: bool,
 ) -> Response {
@@ -1428,7 +1433,6 @@ fn gross_profit_capacity_response(
         "exc_type": "ServiceUnavailable",
         "exception": exception,
         "retry_after_seconds": retry_after_seconds,
-        "input_rows": input_rows,
         "input_row_budget": GROSS_PROFIT_FALLBACK_SYNC_ROW_BUDGET,
     });
     Response::builder()
@@ -1443,13 +1447,6 @@ fn gross_profit_capacity_response(
         .unwrap()
 }
 
-fn gross_profit_preflight_applies(
-    fallback_reason: &FallbackReason,
-    has_credentials: bool,
-) -> bool {
-    fallback_reason != &FallbackReason::UnauthenticatedOrSessionMiss || has_credentials
-}
-
 fn has_non_session_auth_credentials(headers: &HeaderMap) -> bool {
     let Some(value) = headers
         .get(http::header::AUTHORIZATION)
@@ -1460,17 +1457,111 @@ fn has_non_session_auth_credentials(headers: &HeaderMap) -> bool {
     let mut parts = value.split(' ');
     let scheme = parts.next().unwrap_or_default();
     let credential = parts.next().unwrap_or_default();
-    matches!(scheme.to_ascii_lowercase().as_str(), "basic" | "bearer" | "token")
-        && !credential.is_empty()
+    matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "basic" | "bearer" | "token"
+    ) && !credential.is_empty()
         && parts.next().is_none()
 }
 
 fn is_bounded_fast_invoice_page(report_name: &str, filter_map: &Map<String, Value>) -> bool {
     report_name == "Fast Gross Profit"
         && filter_map.get("group_by").and_then(Value::as_str) == Some("Invoice")
-        && filter_map.get("invoice_page").is_some_and(|value| {
-            !value.is_null() && value.as_str() != Some("")
-        })
+        && filter_map
+            .get("invoice_page")
+            .is_some_and(|value| !value.is_null() && value.as_str() != Some(""))
+}
+
+fn gross_profit_detail_input_preflight_required(
+    report_name: &str,
+    filter_map: &Map<String, Value>,
+) -> bool {
+    match report_name {
+        "Gross Profit" => true,
+        "Fast Gross Profit" => match filter_map.get("group_by").and_then(Value::as_str) {
+            Some("Warehouse" | "Monthly") => false,
+            Some("Invoice") => !is_bounded_fast_invoice_page(report_name, filter_map),
+            _ => true,
+        },
+        _ => false,
+    }
+}
+
+async fn oracle_logged_user(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    let authorization = headers.get(http::header::AUTHORIZATION)?;
+    let mut request = state
+        .http_client
+        .get(format!(
+            "{}/api/method/frappe.auth.get_logged_user",
+            state.config.oracle_url
+        ))
+        .header(http::header::AUTHORIZATION, authorization.clone());
+    if let Some(source) = headers.get("frappe-authorization-source") {
+        request = request.header("frappe-authorization-source", source.clone());
+    }
+    request = match headers.get("x-frappe-site-name") {
+        Some(site) => request.header("x-frappe-site-name", site.clone()),
+        None => request.header("x-frappe-site-name", state.config.site_name.as_str()),
+    };
+    let value = tokio::time::timeout(Duration::from_secs(3), async {
+        let response = request.send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.json::<Value>().await.ok()
+    })
+    .await
+    .ok()
+    .flatten()?;
+    let user = value.get("message").unwrap_or(&value).as_str()?.trim();
+    if user.is_empty() || user.eq_ignore_ascii_case("guest") {
+        None
+    } else {
+        Some(user.to_string())
+    }
+}
+
+async fn oracle_validated_auth_context(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Option<AuthContext> {
+    if !has_non_session_auth_credentials(headers) {
+        return None;
+    }
+    let user = oracle_logged_user(state, headers).await?;
+    load_auth_context_for_user(
+        &state.pool,
+        &user,
+        &state.config.site_name,
+        "api-token",
+        None,
+    )
+    .await
+    .ok()
+}
+
+async fn gross_profit_preflight_authorized(
+    state: &AppState,
+    auth: &AuthContext,
+    report_name: &str,
+    filter_map: &Map<String, Value>,
+) -> bool {
+    let company = get_filter_str(filter_map, "company").unwrap_or_default();
+    let from_date = get_filter_str(filter_map, "from_date").unwrap_or_default();
+    let to_date = get_filter_str(filter_map, "to_date").unwrap_or_default();
+    let link_filters = collect_link_filters(filter_map);
+    authorize_profit_request_for_report(
+        &state.pool,
+        auth,
+        report_name,
+        &company,
+        &from_date,
+        &to_date,
+        &link_filters,
+        false,
+    )
+    .await
+    .is_ok()
 }
 
 async fn gross_profit_fallback_capacity(
@@ -1478,52 +1569,50 @@ async fn gross_profit_fallback_capacity(
     uri: &Uri,
     headers: &HeaderMap,
     body_bytes: &Bytes,
-    fallback_reason: &FallbackReason,
+    authenticated_auth: Option<&AuthContext>,
 ) -> Option<(Response, &'static str)> {
     if uri.path() != "/api/method/frappe.desk.query_report.run" {
         return None;
     }
     let params = extract_frappe_params(uri, headers, body_bytes);
-    let has_credentials = extract_raw_sid(headers, param_str(&params, "sid").as_deref()).is_some()
-        || has_non_session_auth_credentials(headers);
-    if !gross_profit_preflight_applies(fallback_reason, has_credentials) {
-        return None;
-    }
     let report_name = params.get("report_name").and_then(Value::as_str)?;
     if !matches!(report_name, "Gross Profit" | "Fast Gross Profit") {
         return None;
     }
     let filters = parse_json_value(params.get("filters")).ok()?;
     let filter_map = normalize_filter_map(&filters).ok()?;
-    if is_bounded_fast_invoice_page(report_name, &filter_map) {
+    if !gross_profit_detail_input_preflight_required(report_name, &filter_map) {
         return None;
     }
+
+    let token_auth = if authenticated_auth.is_none()
+        && extract_raw_sid(headers, param_str(&params, "sid").as_deref()).is_none()
+    {
+        oracle_validated_auth_context(state, headers).await
+    } else {
+        None
+    };
+    let Some(auth) = authenticated_auth.or(token_auth.as_ref()) else {
+        return None;
+    };
+    if !gross_profit_preflight_authorized(state, auth, report_name, &filter_map).await {
+        return None;
+    }
+
     match preflight_gross_profit_fallback(&state.pool, &filter_map).await {
-        Ok(GrossProfitFallbackPreflight::ExceedsBudget { input_rows, .. }) => Some((
-            gross_profit_capacity_response(
-                Some(input_rows),
-                state.oracle_admission.retry_after_seconds(),
-                false,
-            ),
+        Ok(GrossProfitFallbackPreflight::ExceedsBudget { .. }) => Some((
+            gross_profit_capacity_response(state.oracle_admission.retry_after_seconds(), false),
             GROSS_PROFIT_INPUT_CAPACITY_REASON,
         )),
         Ok(GrossProfitFallbackPreflight::NotApplicable) => Some((
-            gross_profit_capacity_response(
-                None,
-                state.oracle_admission.retry_after_seconds(),
-                true,
-            ),
+            gross_profit_capacity_response(state.oracle_admission.retry_after_seconds(), true),
             GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON,
         )),
         Ok(GrossProfitFallbackPreflight::WithinBudget { .. }) => None,
         Err(error) => {
             tracing::warn!(error = %error, "gross-profit fallback preflight failed");
             Some((
-                gross_profit_capacity_response(
-                    None,
-                    state.oracle_admission.retry_after_seconds(),
-                    true,
-                ),
+                gross_profit_capacity_response(state.oracle_admission.retry_after_seconds(), true),
                 GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON,
             ))
         }
@@ -1849,13 +1938,91 @@ fn _unused_map_guard(_: HashMap<String, String>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::routing::post as axum_post;
+    use axum::routing::{get as axum_get, post as axum_post};
     use khitmee_core::DirectLedgerEngine;
     use khitmee_profit::DirectProfitEngine;
     use khitmee_proto::StockLockProtocol;
     use khitmee_read::DirectReadEngine;
     use sqlx::mysql::MySqlPoolOptions;
     use tower::ServiceExt;
+
+    fn test_app_state(oracle_url: String) -> AppState {
+        let pool = MySqlPoolOptions::new()
+            .connect_lazy("mysql://u:p@127.0.0.1:1/db")
+            .unwrap();
+        let cfg = Arc::new(EdgeConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            edge_socket: None,
+            site_name: "bench-loadtest.localhost".to_string(),
+            db_name: "db".to_string(),
+            db_url: "mysql://u:p@127.0.0.1:1/db".to_string(),
+            db_socket: None,
+            redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
+            oracle_url,
+            sites_dir: std::path::PathBuf::from("."),
+            db_pool_max: 4,
+            stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
+            ignore_csrf: false,
+            scheduler_enabled: false,
+            scheduler_only: false,
+            scheduler_interval_secs: 60,
+            parity_internal_enabled: false,
+            parity_token: None,
+            max_body_bytes: 1024 * 1024,
+            search_only: false,
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 2,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 8,
+            oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
+            oracle_admission_retry_after_secs: 5,
+        });
+        AppState {
+            oracle_admission: Arc::new(OracleAdmission::from_config(&cfg)),
+            config: cfg,
+            pool: pool.clone(),
+            ledger: Arc::new(DirectLedgerEngine::new(
+                pool.clone(),
+                StockLockProtocol::Legacy,
+            )),
+            read: Arc::new(DirectReadEngine::new(pool.clone())),
+            profit: Arc::new(DirectProfitEngine::new(pool)),
+            http_client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+            metrics: Arc::new(EdgeMetrics::default()),
+            db_transport: "tcp",
+        }
+    }
+
+    fn gross_profit_report_body(report_name: &str, group_by: &str) -> Bytes {
+        Bytes::from(
+            json!({
+                "report_name": report_name,
+                "filters": {
+                    "company": "Khitmee Distribution",
+                    "from_date": "2025-01-01",
+                    "to_date": "2025-01-31",
+                    "group_by": group_by
+                },
+                "ignore_prepared_report": true
+            })
+            .to_string(),
+        )
+    }
+
+    fn json_headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        headers
+    }
 
     #[test]
     fn parses_both_json_and_form_encoded_submit_sale() {
@@ -2081,7 +2248,7 @@ mod tests {
 
     #[tokio::test]
     async fn gross_profit_capacity_response_is_controlled_503() {
-        let response = gross_profit_capacity_response(Some(35_001), 7, false);
+        let response = gross_profit_capacity_response(7, false);
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             response
@@ -2107,23 +2274,39 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["exc_type"], json!("ServiceUnavailable"));
-        assert_eq!(body["input_rows"], json!(35_001));
+        assert!(body.get("input_rows").is_none());
         assert_eq!(body["input_row_budget"], json!(35_000));
     }
 
     #[test]
-    fn gross_profit_preflight_covers_session_miss_only_when_credentials_exist() {
-        assert!(!gross_profit_preflight_applies(
-            &FallbackReason::UnauthenticatedOrSessionMiss,
-            false
+    fn gross_profit_detail_input_preflight_matches_execution_shape() {
+        for group_by in ["Warehouse", "Monthly"] {
+            let filters = json!({"group_by": group_by});
+            let filter_map = filters.as_object().unwrap();
+            assert!(!gross_profit_detail_input_preflight_required(
+                "Fast Gross Profit",
+                filter_map
+            ));
+            assert!(gross_profit_detail_input_preflight_required(
+                "Gross Profit",
+                filter_map
+            ));
+        }
+
+        let invoice = json!({"group_by": "Invoice"});
+        assert!(gross_profit_detail_input_preflight_required(
+            "Fast Gross Profit",
+            invoice.as_object().unwrap()
         ));
-        assert!(gross_profit_preflight_applies(
-            &FallbackReason::UnauthenticatedOrSessionMiss,
-            true
+        let paged_invoice = json!({"group_by": "Invoice", "invoice_page": 1});
+        assert!(!gross_profit_detail_input_preflight_required(
+            "Fast Gross Profit",
+            paged_invoice.as_object().unwrap()
         ));
-        assert!(gross_profit_preflight_applies(
-            &FallbackReason::UnsupportedEndpoint,
-            false
+        let item_code = json!({"group_by": "Item Code"});
+        assert!(gross_profit_detail_input_preflight_required(
+            "Fast Gross Profit",
+            item_code.as_object().unwrap()
         ));
     }
 
@@ -2144,6 +2327,110 @@ mod tests {
             HeaderValue::from_static("malformed"),
         );
         assert!(!has_non_session_auth_credentials(&headers));
+    }
+
+    #[tokio::test]
+    async fn token_fast_warehouse_issue_month_bypasses_detail_input_preflight() {
+        let state = test_app_state("http://127.0.0.1:1".to_string());
+        let mut headers = json_headers();
+        headers.insert(
+            http::header::AUTHORIZATION,
+            HeaderValue::from_static("token key:secret"),
+        );
+        let uri: Uri = "/api/method/frappe.desk.query_report.run".parse().unwrap();
+        let body = gross_profit_report_body("Fast Gross Profit", "Warehouse");
+
+        assert!(
+            gross_profit_fallback_capacity(&state, &uri, &headers, &body, None)
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_report_credentials_fall_through_without_capacity_probe() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let logged_user_calls = Arc::new(AtomicUsize::new(0));
+        let mock_oracle = Router::new()
+            .route(
+                "/api/method/frappe.auth.get_logged_user",
+                axum_get({
+                    let logged_user_calls = Arc::clone(&logged_user_calls);
+                    move || {
+                        let logged_user_calls = Arc::clone(&logged_user_calls);
+                        async move {
+                            logged_user_calls.fetch_add(1, AtomicOrdering::SeqCst);
+                            StatusCode::UNAUTHORIZED
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/method/frappe.desk.query_report.run",
+                axum_post(|| async { (StatusCode::UNAUTHORIZED, "authentication required") }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, mock_oracle).await.unwrap();
+        });
+
+        let state = test_app_state(format!("http://{addr}"));
+        let uri: Uri = "/api/method/frappe.desk.query_report.run".parse().unwrap();
+        let method = Method::POST;
+        let body = gross_profit_report_body("Gross Profit", "Warehouse");
+
+        let mut token_headers = json_headers();
+        token_headers.insert(
+            http::header::AUTHORIZATION,
+            HeaderValue::from_static("token invalid:invalid"),
+        );
+        let (response, _, _) = proxy_fallback(
+            &state,
+            FallbackReason::UnauthenticatedOrSessionMiss,
+            &method,
+            &uri,
+            &token_headers,
+            body.clone(),
+            None,
+            Instant::now(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(
+            response
+                .headers()
+                .get("x-khitmee-capacity-rejection")
+                .is_none()
+        );
+        assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 1);
+        drop(response);
+
+        let mut sid_headers = json_headers();
+        sid_headers.insert(
+            http::header::COOKIE,
+            HeaderValue::from_static("sid=invalid"),
+        );
+        let (response, _, _) = proxy_fallback(
+            &state,
+            FallbackReason::UnauthenticatedOrSessionMiss,
+            &method,
+            &uri,
+            &sid_headers,
+            body,
+            None,
+            Instant::now(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(
+            response
+                .headers()
+                .get("x-khitmee-capacity-rejection")
+                .is_none()
+        );
+        assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 1);
     }
 
     #[test]
@@ -2651,6 +2938,7 @@ mod tests {
                 uri,
                 &headers,
                 Bytes::new(),
+                None,
                 Instant::now(),
             )
             .await
