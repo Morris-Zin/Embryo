@@ -215,6 +215,7 @@ fn bench_state(oracle_url: String) -> AppState {
         sites_dir: std::path::PathBuf::from("."),
         db_pool_max: 4,
         db_scan_pool_max: 1,
+        db_maintenance_pool_max: 3,
         stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
         ignore_csrf: false,

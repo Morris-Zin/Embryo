@@ -25,6 +25,7 @@ pub struct EdgeConfig {
     pub sites_dir: PathBuf,
     pub db_pool_max: u32,
     pub db_scan_pool_max: u32,
+    pub db_maintenance_pool_max: u32,
     pub stock_lock_protocol: StockLockProtocol,
     pub fastpath_bin_first: bool,
     pub ignore_csrf: bool,
@@ -107,6 +108,11 @@ impl EdgeConfig {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(1u32)
+            .clamp(1, 8);
+        let db_maintenance_pool_max = std::env::var("KHITMEE_DB_MAINTENANCE_POOL_MAX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3u32)
             .clamp(1, 8);
 
         let lock_proto_str = std::env::var("KHITMEE_STOCK_LOCK_PROTOCOL")
@@ -196,6 +202,7 @@ impl EdgeConfig {
             sites_dir,
             db_pool_max,
             db_scan_pool_max,
+            db_maintenance_pool_max,
             stock_lock_protocol,
             fastpath_bin_first,
             ignore_csrf,

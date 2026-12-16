@@ -108,6 +108,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Arc::new(EdgeConfig::from_env()?);
     let (connect_opts, db_transport) = build_mysql_connect_options(&config).await?;
     let scan_pool = db_pool(connect_opts.clone(), config.db_scan_pool_max, false);
+    let maintenance_pool = db_pool(connect_opts.clone(), config.db_maintenance_pool_max, false);
     let (pool, counter_pool) = db_pools(
         &config,
         connect_opts,
@@ -142,6 +143,7 @@ async fn main() -> anyhow::Result<()> {
         read_cfg,
     ));
     let profit: Arc<dyn ProfitEngine> = Arc::new(DirectProfitEngine::new(scan_pool.clone()));
+    let scheduler_profit: Arc<dyn ProfitEngine> = Arc::new(DirectProfitEngine::new(maintenance_pool));
     let metrics = Arc::new(EdgeMetrics::default());
 
     if config.scheduler_only {
@@ -155,7 +157,7 @@ async fn main() -> anyhow::Result<()> {
             tokio::select! {
                 _ = ticker.tick() => {
                     metrics.scheduler_ticks_total.fetch_add(1, Ordering::Relaxed);
-                    if let Err(err) = profit.tick_dirty_rebuilder().await {
+                    if let Err(err) = scheduler_profit.tick_dirty_rebuilder().await {
                         tracing::warn!(error = %err, "scheduler dirty-rebuilder tick failed");
                     }
                 }
@@ -166,7 +168,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Lightweight Tokio background scheduler replacing the 96 MiB Python `scheduler` container.
     if config.scheduler_enabled {
-        let sched_profit = Arc::clone(&profit);
+        let sched_profit = Arc::clone(&scheduler_profit);
         let sched_metrics = Arc::clone(&metrics);
         let interval_secs = config.scheduler_interval_secs;
         tokio::spawn(async move {
@@ -249,6 +251,7 @@ async fn main() -> anyhow::Result<()> {
         db_pool_max = config.db_pool_max,
         counter_pool_max,
         scan_pool_max = config.db_scan_pool_max,
+        maintenance_pool_max = config.db_maintenance_pool_max,
         "khitmee-edge starting"
     );
 
@@ -313,6 +316,7 @@ mod tests {
             db_name: "test_db".to_string(),
             db_pool_max: 8,
             db_scan_pool_max: 1,
+            db_maintenance_pool_max: 3,
             oracle_url: "http://127.0.0.1:8000".to_string(),
             redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
             stock_lock_protocol: StockLockProtocol::Legacy,
