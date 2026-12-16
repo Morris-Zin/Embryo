@@ -16,7 +16,9 @@ use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
-use khitmee_profit::authz::{authorize_profit_request_for_report, collect_link_filters};
+use khitmee_profit::authz::{
+    ProfitAuthOutcome, authorize_profit_request_for_report, collect_link_filters
+};
 use khitmee_profit::fallback_budget::{
     GROSS_PROFIT_FALLBACK_SYNC_ROW_BUDGET, GrossProfitFallbackPreflight,
     preflight_gross_profit_fallback,
@@ -1487,7 +1489,19 @@ fn gross_profit_detail_input_preflight_required(
     }
 }
 
-async fn oracle_logged_user(state: &AppState, headers: &HeaderMap) -> Option<String> {
+enum OracleLoggedUser {
+    User(String),
+    Rejected,
+    Unavailable,
+}
+
+enum OracleValidatedAuthContext {
+    Authenticated(AuthContext),
+    Rejected,
+    Unavailable,
+}
+
+async fn oracle_logged_user(state: &AppState, headers: &HeaderMap) -> OracleLoggedUser {
     let mut request = state.http_client.get(format!(
         "{}/api/method/frappe.auth.get_logged_user",
         state.config.oracle_url
@@ -1505,30 +1519,49 @@ async fn oracle_logged_user(state: &AppState, headers: &HeaderMap) -> Option<Str
         Some(site) => request.header("x-frappe-site-name", site.clone()),
         None => request.header("x-frappe-site-name", state.config.site_name.as_str()),
     };
-    let value = tokio::time::timeout(Duration::from_secs(3), async {
-        let response = request.send().await.ok()?;
-        if !response.status().is_success() {
-            return None;
+    let outcome = tokio::time::timeout(Duration::from_secs(3), async {
+        match request.send().await {
+            Err(_) => OracleLoggedUser::Unavailable,
+            Ok(response) => {
+                let status = response.status();
+                if matches!(
+                    status,
+                    StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+                ) {
+                    OracleLoggedUser::Rejected
+                } else if !status.is_success() {
+                    OracleLoggedUser::Unavailable
+                } else {
+                    match response.json::<Value>().await {
+                        Err(_) => OracleLoggedUser::Unavailable,
+                        Ok(value) => {
+                            match value.get("message").unwrap_or(&value).as_str().map(str::trim) {
+                                Some(user) if !user.is_empty() && !user.eq_ignore_ascii_case("guest") => {
+                                    OracleLoggedUser::User(user.to_string())
+                                }
+                                Some(_) => OracleLoggedUser::Rejected,
+                                None => OracleLoggedUser::Unavailable,
+                            }
+                        }
+                    }
+                }
+            }
         }
-        response.json::<Value>().await.ok()
     })
-    .await
-    .ok()
-    .flatten()?;
-    let user = value.get("message").unwrap_or(&value).as_str()?.trim();
-    if user.is_empty() || user.eq_ignore_ascii_case("guest") {
-        None
-    } else {
-        Some(user.to_string())
-    }
+    .await;
+    outcome.unwrap_or(OracleLoggedUser::Unavailable)
 }
 
 async fn oracle_validated_auth_context(
     state: &AppState,
     headers: &HeaderMap,
-) -> Option<AuthContext> {
-    let user = oracle_logged_user(state, headers).await?;
-    load_auth_context_for_user(
+) -> OracleValidatedAuthContext {
+    let user = match oracle_logged_user(state, headers).await {
+        OracleLoggedUser::User(user) => user,
+        OracleLoggedUser::Rejected => return OracleValidatedAuthContext::Rejected,
+        OracleLoggedUser::Unavailable => return OracleValidatedAuthContext::Unavailable,
+    };
+    match load_auth_context_for_user(
         &state.pool,
         &user,
         &state.config.site_name,
@@ -1536,7 +1569,36 @@ async fn oracle_validated_auth_context(
         None,
     )
     .await
-    .ok()
+    {
+        Ok(auth) => OracleValidatedAuthContext::Authenticated(auth),
+        Err(error) => {
+            tracing::warn!(error = %error, "oracle-validated report principal could not be loaded");
+            OracleValidatedAuthContext::Unavailable
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProfitPreflightAuthorization {
+    ProvenInScope,
+    UnprovenScope,
+    Denied,
+    Unavailable,
+}
+
+fn classify_profit_preflight_authorization(
+    outcome: Result<ProfitAuthOutcome, EngineError>,
+) -> ProfitPreflightAuthorization {
+    match outcome {
+        Ok(ProfitAuthOutcome::Unrestricted | ProfitAuthOutcome::CompanyOnlySafe) => {
+            ProfitPreflightAuthorization::ProvenInScope
+        }
+        Ok(ProfitAuthOutcome::Fallback(_)) => ProfitPreflightAuthorization::UnprovenScope,
+        Err(EngineError::Permission(_) | EngineError::Validation(_)) => {
+            ProfitPreflightAuthorization::Denied
+        }
+        Err(_) => ProfitPreflightAuthorization::Unavailable,
+    }
 }
 
 async fn gross_profit_preflight_authorized(
@@ -1544,23 +1606,24 @@ async fn gross_profit_preflight_authorized(
     auth: &AuthContext,
     report_name: &str,
     filter_map: &Map<String, Value>,
-) -> bool {
+) -> ProfitPreflightAuthorization {
     let company = get_filter_str(filter_map, "company").unwrap_or_default();
     let from_date = get_filter_str(filter_map, "from_date").unwrap_or_default();
     let to_date = get_filter_str(filter_map, "to_date").unwrap_or_default();
     let link_filters = collect_link_filters(filter_map);
-    authorize_profit_request_for_report(
-        &state.pool,
-        auth,
-        report_name,
-        &company,
-        &from_date,
-        &to_date,
-        &link_filters,
-        false,
+    classify_profit_preflight_authorization(
+        authorize_profit_request_for_report(
+            &state.pool,
+            auth,
+            report_name,
+            &company,
+            &from_date,
+            &to_date,
+            &link_filters,
+            false,
+        )
+        .await,
     )
-    .await
-    .is_ok()
 }
 
 async fn gross_profit_fallback_capacity(
@@ -1571,6 +1634,15 @@ async fn gross_profit_fallback_capacity(
     authenticated_auth: Option<&AuthContext>,
 ) -> Option<(Response, &'static str)> {
     if uri.path() != "/api/method/frappe.desk.query_report.run" {
+        return None;
+    }
+    if headers
+        .get("x-frappe-site-name")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|site| !site.is_empty())
+        .is_some_and(|site| !site.eq_ignore_ascii_case(&state.config.site_name))
+    {
         return None;
     }
     let params = extract_frappe_params(uri, headers, body_bytes);
@@ -1586,16 +1658,40 @@ async fn gross_profit_fallback_capacity(
 
     let has_oracle_checkable_credentials = extract_raw_sid(headers, param_str(&params, "sid").as_deref()).is_some()
         || has_non_session_auth_credentials(headers);
-    let oracle_auth = if authenticated_auth.is_none() && has_oracle_checkable_credentials {
-        oracle_validated_auth_context(state, headers).await
+    let oracle_validation = if authenticated_auth.is_none() && has_oracle_checkable_credentials {
+        Some(oracle_validated_auth_context(state, headers).await)
     } else {
         None
     };
-    let Some(auth) = authenticated_auth.or(oracle_auth.as_ref()) else {
-        return None;
+    let auth = if let Some(auth) = authenticated_auth {
+        auth
+    } else {
+        match oracle_validation.as_ref() {
+            Some(OracleValidatedAuthContext::Authenticated(auth)) => auth,
+            Some(OracleValidatedAuthContext::Unavailable) => {
+                return Some((
+                    gross_profit_capacity_response(
+                        state.oracle_admission.retry_after_seconds(),
+                        true,
+                    ),
+                    GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON,
+                ));
+            }
+            _ => return None,
+        }
     };
-    if !gross_profit_preflight_authorized(state, auth, report_name, &filter_map).await {
-        return None;
+    match gross_profit_preflight_authorized(state, auth, report_name, &filter_map).await {
+        ProfitPreflightAuthorization::ProvenInScope => {}
+        ProfitPreflightAuthorization::Denied => return None,
+        ProfitPreflightAuthorization::UnprovenScope | ProfitPreflightAuthorization::Unavailable => {
+            return Some((
+                gross_profit_capacity_response(
+                    state.oracle_admission.retry_after_seconds(),
+                    true,
+                ),
+                GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON,
+            ));
+        }
     }
 
     match preflight_gross_profit_fallback(&state.pool, &filter_map).await {
@@ -2310,6 +2406,36 @@ mod tests {
     }
 
     #[test]
+    fn profit_preflight_scope_requires_proven_visibility() {
+        assert_eq!(
+            classify_profit_preflight_authorization(Ok(ProfitAuthOutcome::Unrestricted)),
+            ProfitPreflightAuthorization::ProvenInScope
+        );
+        assert_eq!(
+            classify_profit_preflight_authorization(Ok(ProfitAuthOutcome::CompanyOnlySafe)),
+            ProfitPreflightAuthorization::ProvenInScope
+        );
+        assert_eq!(
+            classify_profit_preflight_authorization(Ok(ProfitAuthOutcome::Fallback(
+                FallbackReason::RestrictedUserPermissions
+            ))),
+            ProfitPreflightAuthorization::UnprovenScope
+        );
+        assert_eq!(
+            classify_profit_preflight_authorization(Err(EngineError::Permission(
+                "denied".to_string()
+            ))),
+            ProfitPreflightAuthorization::Denied
+        );
+        assert_eq!(
+            classify_profit_preflight_authorization(Err(EngineError::Internal(
+                "unavailable".to_string()
+            ))),
+            ProfitPreflightAuthorization::Unavailable
+        );
+    }
+
+    #[test]
     fn non_session_frappe_auth_headers_count_as_credentials() {
         let mut headers = HeaderMap::new();
         assert!(!has_non_session_auth_credentials(&headers));
@@ -2347,6 +2473,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn site_mismatch_report_bypasses_local_preflight_validation() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let logged_user_calls = Arc::new(AtomicUsize::new(0));
+        let mock_oracle = Router::new().route(
+            "/api/method/frappe.auth.get_logged_user",
+            axum_get({
+                let logged_user_calls = Arc::clone(&logged_user_calls);
+                move || {
+                    let logged_user_calls = Arc::clone(&logged_user_calls);
+                    async move {
+                        logged_user_calls.fetch_add(1, AtomicOrdering::SeqCst);
+                        Json(json!({"message": "Administrator"}))
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, mock_oracle).await.unwrap();
+        });
+
+        let state = test_app_state(format!("http://{addr}"));
+        let mut headers = json_headers();
+        headers.insert(
+            http::header::AUTHORIZATION,
+            HeaderValue::from_static("token key:secret"),
+        );
+        headers.insert("x-frappe-site-name", HeaderValue::from_static("other.localhost"));
+        let uri: Uri = "/api/method/frappe.desk.query_report.run".parse().unwrap();
+        let body = gross_profit_report_body("Gross Profit", "Warehouse");
+
+        assert!(
+            gross_profit_fallback_capacity(&state, &uri, &headers, &body, None)
+                .await
+                .is_none()
+        );
+        assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 0);
+    }
+
+    #[tokio::test]
     async fn report_credentials_are_oracle_validated_before_capacity_decision() {
         use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
@@ -2365,8 +2533,17 @@ mod tests {
                                 .iter()
                                 .filter_map(|value| value.to_str().ok())
                                 .any(|cookie| cookie.split(';').any(|part| part.trim() == "sid=valid-redis"));
+                            let unavailable_validation = headers
+                                .get(http::header::AUTHORIZATION)
+                                .and_then(|value| value.to_str().ok())
+                                == Some("token unavailable:trigger");
                             if valid_session {
                                 (StatusCode::OK, Json(json!({"message": "Administrator"})))
+                            } else if unavailable_validation {
+                                (
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    Json(json!({"message": "validation unavailable"})),
+                                )
                             } else {
                                 (StatusCode::UNAUTHORIZED, Json(json!({"message": "Guest"})))
                             }
@@ -2469,6 +2646,33 @@ mod tests {
             Some(GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON)
         );
         assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 3);
+        drop(response);
+
+        let mut unavailable_headers = json_headers();
+        unavailable_headers.insert(
+            http::header::AUTHORIZATION,
+            HeaderValue::from_static("token unavailable:trigger"),
+        );
+        let (response, _, _) = proxy_fallback(
+            &state,
+            FallbackReason::UnauthenticatedOrSessionMiss,
+            &method,
+            &uri,
+            &unavailable_headers,
+            body,
+            None,
+            Instant::now(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response
+                .headers()
+                .get("x-khitmee-capacity-rejection")
+                .and_then(|value| value.to_str().ok()),
+            Some(GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON)
+        );
+        assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 4);
     }
 
     #[test]
