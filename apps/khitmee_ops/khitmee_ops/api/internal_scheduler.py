@@ -31,6 +31,9 @@ except ImportError:  # pragma: no cover
 _LIVE_SITE_HOSTS = ("khitmee.localhost",)
 _DEFAULT_DEV_TOKEN = "khitmee-local-parity"
 _MIN_LIVE_TOKEN_LEN = 16
+_REPOST_ENTRIES_METHOD = "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries"
+_REPOST_ENTRIES_JOB_ID = "khitmee_repost_entries"
+_REPOST_ENTRIES_TIMEOUT_SECONDS = 3600
 
 
 def _whitelist_post():
@@ -133,18 +136,22 @@ def _run_as_administrator(frappe_mod, fn):
 			frappe_mod.set_user(previous_user)
 
 
+def _enqueue_repost_entries(frappe_mod):
+	return frappe_mod.enqueue(
+		_REPOST_ENTRIES_METHOD,
+		queue="long",
+		timeout=_REPOST_ENTRIES_TIMEOUT_SECONDS,
+		job_id=_REPOST_ENTRIES_JOB_ID,
+		deduplicate=True,
+	)
+
+
 @_whitelist_post()
 def trigger_repost_entries():
 	"""Trigger ERPNext `repost_entries` from khitmee-edge Tokio scheduler."""
 	actor = authorize_internal_scheduler(frappe)
-
-	def _exec():
-		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost_entries
-
-		repost_entries()
-
-	_run_as_administrator(frappe, _exec)
-	return {"ok": True, "job": "repost_entries", "actor": actor}
+	job = _run_as_administrator(frappe, lambda: _enqueue_repost_entries(frappe))
+	return {"ok": True, "job": "repost_entries", "actor": actor, "queued": job is not None}
 
 
 @_whitelist_post()
