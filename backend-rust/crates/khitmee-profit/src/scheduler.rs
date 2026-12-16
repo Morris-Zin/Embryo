@@ -423,7 +423,47 @@ async fn expand_dirty_ranges_and_reset_claims_inner(
             None => from_date,
         };
         if start > yesterday {
-            if let Some(c) = cursor_date
+            if cursor_date.is_none() && from_date == site_today {
+                sqlx::query("START TRANSACTION").execute(&mut *conn).await?;
+                let tx_res = async {
+                    bump_dirty_days_ordered_on_conn(
+                        &mut conn,
+                        &[(company.clone(), site_today)],
+                        &flags,
+                    )
+                    .await?;
+                    sqlx::query(&format!(
+                        "UPDATE `{}` \
+                         SET `cursor_date` = ?, `processed` = 1, `modified` = NOW(6) \
+                         WHERE `name` = ? AND `processed` = 0 AND `cursor_date` IS NULL",
+                        schema_catalog::TAB_KHITMEE_PROFIT_DIRTY_RANGE
+                    ))
+                    .bind(site_today)
+                    .bind(&range_name)
+                    .execute(&mut *conn)
+                    .await?;
+                    Ok::<(), EngineError>(())
+                }
+                .await;
+                match tx_res {
+                    Ok(()) => {
+                        sqlx::query("COMMIT").execute(&mut *conn).await?;
+                        if let Some(cfg) = config {
+                            crate::stock_snapshot::invalidate_company_snapshots_from(
+                                cfg,
+                                &cfg.site_name,
+                                &company,
+                                site_today,
+                            );
+                        }
+                        expanded += 1;
+                    }
+                    Err(err) => {
+                        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                        return Err(err);
+                    }
+                }
+            } else if let Some(c) = cursor_date
                 && c >= yesterday
             {
                 sqlx::query(&format!(
