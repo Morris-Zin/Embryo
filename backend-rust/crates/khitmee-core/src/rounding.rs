@@ -1,7 +1,7 @@
 //! Exact ERPNext `flt()`, `rounded()`, currency-fraction rounding, and Python float JSON formatting.
 //!
-//! All financial arithmetic uses `rust_decimal::Decimal` to eliminate IEEE-754 accumulation drift,
-//! while faithfully replicating all 3 ERPNext `System Settings.rounding_method` behaviors:
+//! ERPNext computes document and stock arithmetic in Python floats. These helpers replicate
+//! all 3 ERPNext `System Settings.rounding_method` behaviors:
 //! - `Banker's Rounding (legacy)` (live `khitmee-perf` default):
 //!   - `precision == 0` and fractional part == `0.5` -> half-to-even
 //!   - `precision != 0` and fractional part == `0.5` -> `floor + 1` (rounds toward `+inf`!)
@@ -47,6 +47,143 @@ pub fn flt(value: Decimal, precision: Option<i32>, method: RoundingMethod) -> De
     match precision {
         Some(p) => rounded(value, p, method),
         None => clean_zero(value),
+    }
+}
+
+/// Convert a Python float result into a round-trippable `Decimal` representation.
+#[inline]
+pub fn decimal_from_python_f64(value: f64) -> Decimal {
+    let value = if value == 0.0 { 0.0 } else { value };
+    value
+        .to_string()
+        .parse::<Decimal>()
+        .map(clean_zero)
+        .unwrap_or(Decimal::ZERO)
+}
+
+fn python_round_ndigits(value: f64, ndigits: u32) -> f64 {
+    if !value.is_finite() {
+        return value;
+    }
+    format!("{:.*}", ndigits as usize, value)
+        .parse::<f64>()
+        .unwrap_or(value)
+}
+
+fn python_round_float_precision(value: f64, precision: i32) -> f64 {
+    if precision >= 0 {
+        python_round_ndigits(value, precision as u32)
+    } else {
+        let factor = 10_f64.powi(-precision);
+        python_round_ndigits(value / factor, 0) * factor
+    }
+}
+
+fn bankers_rounding_legacy_f64(num: f64, precision: i32) -> f64 {
+    let multiplier = 10_f64.powi(precision);
+    let scaled_raw = if precision != 0 { num * multiplier } else { num };
+    let scaled = python_round_ndigits(scaled_raw, 8);
+    let floor_num = scaled.floor();
+    let decimal_part = scaled - floor_num;
+
+    let out = if precision == 0 && decimal_part == 0.5 {
+        if floor_num % 2.0 == 0.0 {
+            floor_num
+        } else {
+            floor_num + 1.0
+        }
+    } else if decimal_part == 0.5 {
+        floor_num + 1.0
+    } else {
+        python_round_ndigits(scaled, 0)
+    };
+
+    if precision != 0 { out / multiplier } else { out }
+}
+
+fn bankers_rounding_f64(num: f64, precision: i32) -> f64 {
+    if num == 0.0 {
+        return 0.0;
+    }
+    let sign = if num.is_sign_negative() { -1.0 } else { 1.0 };
+    let multiplier = 10_f64.powi(precision);
+    let scaled = python_round_ndigits(num.abs() * multiplier, 12);
+    if scaled == 0.0 {
+        return 0.0;
+    }
+
+    let floor_num = scaled.floor();
+    let decimal_part = scaled - floor_num;
+    let epsilon = 2_f64.powf(scaled.log(2.0) - 52.0);
+    let rounded_int = if epsilon < 0.5 && (decimal_part - 0.5).abs() < epsilon {
+        if floor_num % 2.0 == 0.0 {
+            floor_num
+        } else {
+            floor_num + 1.0
+        }
+    } else {
+        python_round_ndigits(scaled, 0)
+    };
+
+    sign * rounded_int / multiplier
+}
+
+fn commercial_rounding_f64(num: f64, precision: i32) -> f64 {
+    if num == 0.0 {
+        return 0.0;
+    }
+
+    let epsilon = num.abs().next_up() - num.abs();
+    let rounding_step = 10_f64.powi(-precision);
+    if num.is_finite() && epsilon >= rounding_step / 4.0 {
+        let decimal = Decimal::from_f64_retain(num).unwrap_or(Decimal::ZERO);
+        let rounded = if precision >= 0 {
+            decimal.round_dp_with_strategy(precision as u32, RoundingStrategy::MidpointAwayFromZero)
+        } else {
+            let scaled = scale_by_precision(decimal, precision);
+            let rounded_int = scaled.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
+            unscale_by_precision(rounded_int, precision)
+        };
+        return decimal_to_clean_f64(rounded);
+    }
+
+    python_round_float_precision(num + epsilon.copysign(num), precision)
+}
+
+/// Exact ERPNext `rounded()` for a value already held as a Python float.
+pub fn rounded_f64(num: f64, precision: i32, method: RoundingMethod) -> f64 {
+    if num == 0.0 {
+        return 0.0;
+    }
+    match method {
+        RoundingMethod::BankersLegacy => bankers_rounding_legacy_f64(num, precision),
+        RoundingMethod::Bankers => bankers_rounding_f64(num, precision),
+        RoundingMethod::Commercial => commercial_rounding_f64(num, precision),
+    }
+}
+
+/// Exact ERPNext `flt()` for a value already held as a Python float.
+#[inline]
+pub fn flt_f64(value: f64, precision: Option<i32>, method: RoundingMethod) -> f64 {
+    match precision {
+        Some(p) => rounded_f64(value, p, method),
+        None => value,
+    }
+}
+
+/// Apply ERPNext float arithmetic and rounding, then return a round-trippable `Decimal`.
+#[inline]
+pub fn flt_python_decimal(value: Decimal, precision: Option<i32>, method: RoundingMethod) -> Decimal {
+    decimal_from_python_f64(flt_f64(decimal_to_clean_f64(value), precision, method))
+}
+
+/// Exact port of `erpnext.stock.valuation.round_off_if_near_zero` for Python floats.
+#[inline]
+pub fn round_off_if_near_zero_f64(number: f64, precision: u32) -> f64 {
+    if number.abs() < 1.0 / 10_f64.powi(precision as i32) {
+        0.0
+    } else {
+        number
     }
 }
 

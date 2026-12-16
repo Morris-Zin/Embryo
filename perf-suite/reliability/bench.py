@@ -35,6 +35,7 @@ KEY = Path.home() / ".local/state/embryo-reliability/key"
 SALE = "khitmee_ops.api.vouchers.submit_sale"
 TRANSFER = "khitmee_ops.api.vouchers.submit_transfer"
 SEARCH = "khitmee_ops.api.search.search_items"
+SALE_STATUS = "khitmee_ops.api.vouchers.get_sale_status"
 REPORT = "frappe.desk.query_report.run"
 
 
@@ -131,7 +132,7 @@ class Employee:
         user = name + "@example.com"
         self.client.login(user, password(KEY.read_bytes(), user))
 
-    def call(self, step, method, params, *, expected=(200,), form=False):
+    def call(self, step, method, params, *, expected=(200,), form=False, http_method="POST"):
         start = time.time_ns()
         event = {
             "arm": self.arm,
@@ -140,12 +141,15 @@ class Employee:
             "method": method,
             "start": start,
         }
-        if method in (SALE, TRANSFER, SEARCH, REPORT):
+        if method in (SALE, TRANSFER, SEARCH, SALE_STATUS, REPORT):
             event["request"] = params
         try:
-            kwargs = {"form_body" if form else "json_body": params}
+            if http_method == "GET":
+                kwargs = {"query": params}
+            else:
+                kwargs = {"form_body" if form else "json_body": params}
             status, headers, raw, _ = self.client.request(
-                "POST", "/api/method/" + method, **kwargs
+                http_method, "/api/method/" + method, **kwargs
             )
         except (OSError, http.client.HTTPException) as error:
             status, headers, raw = 0, {}, b""
@@ -164,6 +168,8 @@ class Employee:
                 body.get("exc_type") or str(body.get("exception", ""))[:200]
             )
             event["detail"] = str(body.get("_server_messages", ""))[:350]
+        if status == 429 and headers.get("retry-after"):
+            event["retry_after"] = headers["retry-after"]
         event.update(
             status=status,
             handler=handler,
