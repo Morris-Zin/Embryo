@@ -65,6 +65,19 @@ def freeze():
         copy_volume(volume, "reliability-edge-template-" + volume)
 
 
+def backend_command():
+    return [
+        "env/bin/gunicorn",
+        "--chdir=sites",
+        "--bind=0.0.0.0:8000",
+        "--workers=6",
+        "--threads=2",
+        "--timeout=180",
+        "--keep-alive=65",
+        "frappe.app:application",
+    ]
+
+
 def start(pair):
     lane, arm = pair
     name = f"reliability-{arm}-{lane}"
@@ -99,16 +112,7 @@ def start(pair):
             "--innodb-buffer-pool-size=1G",
         ]
     services.setdefault("backend", {}).update(
-        mem_limit="0",
-        command=[
-            "env/bin/gunicorn",
-            "--chdir=sites",
-            "--bind=0.0.0.0:8000",
-            "--workers=6",
-            "--threads=2",
-            "--timeout=180",
-            "frappe.app:application",
-        ],
+        mem_limit="0", command=backend_command()
     )
     volumes = {"perf-redis-queue-data": {"name": name + "-queue"}}
     for volume in VOLUMES:
