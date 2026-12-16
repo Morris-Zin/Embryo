@@ -28,6 +28,7 @@ from employees import COMPANY
 from ledger import audit, balances, snapshot
 
 CGROUP = Path("/sys/fs/cgroup/khitmeeperf.slice")
+RESOURCE_SAMPLE_INTERVAL = 1.0
 
 
 def sample():
@@ -88,7 +89,34 @@ def verify_guest():
             raise RuntimeError(name)
 
 
-def wave(log, pool, users, products, seed, number, count, rate, single):
+def resource_sample(futures, start):
+    return dict(
+        t=time.time() - start,
+        pending=sum(not future.done() for future in tuple(futures)),
+        **sample(),
+    )
+
+
+def sample_resources(futures, start, resources, stop, interval):
+    next_sample = time.monotonic()
+    while not stop.is_set():
+        resources.append(resource_sample(futures, start))
+        next_sample += interval
+        stop.wait(max(0, next_sample - time.monotonic()))
+
+
+def wave(
+    log,
+    pool,
+    users,
+    products,
+    seed,
+    number,
+    count,
+    rate,
+    single,
+    sample_interval=RESOURCE_SAMPLE_INTERVAL,
+):
     rng = random.Random(seed + number)
     sizes = ([10] * 60 + [50] * 36 + [200] * 4) * (count // 100 + 1)
     sizes = sizes[:count]
@@ -124,30 +152,33 @@ def wave(log, pool, users, products, seed, number, count, rate, single):
         return user.call(key, SALE, payload)["voucher_no"]
 
     start = time.time()
-    for i in range(count):
-        due = start + (i * 60 / rate if rate else 0)
-        time.sleep(max(0, due - time.time()))
-        scheduled[prefix + str(i)] = due
-        if i % 10 == 0:
-            resources.append(
-                dict(
-                    t=time.time() - start,
-                    pending=sum(not f.done() for f in futures),
-                    **sample(),
-                )
-            )
-        futures.append(pool[i % len(users)].submit(cashier, i))
-    errors = []
-    names = []
-    for i, f in enumerate(futures):
-        try:
-            names.append(f.result())
-        except (RuntimeError, KeyError, TypeError, ValueError) as e:
-            errors.append([i, str(e)[:400]])
+    stop_sampling = threading.Event()
+    sampler = threading.Thread(
+        target=sample_resources,
+        args=(futures, start, resources, stop_sampling, sample_interval),
+        daemon=True,
+    )
+    sampler.start()
+    try:
+        for i in range(count):
+            due = start + (i * 60 / rate if rate else 0)
+            time.sleep(max(0, due - time.time()))
+            scheduled[prefix + str(i)] = due
+            futures.append(pool[i % len(users)].submit(cashier, i))
+        errors = []
+        names = []
+        for i, f in enumerate(futures):
+            try:
+                names.append(f.result())
+            except (RuntimeError, KeyError, TypeError, ValueError) as e:
+                errors.append([i, str(e)[:400]])
+    finally:
+        stop_sampling.set()
+        sampler.join()
     elapsed = time.time() - start
     if rate:
         time.sleep(max(0, count * 60 / rate - elapsed))
-    resources.append(dict(t=time.time() - start, pending=0, **sample()))
+    resources.append(resource_sample(futures, start))
     events = log.events[first:]
     sales = [e for e in events if e["method"] == SALE and e["status"] == 200]
     latency = {
