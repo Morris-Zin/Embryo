@@ -424,6 +424,43 @@ class TestOracleRegistryGuardrail(unittest.TestCase):
 		self.assertIn("profit_summary/query.py", violations[0].path)
 
 
+class TestRustLfLineEndings(unittest.TestCase):
+	def scan_files(self, files):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			for rel, data in files.items():
+				path = root / rel
+				path.parent.mkdir(parents=True, exist_ok=True)
+				path.write_bytes(data)
+			return fc.scan_rust_lf_line_endings(root, sorted(files))
+
+	def test_crlf_rust_file_is_rejected(self):
+		violations = self.scan_files({"src/crlf.rs": b"fn first() {}\r\nfn second() {}\r\n"})
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "rust-lf-line-endings")
+		self.assertEqual(violations[0].path, "src/crlf.rs")
+		self.assertEqual(violations[0].line, 1)
+		self.assertIn("convert the file to LF", violations[0].message)
+		self.assertIn("*.rs is pinned to LF in .gitattributes", violations[0].message)
+
+	def test_mixed_line_endings_are_rejected_at_the_first_cr_line(self):
+		violations = self.scan_files({"src/mixed.rs": b"fn first() {}\nfn second() {}\r\n"})
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "rust-lf-line-endings")
+		self.assertEqual(violations[0].line, 2)
+
+	def test_lf_rust_file_is_accepted(self):
+		self.assertEqual(self.scan_files({"src/clean.rs": b"fn first() {}\nfn second() {}\n"}), [])
+
+	def test_non_rust_files_are_ignored(self):
+		self.assertEqual(self.scan_files({"src/interface.slint": b"export component X {}\r\n"}), [])
+
+	def test_current_tree_has_no_cr_bytes_in_tracked_rust_sources(self):
+		self.assertEqual(fc.scan_rust_lf_line_endings(TOOLS_DIR.parent), [])
+
+
 class TestDesktopStarterRowBoundary(unittest.TestCase):
 	CURRENT_HELPER = (
 		"pub(super) fn remove_untouched_starter_row(doc: &mut Value, key: &str, child: &Value) {\n"
