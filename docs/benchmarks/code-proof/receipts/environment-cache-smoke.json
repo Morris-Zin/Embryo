@@ -1,0 +1,89 @@
+{
+  "schema": "embryo.code-proof-environment-receipt/v1",
+  "recorded_at_utc": "2026-12-16T08:19:15Z",
+  "code_proof_revision": "cfc4616452dbd273e2a14286441f40b89d174c9f",
+  "machine": {
+    "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.35",
+    "machine": "x86_64",
+    "cpu_count": 8,
+    "memory_total_bytes": 33646821376
+  },
+  "commands": {
+    "cache_size": "du -sb \"$CODE_PROOF_HOME\" and selected subdirectories",
+    "smoke": "8 repetitions of bash tools/code-proof/smoke.sh after cache warmup"
+  },
+  "cache_state": {
+    "root": "/home/ubuntu/.cache/embryo-code-proof",
+    "bytes": 15355803830,
+    "selected_subdirectories_bytes": {
+      "elan": 3155232914,
+      "python": 365717257,
+      "rustup": 604660204,
+      "cargo": 21355720,
+      "go": 251903191,
+      "pin_tools": 368343164,
+      "src": 10458285945,
+      "semantics_lake": 10395044442,
+      "mathlib_build": 6729312217,
+      "floatlib_build": 2899796395
+    },
+    "persistence_boundary": "Devin VM home directory or snapshot image"
+  },
+  "warm_smoke": {
+    "samples": [
+      {
+        "run": 1,
+        "seconds": 11.838,
+        "exit_code": 0
+      },
+      {
+        "run": 2,
+        "seconds": 11.953,
+        "exit_code": 0
+      },
+      {
+        "run": 3,
+        "seconds": 12.033,
+        "exit_code": 0
+      },
+      {
+        "run": 4,
+        "seconds": 13.113,
+        "exit_code": 0
+      },
+      {
+        "run": 5,
+        "seconds": 12.344,
+        "exit_code": 0
+      },
+      {
+        "run": 6,
+        "seconds": 13.103,
+        "exit_code": 0
+      },
+      {
+        "run": 7,
+        "seconds": 12.266,
+        "exit_code": 0
+      },
+      {
+        "run": 8,
+        "seconds": 14.945,
+        "exit_code": 0
+      }
+    ],
+    "summary_seconds": {
+      "min": 11.838,
+      "median": 12.305,
+      "p95": 14.945,
+      "max": 14.945,
+      "count": 8,
+      "percentile_method": "p95 uses nearest-rank; median uses the average of the two middle samples for an even count"
+    }
+  },
+  "notes": [
+    "Warm means the pinned toolchains, Lake dependencies, extracted Cert fixture dependencies, and Lean build products were already present.",
+    "The smoke command is an infrastructure gate, not an application performance benchmark."
+  ],
+  "measured_repo_revision": "d3243690994f66c77f41c2acb55f9f90c2f05b84"
+}
