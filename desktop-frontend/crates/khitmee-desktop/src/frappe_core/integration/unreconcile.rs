@@ -1,4 +1,5 @@
 use super::*;
+use crate::format::{currency_display_precision, format_currency_display, CurrencyDisplay};
 use crate::frappe_core::list::{frappe_js_number as number, frappe_js_truthy as truthy};
 use crate::frappe_core::transaction_totals::{round_js, RoundingMethod};
 use serde_json::{json, Value};
@@ -47,89 +48,12 @@ fn numeric_precision(value: &Value) -> Option<usize> {
         .or_else(|| value.as_str()?.trim().parse().ok())
 }
 
-fn number_format_precision(format: &str) -> usize {
-    let separator = match format {
-        "#.###" | "#,###" => return 0,
-        "#.###,##" | "# ###,##" => ',',
-        _ => '.',
-    };
-    format.split(separator).nth(1).map_or(0, str::len)
-}
-
 fn decimal_places(value: &Value) -> usize {
     match value {
         Value::Number(number) => number.to_string(),
         Value::String(text) => text.clone(),
         _ => String::new(),
     }.split_once('.').map_or(0, |(_, decimals)| decimals.len())
-}
-
-fn fraction_units(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::String(text)) if !text.is_empty() => text.clone(),
-        Some(Value::Number(number)) if number.as_f64() != Some(0.0) => number.to_string(),
-        _ => "100".to_owned(),
-    }
-}
-
-fn grouped_digits(digits: &str, separator: &str, indian: bool) -> String {
-    let len = digits.len();
-    if len <= 3 { return digits.to_owned(); }
-    if indian {
-        let split = len - 3;
-        let last = &digits[split..];
-        let mut end = split;
-        let mut groups = Vec::new();
-        while end > 0 {
-            let start = end.saturating_sub(2);
-            groups.push(&digits[start..end]);
-            end = start;
-        }
-        groups.reverse();
-        let mut output = groups.join(separator);
-        output.push_str(separator);
-        output.push_str(last);
-        output
-    } else {
-        let first = match len % 3 { 0 => 3, remainder => remainder };
-        let mut output = digits[..first].to_owned();
-        let mut index = first;
-        while index < len {
-            output.push_str(separator);
-            output.push_str(&digits[index..index + 3]);
-            index += 3;
-        }
-        output
-    }
-}
-
-fn format_display_number(value: f64, precision: usize, number_format: &str) -> String {
-    if !value.is_finite() { return value.to_string(); }
-    let normalized = if value == 0.0 { 0.0 } else { value };
-    let fixed = format!("{:.*}", precision, normalized);
-    let negative = fixed.starts_with('-');
-    let unsigned = fixed.strip_prefix('-').unwrap_or(&fixed);
-    let (integer, fraction) = unsigned.split_once('.')
-        .map(|(integer, fraction)| (integer, Some(fraction))).unwrap_or((unsigned, None));
-    let (group_separator, decimal_separator, indian) = match number_format.trim() {
-        "#.###,##" => (".", ",", false),
-        "# ###.##" => (" ", ".", false),
-        "# ###,##" => (" ", ",", false),
-        "#'###.##" => ("'", ".", false),
-        "#, ###.##" => (", ", ".", false),
-        "#,##,###.##" => (",", ".", true),
-        "#.###" => (".", "", false),
-        "#,###" => (",", "", false),
-        _ => (",", ".", false),
-    };
-    let mut output = String::new();
-    if negative { output.push('-'); }
-    output.push_str(&grouped_digits(integer, group_separator, indian));
-    if let Some(fraction) = fraction.filter(|fraction| !fraction.is_empty() && !decimal_separator.is_empty()) {
-        output.push_str(decimal_separator);
-        output.push_str(fraction);
-    }
-    output
 }
 
 fn allocation_amount(row: &Value, parent: Option<&Value>, state: &PilotState) -> String {
@@ -159,30 +83,29 @@ fn allocation_amount(row: &Value, parent: Option<&Value>, state: &PilotState) ->
     } else {
         Some(state.sysdefaults.currency_precision)
     };
-    let mut precision = explicit_precision.unwrap_or_else(|| number_format_precision(number_format));
-    if precision > 2 {
-        let decimals = decimal_places(&row["allocated_amount"]);
-        if decimals < 3 || decimals < precision {
-            let fraction = fraction_units(currency_doc.and_then(|doc| doc.get("fraction_units")));
-            if decimals < fraction.len() { precision = fraction.len() - 1; }
-        }
-    }
+    let fraction_units = currency_doc
+        .and_then(|doc| doc.get("fraction_units"))
+        .and_then(numeric_precision);
+    let precision = currency_display_precision(
+        number_format,
+        explicit_precision,
+        decimal_places(&row["allocated_amount"]),
+        fraction_units,
+    );
     let rounding_method = match sys.and_then(|defaults| defaults["rounding_method"].as_str()) {
         Some("Banker's Rounding") => RoundingMethod::Bankers,
         Some("Commercial Rounding") => RoundingMethod::Commercial,
         _ => RoundingMethod::Legacy,
     };
     let rounded = round_js(amount, precision, rounding_method);
-    let formatted = format_display_number(rounded, precision, number_format);
-    if matches!(sys.and_then(|defaults| defaults["hide_currency_symbol"].as_str()), Some("1" | "Yes")) {
-        return formatted;
-    }
     let symbol = currency_doc.and_then(|doc| nonempty(&doc["symbol"])).unwrap_or(currency);
-    if currency_doc.is_some_and(|doc| truthy(&doc["symbol_on_right"])) {
-        format!("{formatted} {symbol}")
-    } else {
-        format!("{symbol} {formatted}")
-    }
+    format_currency_display(rounded, CurrencyDisplay {
+        number_format,
+        precision,
+        symbol,
+        symbol_on_right: currency_doc.is_some_and(|doc| truthy(&doc["symbol_on_right"])),
+        hide_symbol: matches!(sys.and_then(|defaults| defaults["hide_currency_symbol"].as_str()), Some("1" | "Yes")),
+    })
 }
 
 fn allocation_row(row: &Value, parent: Option<&Value>, state: &PilotState) -> crate::UnreconcileRow {
@@ -297,15 +220,15 @@ mod tests {
 
     #[test]
     fn unreconcile_amount_formatting_covers_frappe_number_styles() {
-        assert_eq!(format_display_number(1_234_567.5, 2, "#,###.##"), "1,234,567.50");
-        assert_eq!(format_display_number(1_234_567.5, 2, "#.###,##"), "1.234.567,50");
-        assert_eq!(format_display_number(1_234_567.5, 2, "# ###.##"), "1 234 567.50");
-        assert_eq!(format_display_number(1_234_567.5, 2, "# ###,##"), "1 234 567,50");
-        assert_eq!(format_display_number(1_234_567.5, 2, "#'###.##"), "1'234'567.50");
-        assert_eq!(format_display_number(1_234_567.5, 2, "#, ###.##"), "1, 234, 567.50");
-        assert_eq!(format_display_number(12_345_678.0, 0, "#,##,###.##"), "1,23,45,678");
-        assert_eq!(format_display_number(1_234.6, 0, "#,###"), "1,235");
-        assert_eq!(format_display_number(1_234.56, 2, "#,###"), "1,234");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "#,###.##"), "1,234,567.50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "#.###,##"), "1.234.567,50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "# ###.##"), "1 234 567.50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "# ###,##"), "1 234 567,50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "#'###.##"), "1'234'567.50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "#, ###.##"), "1, 234, 567.50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(12_345_678.0, 0, "#,##,###.##"), "1,23,45,678");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234.6, 0, "#,###"), "1,235");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234.56, 2, "#,###"), "1,234");
     }
 
     #[test]
