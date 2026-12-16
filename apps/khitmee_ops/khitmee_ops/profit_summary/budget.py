@@ -154,12 +154,23 @@ def _dedupe_values(values) -> list:
 	return list(dict.fromkeys(values))
 
 
+def batched(values, chunk_size=1000):
+	items = list(values or [])
+	size = max(1, int(chunk_size))
+	for offset in range(0, len(items), size):
+		yield items[offset : offset + size]
+
+
 def _add_in_predicate(where, params, column: str, values) -> None:
 	values = _dedupe_values(values)
-	if not values:
-		return
-	where.append(f"{column} IN ({', '.join(['%s'] * len(values))})")
-	params.extend(values)
+	clauses = []
+	for chunk in batched(values):
+		clauses.append(f"{column} IN ({', '.join(['%s'] * len(chunk))})")
+		params.extend(chunk)
+	if len(clauses) == 1:
+		where.append(clauses[0])
+	elif clauses:
+		where.append("(" + " OR ".join(clauses) + ")")
 
 
 def _safe_doctype_table(doctype: str) -> str | None:
@@ -214,7 +225,6 @@ def _valid_column_name(fieldname: str) -> bool:
 
 
 def _build_common_filter_sql(filters: dict):
-	"""Render the active ERPNext apply_common_filters predicates once for all preflight branches."""
 	params = [filters.get("company"), filters.get("from_date"), filters.get("to_date")]
 	where = [
 		"`si`.`company` = %s",
@@ -227,7 +237,6 @@ def _build_common_filter_sql(filters: dict):
 
 	sales_invoice = filters.get("sales_invoice")
 	if sales_invoice:
-		# Stock Gross Profit honours a selected invoice; count only its family.
 		where.append("(`si`.`name` = %s OR `si`.`return_against` = %s)")
 		params.extend([sales_invoice, sales_invoice])
 
@@ -265,10 +274,10 @@ def _build_common_filter_sql(filters: dict):
 
 	sales_person = filters.get("sales_person")
 	if sales_person:
-		# Match ERPNext apply_common_filters: exact-name EXISTS predicate independent of Sales Person grouping.
 		where.append(
 			"EXISTS (SELECT 1 FROM `tabSales Team` AS `st_f` "
 			"WHERE `st_f`.`parent` = `si`.`name` "
+			"AND `st_f`.`parenttype` = 'Sales Invoice' "
 			"AND `st_f`.`sales_person` = %s)"
 		)
 		params.append(sales_person)
@@ -324,14 +333,16 @@ def build_detail_preflight_query(filters: dict, cap: int | None = None):
 	filter_joins = common["joins"]
 	common_params = common["params"]
 
-	sales_team_join = "LEFT JOIN `tabSales Team` AS `st` ON `st`.`parent` = `si`.`name`"
+	sales_team_join = (
+		"LEFT JOIN `tabSales Team` AS `st` ON `st`.`parent` = `si`.`name` AND `st`.`parenttype` = 'Sales Invoice'"
+	)
 	group_joins = []
 	group_by = str(filters.get("group_by") or "").lower()
 	if group_by == "sales person":
 		group_joins.append(sales_team_join)
 	if group_by == "payment term":
 		group_joins.append(
-			"LEFT JOIN `tabPayment Schedule` AS `ps` ON `ps`.`parent` = `si`.`name` AND `si`.`is_return` = 0"
+			"LEFT JOIN `tabPayment Schedule` AS `ps` ON `ps`.`parent` = `si`.`name` AND `ps`.`parenttype` = 'Sales Invoice'"
 		)
 
 	sales_invoice = filters.get("sales_invoice")
@@ -349,8 +360,6 @@ def build_detail_preflight_query(filters: dict, cap: int | None = None):
 		{base_join_sql}
 		WHERE {where_sql}
 	"""
-	# ERPNext's invoice tree expands the entire packed group for each matching
-	# invoice line. The packed item's source detail ID is used for valuation.
 	packed_select = f"""
 		SELECT `pi`.`name` AS `input_row`
 		FROM `tabSales Invoice` AS `si`{si_index_hint}
