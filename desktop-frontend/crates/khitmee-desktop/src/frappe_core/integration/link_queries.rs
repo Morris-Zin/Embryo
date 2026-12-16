@@ -20,9 +20,7 @@ struct Context<'a> {
 impl Context<'_> {
     fn company(&self) -> &Value {
         let company = self.doc.get("company").or_else(|| self.row.get("company"));
-        self.boot["docs"].as_array().into_iter().flatten()
-            .find(|doc| doc["doctype"] == ":Company" && doc.get("name") == company)
-            .unwrap_or(&Value::Null)
+        crate::frappe_core::boot::frappe_company_doc(Some(self.boot), company).unwrap_or(&Value::Null)
     }
 }
 

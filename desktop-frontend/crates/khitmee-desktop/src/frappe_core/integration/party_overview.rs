@@ -105,6 +105,83 @@ pub(in crate::frappe_core) struct Overview {
     errors: [bool; 3],
 }
 
+// erpnext/public/js/utils.js set_party_dashboard_indicators.
+pub(in crate::frappe_core) fn dashboard_indicators(doctype: &str, document: &Value, base_x: f32, y: f32, width: f32) -> (Vec<FrappeDashboardIndicator>, f32) {
+    let Some(companies) = document["__onload"]["dashboard_info"].as_array() else { return (Vec::new(), 0.0) };
+    if companies.is_empty() { return (Vec::new(), 0.0) }
+    let points = |info: &Value| info["loyalty_points"].as_i64().map(|points| points.to_string())
+        .or_else(|| info["loyalty_points"].as_f64().map(|points| points.to_string()))
+        .unwrap_or_else(|| info["loyalty_points"].as_str().unwrap_or_default().to_owned());
+    if doctype == "Customer" {
+        let loyalty: Vec<_> = companies.iter().filter(|info| value_as_f64(&info["loyalty_points"]).is_some_and(|points| points != 0.0)).collect();
+        let rows: Vec<_> = loyalty.iter().map(|info| {
+            let company = info["company"].as_str().unwrap_or_default();
+            let text = if loyalty.len() > 1 { format!("Loyalty Points ({company}): {}", points(info)) }
+                else { format!("Loyalty Points: {}", points(info)) };
+            (text, "blue")
+        }).collect();
+        return indicator_rows(&rows, base_x, y, width);
+    }
+    let defaults = crate::format::site_sysdefaults();
+    let labels = |info: &Value| {
+        let currency = info["currency"].as_str();
+        let billing = crate::format::format_currency(value_as_f64(&info["billing_this_year"]).unwrap_or_default(), currency, &defaults);
+        let balance_label = info["balance_label"].as_str().filter(|label| !label.is_empty()).unwrap_or("Total Unpaid");
+        let balance_amount = value_as_f64(&info["balance_amount"]).unwrap_or_default();
+        let balance = crate::format::format_currency(balance_amount, currency, &defaults);
+        let balance_color = if balance_label != "Total Unpaid" || balance_amount == 0.0 { "green" } else { "orange" };
+        let mut rows = vec![
+            (format!("Annual Billing: {billing}"), "blue"),
+            (format!("{balance_label}: {balance}"), balance_color),
+        ];
+        if value_as_f64(&info["loyalty_points"]).is_some_and(|points| points != 0.0) {
+            rows.push((format!("Loyalty Points: {}", points(info)), "blue"));
+        }
+        rows
+    };
+    let mut items = Vec::new();
+    if companies.len() == 1 {
+        return indicator_rows(&labels(&companies[0]), base_x, y, width);
+    }
+    let column_width = width / 2.0;
+    let mut row_offsets = Vec::new();
+    let mut offset = 0.0;
+    for pair in companies.chunks(2) {
+        row_offsets.push(offset);
+        offset += pair.iter().map(|info| 30.0 + labels(info).len() as f32 * 29.0).fold(0.0, f32::max);
+    }
+    for (index, info) in companies.iter().enumerate() {
+        let row = index / 2;
+        let x = base_x + (index % 2) as f32 * column_width + 15.0;
+        let item_width = column_width - 30.0;
+        let top = y + row_offsets[row];
+        let company = info["company"].as_str().unwrap_or_default();
+        items.push(FrappeDashboardIndicator {
+            text: company.into(), color: "".into(), company: company.into(), heading: true,
+            x, y: top + 8.0, width: item_width, height: 20.0,
+        });
+        for (line, (text, color)) in labels(info).iter().enumerate() {
+            items.push(FrappeDashboardIndicator {
+                text: text.as_str().into(), color: (*color).into(), company: company.into(), heading: false,
+                x, y: top + 32.0 + line as f32 * 29.0, width: item_width, height: 21.0,
+            });
+        }
+    }
+    (items, offset)
+}
+
+fn indicator_rows(rows: &[(String, &str)], base_x: f32, y: f32, width: f32) -> (Vec<FrappeDashboardIndicator>, f32) {
+    let columns = rows.len().min(4).max(1) as f32;
+    let column_width = width / columns;
+    let items = rows.iter().enumerate().map(|(index, (text, color))| FrappeDashboardIndicator {
+        text: text.as_str().into(), color: (*color).into(), company: "".into(), heading: false,
+        x: base_x + (index as f32 % columns) * column_width + 15.0,
+        y: y + (index as f32 / columns).floor() * 30.0,
+        width: column_width - 30.0, height: 22.0,
+    }).collect();
+    (items, (rows.len() as f32 / columns).ceil() * 30.0)
+}
+
 #[cfg(test)]
 fn load(
     client: &ErpClient, doctype: &str, name: &str, boot: Option<&Value>, current: Option<&Overview>,
@@ -438,6 +515,11 @@ impl Overview {
             panel.loading = self.loading[index];
             if panel.loading && section != "trend" {
                 panel.status = "Loading…".into();
+                panel.body_height = match section {
+                    "credit" | "delivery" => 280.0,
+                    "" => 180.0,
+                    _ => panel.body_height,
+                };
                 panel.note = "".into();
                 panel.error = false;
                 if section == "credit" {
@@ -465,6 +547,7 @@ impl Overview {
                 }
             } else if panel.loading {
                 panel.status = "Loading…".into();
+                panel.body_height = 220.0;
             } else if panel.status.is_empty() {
                 return;
             }
@@ -831,7 +914,8 @@ mod tests {
         let trend = panels.row_data(0).unwrap();
         assert_eq!(trend.plot.kind, "Area");
         assert_eq!(trend.note, "Avg ₹ 1,50,000 · Mar is month to date");
-        assert_eq!(trend.plot.ticks.row_data(4).unwrap(), "₹ 1.5 L");
+        assert_eq!(trend.plot.ticks.row_data(4).unwrap(), "₹ 1.4 L");
+        assert_eq!(trend.plot.ticks.row_data(5).unwrap(), "₹ 1.5 L");
         let ageing = panels.row_data(1).unwrap();
         assert_eq!(ageing.plot.kind, "Horizontal Bar");
         assert_eq!(ageing.target, "Accounts Receivable");
@@ -851,13 +935,23 @@ mod tests {
         overview.balances["credit"]["used"] = Value::Null;
         assert_eq!(panel(&overview, true).status, "Credit usage is unavailable with your permissions.");
         assert_eq!(panel(&overview, true).action, "");
+        let mut initial = overview.clone();
+        initial.sales = Value::Null;
+        initial.loading[0] = true;
+        let initial_loading = charts(&initial, true);
+        assert_eq!(initial_loading.row_data(0).unwrap().plot.kind, "");
+        assert_eq!(initial_loading.row_data(0).unwrap().body_height, 220.0);
         overview.loading[0] = true;
         overview.loading[1] = true;
         let loading = charts(&overview, true);
         assert!(loading.row_data(0).unwrap().loading);
         assert_eq!(loading.row_data(0).unwrap().plot.kind, "Area");
         assert_eq!(loading.row_data(1).unwrap().status, "Loading…");
+        assert_eq!(loading.row_data(1).unwrap().plot.kind, "");
+        assert_eq!(loading.row_data(1).unwrap().body_height, 180.0);
         assert_eq!(loading.row_data(2).unwrap().status, "Loading…");
+        assert_eq!(loading.row_data(2).unwrap().body_height, 280.0);
+        assert!(overview.cards("Customer", Some(&boot)).iter().all(|card| card.loading && card.value.is_empty() && card.caption.is_empty()));
         overview.finish(Dataset::Balances, Err(()));
         overview.finish(Dataset::Position, Ok(json!({"errors":{"trend":true}})));
         let failed = charts(&overview, true);
@@ -992,6 +1086,66 @@ mod tests {
                 assert_eq!(overview_reads(), 3);
             }
         });
+    }
+
+    #[test]
+    fn party_dashboard_indicators_use_two_company_columns() {
+        use super::super::desktop_test_support::{run_ui, DeskFixture};
+        run_ui(|_| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+            let fixture = DeskFixture::saved_form(&server.url);
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = "Supplier".into();
+                state.frappe_metadata.insert("Supplier".into(), json!({"docs": [{
+                    "doctype": "DocType", "name": "Supplier", "fields": [], "__dashboard": {}
+                }]}));
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": "Supplier", "name": "Vendor", "docstatus": 0,
+                    "__onload": {"dashboard_info": [
+                        {"company": "East", "currency": "USD", "billing_this_year": 120000,
+                            "balance_label": "Total Unpaid", "balance_amount": 2400},
+                        {"company": "West", "currency": "USD", "billing_this_year": 80000,
+                            "balance_label": "Total Advance Paid", "balance_amount": 500},
+                    ]}
+                }));
+                state.desk_loads.form_extras = Some(Default::default());
+                crate::frappe_core::form::render_frappe_form(&fixture.app, &mut state, false);
+            }
+            let items = fixture.app.get_frappe_dashboard_indicators();
+            assert_eq!(items.row_count(), 6);
+            let east = items.row_data(0).unwrap();
+            let west = items.row_data(3).unwrap();
+            assert_eq!((east.text.as_str(), east.x, east.width), ("East", 15.0, 330.0));
+            assert_eq!((west.text.as_str(), west.x, west.y), ("West", 375.0, east.y));
+            let east_billing = items.row_data(1).unwrap();
+            let east_balance = items.row_data(2).unwrap();
+            assert!(east_billing.text.starts_with("Annual Billing: "));
+            assert!(east_billing.text.contains("120,000"));
+            assert_eq!(east_billing.color, "blue");
+            assert!(east_balance.text.starts_with("Total Unpaid: "));
+            assert_eq!(east_balance.color, "orange");
+            assert_eq!(east_billing.y, east.y + 24.0);
+            assert_eq!(east_balance.y, east_billing.y + 29.0);
+            assert_eq!(items.row_data(5).unwrap().color, "green");
+            let groups = fixture.app.get_frappe_dashboard_groups();
+            assert!(groups.iter().any(|group| group.label == "Stats"));
+        });
+    }
+
+    #[test]
+    fn customer_dashboard_indicators_are_loyalty_rows() {
+        let document = json!({"__onload": {"dashboard_info": [
+            {"company": "East", "billing_this_year": 120000, "balance_amount": 2400, "loyalty_points": 25},
+            {"company": "West", "billing_this_year": 80000, "balance_amount": 500, "loyalty_points": 12},
+        ]}});
+        let (items, _) = dashboard_indicators("Customer", &document, 0.0, 0.0, 720.0);
+        let rows: Vec<_> = items.iter().map(|item| (item.text.to_string(), item.x, item.width)).collect();
+        assert_eq!(rows, [
+            ("Loyalty Points (East): 25".into(), 15.0, 330.0),
+            ("Loyalty Points (West): 12".into(), 375.0, 330.0),
+        ]);
+        assert!(items.iter().all(|item| item.color == "blue"));
     }
 
     #[test]

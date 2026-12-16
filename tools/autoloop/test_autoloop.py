@@ -35,6 +35,9 @@ from autoloop import (
 from autoloop._test_repo import RepoTemplate
 from autoloop.cli import (
     CommitStatusReporter,
+    INTEGRITY_FAILURE_STATUS_DESCRIPTION,
+    INTEGRITY_SUCCESS_STATUS_DESCRIPTION,
+    LABEL_RETRACTION_STATUS_DESCRIPTION,
     cmd_bootstrap_repo,
     cmd_sync_skill,
     main as cli_main,
@@ -260,12 +263,15 @@ class RecoveryGitHubClient:
         *,
         conclusion: str = "success",
         latch_time: str = "2026-01-01T00:00:00Z",
+        latch_description: str | None = None,
+        statuses: list[dict] | None = None,
         prs: dict[int, dict] | None = None,
         run_pull_numbers: tuple[int, ...] = (55,),
         branch_pull_numbers: tuple[int, ...] = (),
         commit_pull_numbers: tuple[int, ...] = (55,),
         workflow_run_overrides: dict | None = None,
         workflow_overrides: dict | None = None,
+        job_overrides: dict | None = None,
         head_repo_full_name: str = "Morris-Zin/Embryo",
         head_branch: str = "feature",
         head_workflow_blob_sha: str = "d" * 40,
@@ -273,12 +279,15 @@ class RecoveryGitHubClient:
         self.head_sha = head_sha
         self.conclusion = conclusion
         self.latch_time = latch_time
+        self.latch_description = latch_description
+        self.statuses = list(statuses) if statuses is not None else None
         self.prs = prs or {55: {"state": "open", "sha": head_sha}}
         self.run_pull_numbers = run_pull_numbers
         self.branch_pull_numbers = branch_pull_numbers
         self.commit_pull_numbers = commit_pull_numbers
         self.workflow_run_overrides = dict(workflow_run_overrides or {})
         self.workflow_overrides = dict(workflow_overrides or {})
+        self.job_overrides = dict(job_overrides or {})
         self.head_repo_full_name = head_repo_full_name
         self.head_branch = head_branch
         self.head_workflow_blob_sha = head_workflow_blob_sha
@@ -321,12 +330,14 @@ class RecoveryGitHubClient:
         return workflow
 
     def get_workflow_run_jobs(self, run_id: int) -> list[dict]:
-        return [{
+        job = {
             "name": "autoloop-integrity",
             "conclusion": self.conclusion,
             "started_at": "2026-01-01T00:09:00Z",
             "completed_at": "2026-01-01T00:10:00Z",
-        }]
+        }
+        job.update(self.job_overrides)
+        return [job]
 
     def get_pulls_for_head(self, owner: str, branch: str, *, state: str = "open") -> list[dict]:
         del owner, branch
@@ -364,9 +375,22 @@ class RecoveryGitHubClient:
         del pr_number
         return list(self.events)
 
+    def get_commit_statuses(self, sha: str, context: str) -> list[dict]:
+        del sha
+        if self.statuses is not None:
+            return [item for item in self.statuses if item.get("context", context) == context]
+        return [self.get_latest_commit_status(self.head_sha, context)]
+
     def get_latest_commit_status(self, sha: str, context: str) -> dict:
         del sha
-        return {"context": context, "state": "failure", "created_at": self.latch_time}
+        if self.statuses:
+            for item in self.statuses:
+                if item.get("context", context) == context:
+                    return item
+        status = {"context": context, "state": "failure", "created_at": self.latch_time}
+        if self.latch_description is not None:
+            status["description"] = self.latch_description
+        return status
 
     def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
         del description
@@ -925,6 +949,129 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
         with self.assertRaisesRegex(GuardError, "allow-auto-merge.*re-apply"):
             verify_pr_integrity(self.repo, **kwargs)
 
+    def test_publish_recheck_preserves_autoloop_enrollment_latch(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("autoloop", "2026-11-29T13:30:00Z", "unlabeled")]
+
+        class RetractingClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=fresh, pushed_at="2026-11-29T12:00:00Z")
+                self.event_reads = 0
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                self.event_reads += 1
+                if self.event_reads > 1:
+                    self._events = list(retracted)
+                return list(self._events)
+
+        writes: list[str] = []
+
+        class Reporter:
+            def report_success(self) -> None:
+                writes.append("success")
+
+            def report_failure(self) -> None:
+                writes.append("failure")
+
+        client = RetractingClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "enrollment stickiness violation"):
+            verify_pr_integrity(self.repo, publish_status_reporter=Reporter(), **kwargs)
+        self.assertEqual(writes, [])
+
+    def test_publish_recheck_rejects_untrusted_autoloop_reapplication(self) -> None:
+        fresh = self._fresh_events()
+        untrusted_reapplied = fresh + [
+            self._label_event("autoloop", "2026-11-29T13:30:00Z", "unlabeled"),
+            {"event": "labeled", "label": "autoloop", "actor": "attacker", "created_at": "2026-11-29T13:31:00Z"},
+        ]
+
+        class RetractingClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=fresh, pushed_at="2026-11-29T12:00:00Z")
+                self.event_reads = 0
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                self.event_reads += 1
+                if self.event_reads > 1:
+                    self._events = list(untrusted_reapplied)
+                return list(self._events)
+
+        writes: list[str] = []
+
+        class Reporter:
+            def report_success(self) -> None:
+                writes.append("success")
+
+            def report_failure(self) -> None:
+                writes.append("failure")
+
+        client = RetractingClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "enrollment stickiness violation"):
+            verify_pr_integrity(self.repo, publish_status_reporter=Reporter(), **kwargs)
+        self.assertEqual(writes, [])
+
+    def test_post_publish_recheck_retracts_success_when_autoloop_label_is_removed(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("autoloop", "2026-11-29T13:30:00Z", "unlabeled")]
+        post_client = self._client(fresh)
+        post_writes: list[str] = []
+
+        class PostRetractReporter:
+            def report_success(self) -> None:
+                post_writes.append("success")
+                post_client._events = list(retracted)
+
+            def report_failure(self) -> None:
+                post_writes.append("failure")
+
+        post_kwargs = self._prepare_auto_contract_pr(post_client)
+        with self.assertRaisesRegex(GuardError, "enrollment stickiness violation"):
+            verify_pr_integrity(self.repo, publish_status_reporter=PostRetractReporter(), **post_kwargs)
+        self.assertEqual(post_writes, ["success", "failure"])
+
+    def test_publish_recheck_rejects_autoloop_added_after_non_enrolled_scan(self) -> None:
+        _git(self.repo, "checkout", "-b", "feat/non-enrolled-latch")
+        _write_lf(self.repo / "docs/guide.md", "docs update\n")
+        _git(self.repo, "add", "docs/guide.md")
+        _git(self.repo, "commit", "-m", "docs update")
+        head_sha = _git(self.repo, "rev-parse", "HEAD")
+
+        class EnrollingClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=[], pushed_at="2026-11-29T12:00:00Z")
+                self.event_reads = 0
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                self.event_reads += 1
+                if self.event_reads > 1:
+                    self._events = [{"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"}]
+                return list(self._events)
+
+        writes: list[str] = []
+
+        class Reporter:
+            def report_success(self) -> None:
+                writes.append("success")
+
+            def report_failure(self) -> None:
+                writes.append("failure")
+
+        with self.assertRaisesRegex(GuardError, "enrollment recheck failed"):
+            verify_pr_integrity(
+                self.repo,
+                base_sha=self.main_sha,
+                head_sha=head_sha,
+                pr_number=55,
+                pr_author="worker",
+                pr_labels=[],
+                github_client=EnrollingClient(),
+                mode="finalize",
+                publish_status_reporter=Reporter(),
+            )
+        self.assertEqual(writes, [])
+
     def test_publish_recheck_fails_when_live_head_changed(self) -> None:
         client = self._client(self._fresh_events(), live_head_sha="0" * 40)
         kwargs = self._prepare_auto_contract_pr(client)
@@ -1007,6 +1154,134 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
         self.assertEqual(result["reason"], "integrity-job-not-success")
         self.assertTrue(result["retracted"])
         self.assertEqual(client.writes, [(head_sha, "failure", "autoloop-integrity")])
+
+    def test_recovery_preserves_newer_verified_success_when_older_run_failed(self) -> None:
+        head_sha = "b" * 40
+        cases = (
+            (
+                "older failed run",
+                "failure",
+                {"run_started_at": "2026-01-01T00:01:00Z", "created_at": "2026-01-01T00:01:00Z"},
+                {"started_at": "2026-01-01T00:02:00Z", "completed_at": "2026-01-01T00:03:00Z"},
+            ),
+            (
+                "older run cancelled after newer success",
+                "cancelled",
+                {"run_started_at": "2026-01-01T00:01:00Z", "created_at": "2026-01-01T00:01:00Z"},
+                {"started_at": "2026-01-01T00:02:00Z", "completed_at": "2026-01-01T00:11:00Z"},
+            ),
+            (
+                "older run cancelled before integrity job started",
+                "cancelled",
+                {"run_started_at": "2026-01-01T00:01:00Z", "created_at": "2026-01-01T00:01:00Z"},
+                {"started_at": None, "completed_at": "2026-01-01T00:11:00Z"},
+            ),
+        )
+        for label, conclusion, run_overrides, job_overrides in cases:
+            with self.subTest(case=label):
+                client = RecoveryGitHubClient(
+                    head_sha,
+                    conclusion=conclusion,
+                    workflow_run_overrides=run_overrides,
+                    job_overrides=job_overrides,
+                )
+                client.get_latest_commit_status = (
+                    lambda sha, context: {
+                        "context": context,
+                        "state": "success",
+                        "created_at": "2026-01-01T00:10:00Z",
+                        "description": f"{INTEGRITY_SUCCESS_STATUS_DESCRIPTION} (run 88)",
+                    }
+                )
+                result = recover_integrity_status(
+                    client,
+                    run_id=77,
+                    head_sha=head_sha,
+                    context="autoloop-integrity",
+                    trusted_workflow_ref="main",
+                )
+                self.assertFalse(result["published"])
+                self.assertEqual(result["reason"], "integrity-job-not-success")
+                self.assertFalse(result["retracted"])
+                self.assertEqual(client.writes, [])
+
+    def test_recovery_retracts_own_stale_success_and_unattributable_success(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("owner-approved", "2026-11-29T13:30:00Z", "unlabeled")]
+
+        class PublishFailRetractClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=fresh, pushed_at="2026-11-29T12:00:00Z")
+                self.latest_status: dict = {
+                    "context": "autoloop-integrity",
+                    "state": "failure",
+                    "created_at": "2026-11-29T13:20:00Z",
+                }
+                self.status_writes: list[tuple[str, str, str, str]] = []
+
+            def get_latest_commit_status(self, sha: str, context: str) -> dict:
+                del sha, context
+                return dict(self.latest_status)
+
+            def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
+                if state == "failure":
+                    raise GuardError("403 compensating write failed")
+                self.latest_status = {
+                    "context": context,
+                    "state": state,
+                    "created_at": "2026-11-29T13:35:00Z",
+                    "description": description,
+                }
+                self.status_writes.append((sha, state, context, description))
+                self._events = list(retracted)
+
+        publish_client = PublishFailRetractClient()
+        kwargs = self._prepare_auto_contract_pr(publish_client)
+        reporter = CommitStatusReporter(
+            publish_client,
+            head_sha=kwargs["head_sha"],
+            context="autoloop-integrity",
+            run_id=77,
+        )
+        with self.assertRaisesRegex(GuardError, "compensating write failed"):
+            verify_pr_integrity(self.repo, publish_status_reporter=reporter, **kwargs)
+        self.assertEqual(len(publish_client.status_writes), 1)
+        published_description = publish_client.status_writes[0][3]
+        self.assertIn("(run 77)", published_description)
+
+        head_sha = "b" * 40
+        cases = (
+            ("own run via description", {"description": published_description}),
+            ("own run via target_url", {"target_url": "https://github.com/Morris-Zin/Embryo/actions/runs/77"}),
+            ("unattributable success", {"description": INTEGRITY_SUCCESS_STATUS_DESCRIPTION}),
+        )
+        for label, status_extra in cases:
+            with self.subTest(case=label):
+                client = RecoveryGitHubClient(
+                    head_sha,
+                    conclusion="failure",
+                    workflow_run_overrides={"run_started_at": "2026-01-01T00:05:00Z"},
+                    job_overrides={"started_at": "2026-01-01T00:09:00Z", "completed_at": "2026-01-01T00:10:00Z"},
+                )
+                client.get_latest_commit_status = (
+                    lambda sha, context, extra=status_extra: {
+                        "context": context,
+                        "state": "success",
+                        "created_at": "2026-01-01T00:09:30Z",
+                        **extra,
+                    }
+                )
+                result = recover_integrity_status(
+                    client,
+                    run_id=77,
+                    head_sha=head_sha,
+                    context="autoloop-integrity",
+                    trusted_workflow_ref="main",
+                )
+                self.assertFalse(result["published"])
+                self.assertEqual(result["reason"], "integrity-job-not-success")
+                self.assertTrue(result["retracted"])
+                self.assertEqual(client.writes, [(head_sha, "failure", "autoloop-integrity")])
 
     def test_paginated_failure_latch_is_found_and_finalize_clears_it(self) -> None:
         class PaginatedStatusClient(FakeGitHubClient):
@@ -1187,6 +1462,149 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
         self.assertFalse(skipped["published"])
         self.assertEqual(skipped["reason"], "workflow-file-not-trusted")
         self.assertEqual(client.writes, [])
+
+    def test_recovery_recovers_delayed_label_retraction_correlated_with_prior_unlabeled_event(self) -> None:
+        head_sha = "b" * 40
+        client = RecoveryGitHubClient(
+            head_sha,
+            statuses=[
+                {
+                    "context": "autoloop-integrity",
+                    "state": "failure",
+                    "created_at": "2026-01-01T00:10:10Z",
+                    "description": LABEL_RETRACTION_STATUS_DESCRIPTION,
+                },
+                {
+                    "context": "autoloop-integrity",
+                    "state": "success",
+                    "created_at": "2026-01-01T00:09:50Z",
+                },
+            ],
+        )
+        client.events = [
+            {
+                "event": "unlabeled",
+                "label": "owner-approved",
+                "actor": "Morris-Zin",
+                "created_at": "2026-01-01T00:01:00Z",
+            },
+            {
+                "event": "labeled",
+                "label": "owner-approved",
+                "actor": "Morris-Zin",
+                "created_at": "2026-01-01T00:02:00Z",
+            },
+        ]
+
+        recovered = recover_integrity_status(
+            client,
+            run_id=77,
+            head_sha=head_sha,
+            context="autoloop-integrity",
+            trusted_workflow_ref="main",
+        )
+
+        self.assertTrue(recovered["published"])
+        self.assertEqual(recovered["reason"], "recovered")
+        self.assertEqual(client.writes, [(head_sha, "success", "autoloop-integrity")])
+
+    def test_recovery_still_refuses_newer_invalidation_distinct_from_delayed_retraction(self) -> None:
+        head_sha = "b" * 40
+        prior_events = [
+            {
+                "event": "unlabeled",
+                "label": "owner-approved",
+                "actor": "Morris-Zin",
+                "created_at": "2026-01-01T00:01:00Z",
+            },
+            {
+                "event": "labeled",
+                "label": "owner-approved",
+                "actor": "Morris-Zin",
+                "created_at": "2026-01-01T00:02:00Z",
+            },
+        ]
+        cases = (
+            (
+                "newer integrity failure description",
+                prior_events,
+                [
+                    {
+                        "context": "autoloop-integrity",
+                        "state": "failure",
+                        "created_at": "2026-01-01T00:10:10Z",
+                        "description": INTEGRITY_FAILURE_STATUS_DESCRIPTION,
+                    },
+                ],
+                "failure-latch-not-before-integrity-run",
+            ),
+            (
+                "delayed retraction masking newer integrity failure",
+                prior_events,
+                [
+                    {
+                        "context": "autoloop-integrity",
+                        "state": "failure",
+                        "created_at": "2026-01-01T00:10:10Z",
+                        "description": LABEL_RETRACTION_STATUS_DESCRIPTION,
+                    },
+                    {
+                        "context": "autoloop-integrity",
+                        "state": "failure",
+                        "created_at": "2026-01-01T00:09:50Z",
+                        "description": INTEGRITY_FAILURE_STATUS_DESCRIPTION,
+                    },
+                ],
+                "failure-latch-not-before-integrity-run",
+            ),
+            (
+                "retraction description without unlabeled event",
+                [],
+                [
+                    {
+                        "context": "autoloop-integrity",
+                        "state": "failure",
+                        "created_at": "2026-01-01T00:10:10Z",
+                        "description": LABEL_RETRACTION_STATUS_DESCRIPTION,
+                    },
+                ],
+                "failure-latch-not-before-integrity-run",
+            ),
+            (
+                "unlabeled during integrity run",
+                [
+                    {
+                        "event": "unlabeled",
+                        "label": "owner-approved",
+                        "actor": "Morris-Zin",
+                        "created_at": "2026-01-01T00:09:30Z",
+                    },
+                ],
+                [
+                    {
+                        "context": "autoloop-integrity",
+                        "state": "failure",
+                        "created_at": "2026-01-01T00:10:10Z",
+                        "description": LABEL_RETRACTION_STATUS_DESCRIPTION,
+                    },
+                ],
+                "label-input-changed-during-integrity-run",
+            ),
+        )
+        for label, events, statuses, expected_reason in cases:
+            with self.subTest(case=label):
+                client = RecoveryGitHubClient(head_sha, statuses=statuses)
+                client.events = list(events)
+                skipped = recover_integrity_status(
+                    client,
+                    run_id=77,
+                    head_sha=head_sha,
+                    context="autoloop-integrity",
+                    trusted_workflow_ref="main",
+                )
+                self.assertFalse(skipped["published"])
+                self.assertEqual(skipped["reason"], expected_reason)
+                self.assertEqual(client.writes, [])
 
     def test_recovery_rejects_successful_job_from_unexpected_workflow(self) -> None:
         head_sha = "b" * 40

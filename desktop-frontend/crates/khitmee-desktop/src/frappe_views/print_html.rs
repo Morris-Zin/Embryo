@@ -600,7 +600,7 @@ mod tests {
 <div class="child-table child-table--bordered"><table class="table"><thead><tr><th>Item</th><th>Qty</th></tr></thead></table></div>
 </body></html>
 "#);
-        let bundle = br#":root{--gray-300:#d1d8dd}.row{display:flex;flex-wrap:wrap}.col{flex-basis:0;flex-grow:1;max-width:100%}"#;
+        let bundle = br#":root{--gray-300:#d1d8dd;--right-arrow-svg:url("data: image/svg+xml;utf8, <svg width='6' height='8' viewBox='0 0 6 8' fill='none' xmlns='http://www.w3.org/2000/svg'><path d='M1.25 7.5L4.75 4L1.25 0.5' stroke='%231F272E'/></svg>")}.row{display:flex;flex-wrap:wrap}.col{flex-basis:0;flex-grow:1;max-width:100%}.blockquote-footer:before{content:"\2014\a0"}"#;
         let preview = khitmee_erp::views::PrintHtmlAndStyle { html, style: String::new() };
         let output = preview_page_html(&preview, "http://erp.test", "size: A4; ", &|path| {
             (path == "/assets/frappe/dist/css/print_format.bundle.abc123.css").then(|| bundle.to_vec())
@@ -611,6 +611,8 @@ mod tests {
         assert!(output.contains("field-justify-space-between"));
         assert!(output.contains(".row{display:flex"));
         assert!(output.contains("--gray-300"));
+        assert!(output.contains("data: image/svg+xml;utf8"));
+        assert!(output.contains(r#"content:"\2014\a0""#));
         assert!(output.contains(embedded));
         assert!(output.contains("style-src 'unsafe-inline' http://erp.test"));
     }

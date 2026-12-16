@@ -166,6 +166,7 @@ class TestPurchaseReads(unittest.TestCase):
 		self.db = SimpleNamespace(
 			value_cache=defaultdict(dict), transaction_writes=1, db_type="mariadb", _conn=object(),
 			sql=Mock(return_value=((1, "REPEATABLE-READ"),)), get_values=Mock(return_value=[]),
+			get_table_columns=Mock(return_value=sorted(purchase_reads._CHILD_COLUMNS | {"barcode", "barcode_type", "uom"})),
 		)
 		self.conf = {"khitmee_purchase_read_cache": 1}
 		self.enterContext(patch.object(purchase_reads.frappe, "conf", self.conf, create=True))
@@ -188,21 +189,54 @@ class TestPurchaseReads(unittest.TestCase):
 	def test_empty_proof_is_bounded_and_never_covers_another_table_or_item(self):
 		load = self.item._load_child_table_from_db
 		with purchase_reads._purchase_scope(self.doc):
-			self.assertEqual(load("barcodes", "Item Barcode"), [])
+			self.assertEqual(load("taxes", "Item Tax"), [])
 			self.item.name = "4"
-			self.assertEqual(load("barcodes", "Item Barcode"), [])
+			self.assertEqual(load("taxes", "Item Tax"), [])
 			self.db.get_values.assert_called_once()
 			self.assertEqual(set(self.db.get_values.call_args.args[1]["parent"][1]), set("01234"))
 			self.assertEqual(self.db.get_values.call_args.kwargs["limit"], 1)
 			self.db.get_values.return_value = [("entry",)]
-			self.assertEqual(load("uoms", "UOM Conversion Detail"), ["native"])
+			self.assertEqual(load("item_defaults", "Item Default"), ["native"])
+			self.item.flags.for_update = True
+			self.assertEqual(load("taxes", "Item Tax"), ["native"])
+			self.item.flags.for_update = False
+			self.item.name = "5"
+			self.assertEqual(load("taxes", "Item Tax"), ["native"])
+		self.item.name = "0"
+		self.assertEqual(load("taxes", "Item Tax"), ["native"])
+
+	def test_one_barcode_per_item_uses_a_bounded_query_and_returns_fresh_rows(self):
+		self.enterContext(patch.object(purchase_reads.frappe, "_dict", dict, create=True))
+		columns = self.db.get_table_columns.return_value
+		rows = [dict.fromkeys(columns) | {"parent": code, "barcode": f"SKU-{code}"} for code in "43102"]
+		self.db.get_values.return_value = rows
+		load = self.item._load_child_table_from_db
+		with purchase_reads._purchase_scope(self.doc):
+			load("barcodes", "Item Barcode")[0]["barcode"] = "edited"
+			self.assertEqual(load("barcodes", "Item Barcode")[0]["barcode"], "SKU-0")
+			self.item.name = "4"
+			self.assertEqual(load("barcodes", "Item Barcode"), rows[:1])
+			self.db.get_values.assert_called_once()
+			self.assertEqual(self.db.get_values.call_args.kwargs["limit"], 6)
 			self.item.flags.for_update = True
 			self.assertEqual(load("barcodes", "Item Barcode"), ["native"])
 			self.item.flags.for_update = False
-			self.item.name = "5"
+			self.db.transaction_writes += 1
 			self.assertEqual(load("barcodes", "Item Barcode"), ["native"])
-		self.item.name = "0"
-		self.assertEqual(load("barcodes", "Item Barcode"), ["native"])
+
+	def test_child_batch_delegates_partial_duplicate_overflow_and_custom_schemas(self):
+		columns = self.db.get_table_columns.return_value
+		rows = [dict.fromkeys(columns) | {"parent": code} for code in "01234"]
+		load = self.item._load_child_table_from_db
+		for result in (rows[:4], rows[:4] + rows[:1], rows + rows[:1], rows[:4] + [{"parent": "4"}]):
+			with purchase_reads._purchase_scope(self.doc):
+				self.db.get_values.return_value = result
+				self.assertEqual(load("barcodes", "Item Barcode"), ["native"])
+		with purchase_reads._purchase_scope(self.doc):
+			self.db.get_table_columns.return_value = [*columns, "custom_label"]
+			self.db.get_values.reset_mock()
+			self.assertEqual(load("barcodes", "Item Barcode"), ["native"])
+			self.db.get_values.assert_not_called()
 
 	def test_write_rollback_connection_change_and_failure_restore_native_reads(self):
 		def load():
@@ -234,6 +268,46 @@ class TestPurchaseReads(unittest.TestCase):
 		for state in ((1, "READ-COMMITTED"), (0, "REPEATABLE-READ")):
 			self.db.sql.return_value = (state,)
 			self.assertIsNone(purchase_reads._new_scope(self.doc))
+
+	def test_landed_cost_requires_current_empty_receipt_and_native_controller(self):
+		class StockController:
+			def set_landed_cost_voucher_amount(self):
+				return "native"
+
+		class Receipt(purchase_reads.PurchaseReceiptMixin, StockController):
+			name = "PR-001"
+
+		doc = Receipt()
+		doc.__dict__.update(vars(self.doc))
+		for row in doc.items:
+			row.landed_cost_voucher_amount = 7
+			row.cost_center = "Stores"
+		self.assertEqual(doc.set_landed_cost_voucher_amount(), "native")
+		module = SimpleNamespace(StockController=StockController)
+		with patch.dict(sys.modules, {"erpnext.controllers.stock_controller": module}), purchase_reads._purchase_scope(doc):
+			self.db.sql.reset_mock()
+			self.db.sql.return_value = ()
+			self.assertIsNone(doc.set_landed_cost_voucher_amount())
+			self.db.sql.assert_called_once()
+			query, params = self.db.sql.call_args.args
+			self.assertIn("receipt_document = %s AND docstatus = 1 LIMIT 1", query)
+			self.assertEqual(params, (doc.name,))
+			self.assertEqual([(r.landed_cost_voucher_amount, r.cost_center) for r in doc.items], [(None, "Stores")] * 5)
+			doc.items[0].landed_cost_voucher_amount = 27
+			for result in (((1,),), None):
+				self.db.sql.return_value = result
+				self.assertEqual(doc.set_landed_cost_voucher_amount(), "native")
+
+			def invalidate(*args):
+				self.db.transaction_writes += 1
+				return []
+
+			self.db.sql.side_effect = invalidate
+			self.assertEqual(doc.set_landed_cost_voucher_amount(), "native")
+			self.db.sql.reset_mock()
+			self.assertEqual(doc.set_landed_cost_voucher_amount(), "native")
+			self.db.sql.assert_not_called()
+			self.assertEqual(doc.items[0].landed_cost_voucher_amount, 27)
 
 	def test_receipt_status_only_skips_missing_native_links(self):
 		class Updater:

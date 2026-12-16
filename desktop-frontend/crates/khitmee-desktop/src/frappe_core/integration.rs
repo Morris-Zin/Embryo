@@ -14,6 +14,9 @@ mod item_transactions;
 pub(super) mod party_items;
 pub(super) mod party_overview;
 mod link_queries;
+pub(crate) mod material_request;
+#[cfg(test)]
+mod material_request_tests;
 pub(super) mod item_opening;
 #[cfg(test)]
 mod boot_cache_tests;
@@ -35,7 +38,7 @@ pub(super) mod item_stock;
 mod item_stock_tests;
 pub(super) mod journal_entry;
 pub(super) mod journal_actions;
-pub(super) mod exchange_rate_revaluation;
+pub(crate) mod exchange_rate_revaluation;
 pub(crate) mod stock_warehouses;
 mod source_picker;
 pub(super) mod payment_outstanding;
@@ -192,6 +195,11 @@ fn spawn_desk_job<T: Send + 'static>(
     } else {
         crate::runtime::spawn_erp_background(app.as_weak(), job, complete);
     }
+}
+
+pub(in crate::frappe_core) fn before_save_validation_error(doc: &serde_json::Value) -> Option<String> {
+    journal_entry::payment_reference_error(doc)
+        .or_else(|| exchange_rate_revaluation::rounding_loss_error(doc))
 }
 
 #[derive(Debug)]
@@ -2270,6 +2278,8 @@ fn reactive_modal_field<'a>(
     let doc = state.frappe_current_document_payload.as_ref()?;
     let table = &modal.table_fieldname;
     let reactive = stock_entry::handles(doc, table, key) || journal_entry::handles(doc, table, key)
+        || material_request::handles_row(doc, table, key)
+        || exchange_rate_revaluation::handles(doc, table, key)
         || master_fields::handles_child(doc, table, key) || desk_writes::item_uom_cell(doc, table, key)
         || payment_reconciliation::handles_amount(doc, table, key)
         || (doc["doctype"] == "Stock Entry" && table == "items" && matches!(key, "s_warehouse" | "t_warehouse"));
@@ -2781,8 +2791,11 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 }
 
 fn dialog_field_to_slint(spec: &DialogFieldSpec) -> FrappeDialogField {
-    let options: Vec<SharedString> = if spec.fieldtype == "Select" {
-        spec.options.split('\n').map(|option| option.trim().into()).collect()
+    let options: Vec<SharedString> = if matches!(spec.fieldtype.as_str(), "Select" | "Variant Number") {
+        spec.options.split('\n')
+            .filter(|option| spec.fieldtype != "Variant Number" || !option.is_empty())
+            .map(|option| option.trim().into())
+            .collect()
     } else {
         Vec::new()
     };
@@ -2827,6 +2840,7 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_quick_entry_open(ws.quick_entry.open);
     app.set_quick_entry_prompt_title(ws.quick_entry.title.clone().into());
     app.set_quick_entry_prompt_action(ws.quick_entry.primary_action.clone().into());
+    app.set_quick_entry_description(ws.quick_entry.description.clone().into());
     app.set_quick_entry_doctype(ws.quick_entry.doctype.clone().into());
     app.set_quick_entry_error(ws.quick_entry.error_message.clone().into());
     app.set_quick_entry_busy(ws.quick_entry.busy);
@@ -4568,6 +4582,27 @@ pub fn bind_full_desk_callbacks(
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
+    app.on_quick_entry_field_focus_gained({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            if desk_ref.write.state.quick_entry.busy
+                || !item_variants::is_attribute_search(&desk_ref, key.as_str(), "Item Attribute Value")
+            {
+                return;
+            }
+            item_variants::edit(&mut desk_ref, key.as_str(), "");
+            let state_ref = state.borrow();
+            if let Some(client) = state_ref.erp_client.clone() {
+                desk_writes::start_link_search(&app, &mut desk_ref, client, key.as_str(),
+                    key.as_str(), "Item Attribute Value", "", &state_ref, None);
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
     app.on_stock_selector_field_committed({
         let app = app.as_weak();
         let state = state.clone();
@@ -4722,8 +4757,14 @@ pub fn bind_full_desk_callbacks(
             let was_inclusive = state_ref.frappe_current_document_payload.as_ref().is_some_and(|doc| {
                 khitmee_erp::write_path::value_is_truthy(doc["taxes"][modal.row_index].get("included_in_print_rate"))
             });
+            let variant_setting = state_ref.frappe_current_document_payload.as_ref().is_some_and(|doc| {
+                doc["doctype"] == "Item Variant Settings"
+                    && desk_ref.write.state.child_row_modal.table_fieldname == "fields" && key == "field_name"
+            });
+            let mapped_value = variant_setting.then(|| item_variants::variant_settings_option_value(val.as_str()));
+            let value = mapped_value.as_deref().unwrap_or(val.as_str());
             let updated = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
-                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str()));
+                desk_ref.write.edit_child_row_field(doc, key.as_str(), value));
             if updated {
                 state_ref.frappe_form_dirty = true;
             }
@@ -4890,15 +4931,21 @@ pub fn bind_full_desk_callbacks(
                 let index = if duplicate { desk.write.duplicate_child_row_in_modal(doc, meta.as_ref()) }
                     else { desk.write.add_child_row_in_modal(doc, meta.as_ref()) };
                 if let Some(index) = index {
-                    let modal = &mut desk.write.state.child_row_modal;
-                    let table = &modal.table_fieldname;
+                    let table = desk.write.state.child_row_modal.table_fieldname.clone();
+                    material_request::initialize_row(doc, &table, index);
                     if doc["doctype"] == "Stock Entry" && table == "items" {
-                        stock_entry::inherit_tracking_preference(&mut doc[table][index], legacy_tracking);
+                        stock_entry::inherit_tracking_preference(&mut doc[table.as_str()][index], legacy_tracking);
                     }
                     if let Some(meta) = meta.as_ref() {
-                        accounting_dimensions::copy_first_row(desk_loads.form_extras.as_ref(), doc, table, index, meta);
+                        accounting_dimensions::copy_first_row(desk_loads.form_extras.as_ref(), doc, &table, index, meta);
                     }
-                    modal.fields = crate::frappe_write::child_table::extract_child_row_fields(doc, &doc[table][index], meta.as_ref());
+                    desk.write.state.child_row_modal.fields =
+                        crate::frappe_write::child_table::extract_child_row_fields(
+                            doc,
+                            &doc[table.as_str()][index],
+                            meta.as_ref(),
+                            desk.write.state.child_row_modal.perpetual_inventory,
+                        );
                 }
                 desk_writes::refresh_grid(&app, &mut state);
             }
@@ -4920,6 +4967,7 @@ pub fn bind_full_desk_callbacks(
             let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
             if deleted {
+                desk_writes::refresh_revaluation_totals(&mut state_ref, &table);
                 desk_writes::refresh_journal_totals(&mut state_ref, &table);
             }
             if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None)
@@ -5090,6 +5138,14 @@ pub fn bind_full_desk_callbacks(
                         desk.write.state.confirm_dialog.close();
                         sync_write_dialogs_to_ui(&app, &desk);
                         crate::frappe_core::form::show_missing_fields_dialog(&app, &missing);
+                        return;
+                    }
+                    if let Some(message) = before_save_validation_error(document) {
+                        desk.write.state.confirm_dialog.close();
+                        sync_write_dialogs_to_ui(&app, &desk);
+                        app.set_frappe_message_title("Message".into());
+                        app.set_frappe_message_text(message.into());
+                        app.set_frappe_message_open(true);
                         return;
                     }
                 }
@@ -5729,6 +5785,10 @@ mod routes_tests;
 mod tax_charge_tests;
 
 #[cfg(test)]
+#[path = "visual_parity_240_tests.rs"]
+mod visual_parity_240_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -5924,7 +5984,7 @@ mod tests {
     }
 
     #[test]
-    fn grouped_report_bar_tooltips_follow_the_drawn_bars() {
+    fn grouped_report_bar_tooltip_covers_each_x_slot() {
         use super::desktop_test_support::{run_ui, visible_element};
         use slint::{platform::WindowEvent, LogicalPosition, LogicalSize};
         run_ui(|_| {
@@ -5945,16 +6005,51 @@ mod tests {
             let chart = visible_element(&app, "Bar report chart").unwrap();
             let origin = chart.absolute_position();
             let center = origin.x + 60.0 + (chart.size().width - 84.0) / 4.0;
-            for (offset, tip) in [(-32.0, "East · Actual · 8"), (0.0, "East · Budget · 9"), (32.0, "East · Forecast · 10")] {
+            let tip = "East\nActual  8\nBudget  9\nForecast  10";
+            for offset in [-32.0, 0.0, 32.0] {
                 app.window().dispatch_event(WindowEvent::PointerMoved {
                     position: LogicalPosition::new(center + offset, origin.y + 130.0),
                 });
-                assert!(visible_element(&app, tip).is_some(), "missing {tip}");
+                assert!(visible_element(&app, tip).is_some(), "missing {tip:?} at offset {offset}");
             }
             app.window().dispatch_event(WindowEvent::PointerMoved {
-                position: LogicalPosition::new(center - 80.0, origin.y + 130.0),
+                position: LogicalPosition::new(origin.x + 5.0, origin.y + 130.0),
             });
-            assert!(visible_element(&app, "East · Forecast · 10").is_none());
+            assert!(visible_element(&app, tip).is_none());
+        });
+    }
+
+    #[test]
+    fn horizontal_report_bar_tooltip_follows_the_hovered_row_end() {
+        use super::desktop_test_support::{run_ui, visible_element};
+        use slint::{platform::WindowEvent, LogicalPosition, LogicalSize};
+        run_ui(|_| {
+            let app = AppWindow::new().unwrap();
+            app.window().set_size(LogicalSize::new(1440.0, 1000.0));
+            app.set_current_screen(10);
+            let mut report = ReportController::new("USD");
+            report.apply_report_result(khitmee_erp::report::parse_query_report_response(
+                "Receivables", &serde_json::json!({
+                    "result": [["0-30", 8]],
+                    "chart": {"type": "horizontal-bar", "data": {"labels": ["0-30", "31-60"], "datasets": [
+                        {"name": "Outstanding", "values": [8, 3]}
+                    ]}}
+                }),
+            ));
+            app.set_report_chart(report.chart_plot());
+            let chart = visible_element(&app, "Horizontal Bar report chart").unwrap();
+            let origin = chart.absolute_position();
+            let tip = "0-30\nOutstanding  8";
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(origin.x + 20.0, origin.y + 70.0),
+            });
+            let tooltip = visible_element(&app, tip).unwrap_or_else(|| panic!("missing {tip:?}"));
+            assert!(tooltip.absolute_position().y > origin.y + 20.0);
+            assert!(tooltip.absolute_position().x > origin.x + 100.0);
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(origin.x + 20.0, origin.y + 2.0),
+            });
+            assert!(visible_element(&app, tip).is_none());
         });
     }
 

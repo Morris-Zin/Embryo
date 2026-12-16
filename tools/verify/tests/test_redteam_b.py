@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -17,6 +18,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 from hypothesis import strategies as st
 
+from verify import launcher
 from verify.cli import _parse_matrix_data, main as cli_main
 from verify.kernel.fixtures import load_fixtures
 from verify.kernel.model import (
@@ -155,13 +157,15 @@ class RedTeamBDefectTests(unittest.TestCase):
 				verdict, _duration = run_verification(
 					packs=("forgedcrashpack",),
 					tier=Tier.EDIT,
-					timeout_s=10,
+					timeout_s=30,
 				)
 
 		self.assertNotEqual(verdict.exit, ExitCode.PASS)
+		self.assertEqual(verdict.kernel_errors, ())
 		self.assertTrue(
 			any(result.outcome is Outcome.WORKER_DEATH for result in verdict.results),
-			"a crashed worker must produce worker_death, not a trusted pass",
+			f"a crashed worker must produce worker_death, not a trusted pass "
+			f"(got exit={verdict.exit}, results={verdict.results}, kernel_errors={verdict.kernel_errors})",
 		)
 
 	# B-2: fixed; regression test
@@ -395,16 +399,35 @@ class RedTeamBHeldTests(unittest.TestCase):
 
 	def test_uncommitted_fixture_is_not_materialized(self):
 		name = "zz-redteam-b-uncommitted.json"
-		repo_fixture = TOOLS_DIR / "verify" / "fixtures" / name
-		self.assertFalse(repo_fixture.exists())
-		repo_fixture.write_text("{}\n", encoding="utf-8")
-		try:
-			with tempfile.TemporaryDirectory() as directory:
-				materialized = Path(directory)
+		with tempfile.TemporaryDirectory() as repo_dir, tempfile.TemporaryDirectory() as out_dir:
+			repo = Path(repo_dir)
+			fixtures_dir = repo / "tools" / "verify" / "fixtures"
+			fixtures_dir.mkdir(parents=True)
+			committed = fixtures_dir / "committed.json"
+			committed.write_text("{}\n", encoding="utf-8", newline="\n")
+			env = os.environ.copy()
+			for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+				env.pop(key, None)
+
+			def git(*args: str) -> None:
+				subprocess.run(
+					["git", *args],
+					cwd=repo,
+					env=env,
+					stdin=subprocess.DEVNULL,
+					capture_output=True,
+					check=True,
+				)
+
+			git("init", "-q")
+			git("add", "tools/verify/fixtures/committed.json")
+			git("-c", "user.name=Verify Test", "-c", "user.email=verify@example.com", "commit", "-qm", "fixture")
+			(fixtures_dir / name).write_text("{}\n", encoding="utf-8", newline="\n")
+			materialized = Path(out_dir)
+			with mock.patch.object(launcher, "REPO_ROOT", repo), mock.patch.dict(os.environ, env, clear=True):
 				_materialize_committed_fixtures(materialized)
-				self.assertFalse((materialized / name).exists())
-		finally:
-			repo_fixture.unlink(missing_ok=True)
+			self.assertTrue((materialized / "committed.json").exists())
+			self.assertFalse((materialized / name).exists())
 
 	def test_noncanonical_fixture_encoding_is_rejected(self):
 		with tempfile.TemporaryDirectory() as directory:

@@ -73,6 +73,7 @@ class QualifyEntryPointTests(unittest.TestCase):
     def test_early_term_while_materializing_exits_instead_of_continuing(self):
         import glob
         import os
+        import shlex
         import shutil
         import time
 
@@ -84,9 +85,14 @@ class QualifyEntryPointTests(unittest.TestCase):
             root = Path(td)
             stub_bin = root / "bin"
             stub_bin.mkdir()
-            (stub_bin / "python3").write_text("#!/bin/sh\nsleep 1\n", encoding="utf-8", newline="\n")
-            os.chmod(stub_bin / "python3", 0o755)
             (root / "artifacts").mkdir()
+            ready = root / "artifacts" / "materializing"
+            (stub_bin / "python3").write_text(
+                f"#!/bin/sh\n: > {shlex.quote(ready.as_posix())}\nsleep 2\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            os.chmod(stub_bin / "python3", 0o755)
             driver = root / "driver.sh"
             driver.write_text(
                 "set -euo pipefail\n"
@@ -101,9 +107,10 @@ class QualifyEntryPointTests(unittest.TestCase):
             before = set(glob.glob("/tmp/khitmee-seasonal-app-tree.*"))
             env = dict(os.environ, PATH=f"{stub_bin.as_posix()}{os.pathsep}{os.environ.get('PATH', '')}")
             proc = subprocess.Popen([bash, str(driver)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-            deadline = time.monotonic() + 2
-            while time.monotonic() < deadline and not (set(glob.glob("/tmp/khitmee-seasonal-app-tree.*")) - before):
-                time.sleep(0.02)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not ready.exists():
+                time.sleep(0.01)
+            self.assertTrue(ready.exists(), "stub materializer did not signal readiness after trap installation")
             proc.terminate()
             _, stderr = proc.communicate(timeout=5)
             self.assertEqual(proc.returncode, 143, stderr)

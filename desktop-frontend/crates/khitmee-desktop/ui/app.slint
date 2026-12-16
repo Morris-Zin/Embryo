@@ -9,7 +9,7 @@ import "fonts/Inter-700.ttf";
 import { DateText, Design, Theme } from "theme.slint";
 import { BrowserButton, DeskAlertHost, DeskRequestProgress, NavPill, PanelBox, PrintRadio } from "design-system.slint";
 import { DeskNotificationsDropdown } from "notifications.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeFilterField, FrappeGroupByField, FrappeGroupByOption, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardIndicator, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeFilterField, FrappeGroupByField, FrappeGroupByOption, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
 import { FrappeFormView, FrappeFormPanel, PaymentAmountEdit } from "frappe_form.slint";
 import { FrappeNamedField } from "frappe.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceChartCard, WorkspaceRow, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
@@ -222,6 +222,7 @@ export component AppWindow inherits Window {
     in property <[FrappeFormTab]> frappe-form-tabs: [];
     in property <[FrappeDashboardGroup]> frappe-dashboard-groups: [];
     in property <[FrappeDashboardLink]> frappe-dashboard-links: [];
+    in property <[FrappeDashboardIndicator]> frappe-dashboard-indicators: [];
     in property <[FrappeHeatmapCell]> frappe-heatmap-cells: [];
     in property <[FrappeTimelineEntry]> frappe-timeline-entries: [];
     in property <[FrappeHeatmapMonth]> frappe-heatmap-months: [];
@@ -387,6 +388,7 @@ export component AppWindow inherits Window {
     in property <string> quick-entry-doctype: "";
     in property <string> quick-entry-prompt-title: "";
     in property <string> quick-entry-prompt-action: "";
+    in property <string> quick-entry-description: "";
     in property <[FrappeDialogField]> quick-entry-fields: [];
     in property <string> quick-entry-error: "";
     in property <bool> quick-entry-busy: false;
@@ -684,6 +686,7 @@ export component AppWindow inherits Window {
     callback update-items-submit(bool);
     callback update-items-close();
     callback quick-entry-field-edited(string, string);
+    callback quick-entry-field-focus-gained(string);
     callback stock-selector-field-committed(string);
     callback quick-entry-link-search-requested(string, string);
     callback quick-entry-save-clicked();
@@ -1088,6 +1091,7 @@ export component AppWindow inherits Window {
         tabs: root.frappe-form-tabs;
         dashboard-groups: root.frappe-dashboard-groups;
         dashboard-links: root.frappe-dashboard-links;
+        dashboard-indicators: root.frappe-dashboard-indicators;
         heatmap-cells: root.frappe-heatmap-cells;
         timeline-entries: root.frappe-timeline-entries;
         heatmap-months: root.frappe-heatmap-months;
@@ -1614,13 +1618,16 @@ export component AppWindow inherits Window {
         primary-enabled: root.quick-entry-prompt-action != "Create Variants";
         selection-dialog: root.payment-outstanding-action != "" || root.quick-entry-prompt-title != "";
         alternate-items: root.quick-entry-doctype == "Select Alternate Item";
+        difference-entries: root.quick-entry-doctype == "Select Difference Account";
         secondary-label: root.quick-entry-doctype == "Map Raw Materials to Finished Goods" ? "Auto Assign"
             : self.selection-dialog && !self.stock-selector ? "" : "Edit Full Form";
         fields: root.quick-entry-fields;
-        description: root.quick-entry-prompt-title == "Select Attribute Values" ? "Select at least one attribute value." : "";
+        description: root.quick-entry-description != "" ? root.quick-entry-description
+            : root.quick-entry-prompt-title == "Select Attribute Values" ? "Select at least one attribute value." : "";
         error-message: root.quick-entry-error;
         busy: root.quick-entry-busy;
         field-edited(k, v) => { root.quick-entry-field-edited(k, v); }
+        field-focus-gained(k) => { root.quick-entry-field-focus-gained(k); }
         field-committed(k) => { if self.stock-selector { root.stock-selector-field-committed(k); } }
         link-search-requested(k, dt) => { root.quick-entry-link-search-requested(k, dt); }
         save-clicked => { root.quick-entry-save-clicked(); }
@@ -1637,6 +1644,7 @@ export component AppWindow inherits Window {
         fields: root.child-modal-fields;
         read-only: root.child-modal-read-only || (root.frappe-form-busy
             && (root.frappe-document-doctype == "Stock Entry" || root.frappe-document-doctype == "Journal Entry"
+                || root.frappe-document-doctype == "Exchange Rate Revaluation"
                 || (root.frappe-document-doctype == "Item"
                     && !(root.child-modal-table == "uoms" && root.item-uom-lookup-pending))));
         field-edited(k, v) => { root.child-modal-field-edited(k, v); }

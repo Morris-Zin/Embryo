@@ -9,6 +9,14 @@ from khitmee_ops.api.voucher_fastpath import native_status_links_absent, voucher
 
 
 _active_purchase = ContextVar("khitmee_purchase", default=None)
+_CHILD_FIELDS = {
+	("barcodes", "Item Barcode"): {"barcode", "barcode_type", "uom"},
+	("uoms", "UOM Conversion Detail"): {"uom", "conversion_factor"},
+}
+_CHILD_COLUMNS = {
+	"name", "creation", "modified", "modified_by", "owner", "docstatus", "idx",
+	"parent", "parentfield", "parenttype",
+}
 
 
 @dataclass
@@ -19,6 +27,7 @@ class PurchaseReads:
 	item_cache: dict
 	writes: int
 	empty: dict = field(default_factory=dict)
+	children: dict = field(default_factory=dict)
 
 	def still_current(self):
 		return (
@@ -40,6 +49,44 @@ class PurchaseReads:
 			self.empty[key] = isinstance(rows, (list, tuple)) and not rows
 		return self.empty[key]
 
+	def child_rows(self, parent, fieldname, child_doctype):
+		key = fieldname, child_doctype
+		if key not in _CHILD_FIELDS:
+			return [] if self.table_empty(fieldname, child_doctype) else None
+		if key not in self.children:
+			self.children[key] = self._single_children(fieldname, child_doctype)
+		rows = self.children[key].get(parent)
+		if rows is not None:
+			return [frappe._dict(row) for row in rows]
+		return None
+
+	def _single_children(self, fieldname, child_doctype):
+		columns = frappe.db.get_table_columns(child_doctype)
+		expected = _CHILD_COLUMNS | _CHILD_FIELDS[fieldname, child_doctype]
+		if set(columns) != expected:
+			return {}
+		rows = frappe.db.get_values(
+			child_doctype,
+			{"parenttype": "Item", "parentfield": fieldname, "parent": ("in", tuple(self.codes))},
+			columns,
+			limit=len(self.codes) + 1,
+			order_by=None,
+			as_dict=True,
+		)
+		if not isinstance(rows, (list, tuple)) or len(rows) not in (0, len(self.codes)):
+			return {}
+		if not rows:
+			return dict.fromkeys(self.codes, ())
+		grouped = {}
+		for row in rows:
+			if not isinstance(row, dict) or row.keys() != expected:
+				return {}
+			parent = row["parent"]
+			if parent not in self.codes or parent in grouped:
+				return {}
+			grouped[parent] = (row,)
+		return grouped
+
 
 class ItemChildrenMixin:
 	def _load_child_table_from_db(self, fieldname, child_doctype):
@@ -48,13 +95,10 @@ class ItemChildrenMixin:
 		if scope and not self.flags.for_update and self.name in scope.codes:
 			from frappe.model.document import Document
 
-			if (
-				getattr(load, "__func__", None) is Document._load_child_table_from_db
-				and scope.still_current()
-				and scope.table_empty(fieldname, child_doctype)
-				and scope.still_current()
-			):
-				return []
+			if getattr(load, "__func__", None) is Document._load_child_table_from_db and scope.still_current():
+				rows = scope.child_rows(self.name, fieldname, child_doctype)
+				if rows is not None and scope.still_current():
+					return rows
 		return load(fieldname, child_doctype)
 
 
@@ -102,6 +146,25 @@ class PurchaseReadsMixin:
 
 
 class PurchaseReceiptMixin(PurchaseReadsMixin):
+	def set_landed_cost_voucher_amount(self):
+		native = super().set_landed_cost_voucher_amount
+		scope = _active_purchase.get()
+		if not (scope and scope.document is self and self.name and scope.still_current()):
+			return native()
+
+		from erpnext.controllers.stock_controller import StockController
+
+		if getattr(native, "__func__", None) is not StockController.set_landed_cost_voucher_amount:
+			return native()
+		rows = frappe.db.sql(
+			"SELECT 1 FROM `tabLanded Cost Item` WHERE receipt_document = %s AND docstatus = 1 LIMIT 1",
+			(self.name,),
+		)
+		if not isinstance(rows, (list, tuple)) or rows or not scope.still_current():
+			return native()
+		for row in self.items:
+			row.landed_cost_voucher_amount = None
+
 	def update_stock_ledger(self, *args, **kwargs):
 		with _purchase_scope(self):
 			return super().update_stock_ledger(*args, **kwargs)

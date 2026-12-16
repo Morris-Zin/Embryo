@@ -10,6 +10,7 @@ OBSOLETE_INDEXES = (
 
 COMPOSITE_INDEXES = (
 	("tabItem Price", "khitmee_item_price_price_list_item", ("price_list", "item_code")),
+	("tabLanded Cost Item", "khitmee_lci_receipt_status", ("receipt_document", "docstatus")),
 	(
 		"tabSales Invoice",
 		"khitmee_si_co_ds_ret_date",

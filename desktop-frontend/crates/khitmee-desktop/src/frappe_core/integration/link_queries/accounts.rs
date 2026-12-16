@@ -2,6 +2,7 @@ use super::*;
 
 const PAYMENT: &[&str] = &["Payment Entry"];
 const JOURNAL: &[&str] = &["Journal Entry"];
+const REVALUATION: &[&str] = &["Exchange Rate Revaluation"];
 const PARTIES: &[&str] = &["Customer", "Supplier"];
 const SALES_TAX_FORMS: &[&str] = &[
     "Sales Order", "Delivery Note", "Sales Invoice", "Sales Taxes and Charges Template",
@@ -52,6 +53,11 @@ pub(super) const RULES: &[Rule] = &[
         "erpnext.setup.doctype.party_type.party_type.get_party_type", json!({"account":c.row["account"]}),
     )),
     rule(JOURNAL, "accounts", "reference_name", journal_reference),
+    rule(REVALUATION, "accounts", "party_type", |c| {
+        let types: Vec<_> = c.boot["party_account_types"].as_object().into_iter().flat_map(|obj| obj.keys()).collect();
+        filtered(json!({"name":["in",types]}))
+    }),
+    rule(REVALUATION, "accounts", "account", |c| filtered(json!({"company":c.doc["company"]}))),
     rule(PARTIES, "accounts", "account", party_account),
     rule(PARTIES, "accounts", "advance_account", party_account),
     rule(&["Sales Invoice"], "items", "income_account", |c| custom(
@@ -326,6 +332,8 @@ mod tests {
             ("Journal Entry","accounts","reference_name","Sales Invoice",json!({}),json!({"account":"Debtors","party_type":"Customer","party":"Buyer","cost_center":"Main"}),None,json!([["Sales Invoice","docstatus","=",1],["Sales Invoice","outstanding_amount","!=",0],["Sales Invoice","cost_center","in",["","Main"]],["Sales Invoice","debit_to","=","Debtors"],["Sales Invoice","customer","=","Buyer"]])),
             ("Journal Entry","accounts","reference_name","Purchase Order",json!({}),json!({"party_type":"Supplier","party":"Vendor"}),None,json!([["Purchase Order","docstatus","=",1],["Purchase Order","per_billed","<",100],["Purchase Order","supplier","=","Vendor"]])),
             ("Journal Entry","accounts","reference_name","Journal Entry",json!({}),json!({"account":"Debtors","party":"Buyer"}),Some("erpnext.accounts.doctype.journal_entry.journal_entry.get_against_jv"),json!({"account":"Debtors","party":"Buyer"})),
+            ("Exchange Rate Revaluation","accounts","party_type","DocType",json!({}),json!({}),None,json!({"name":["in",["Customer","Shareholder","Supplier"]]})),
+            ("Exchange Rate Revaluation","accounts","account","Account",json!({}),json!({}),None,json!({"company":"Co"})),
             ("Journal Entry","","periodic_entry_difference_account","Account",json!({}),Value::Null,None,json!({"is_group":0,"company":"Co"})),
             ("Journal Entry","","stock_asset_account","Account",json!({}),Value::Null,None,json!({"is_group":0,"company":"Co","account_type":"Stock"})),
             ("Customer","accounts","account","Account",json!({"default_currency":"EUR"}),json!({"company":"Holding"}),None,json!({"account_type":"Receivable","root_type":"Asset","company":"Holding","is_group":0,"account_currency":"EUR"})),
@@ -393,7 +401,7 @@ mod tests {
                 }));
             }
             fixture.desk.borrow_mut().write.open_child_row_modal(
-                &doc, "references", "References", "Payment Entry Reference", 0, Some(&child), false,
+                &doc, "references", "References", "Payment Entry Reference", 0, Some(&child), false, None,
             );
             fixture.app.invoke_child_modal_field_edited("reference_doctype".into(), "Sales Invoice".into());
             fixture.app.invoke_child_modal_link_search_requested("reference_name".into(), "reference_doctype".into());

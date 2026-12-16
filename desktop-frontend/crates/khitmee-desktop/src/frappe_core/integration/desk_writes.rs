@@ -145,6 +145,17 @@ pub(super) fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value
             }
         }
     }
+    if doctype == "Stock Entry" && key == "items" {
+        let transfer_qty_editable = state.desk_loads.form_extras.as_ref()
+            .is_some_and(|extras| extras.stock_entry_transfer_qty_editable);
+        for field in child["fields"].as_array_mut().into_iter().flatten() {
+            match field["fieldname"].as_str() {
+                Some("transfer_qty") => field["read_only"] = serde_json::json!(!transfer_qty_editable),
+                Some("valuation_type") => field["options"] = "\nValuation Rate\nManual".into(),
+                _ => {}
+            }
+        }
+    }
     if doctype == "Stock Entry" && key == "additional_costs" {
         if let Some(currency) = state.frappe_current_document_payload.as_ref()
             .and_then(|doc| super::super::boot::frappe_company_currency(state.frappe_boot.as_ref(), doc))
@@ -230,6 +241,7 @@ pub(super) fn bind_grid(
             if changed && !refresh_tax_rows(&app, &mut state, key.as_str(), None)
                 && !refresh_shipping_after_item_removal(&app, &mut state, &desk.borrow(), key.as_str())
             {
+                refresh_revaluation_totals(&mut state, key.as_str());
                 refresh_journal_totals(&mut state, key.as_str());
                 refresh_grid(&app, &mut state);
             }
@@ -269,6 +281,7 @@ pub(super) fn bind_grid(
             }
             let index = add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
             super::master_fields::initialize_child(doc, key.as_str(), index);
+            material_request::initialize_row(doc, key.as_str(), index);
             if key == "accounts" && doc["doctype"] == "Journal Entry" {
                 journal_entry::initialize_account(doc, index, frappe_boot.as_ref());
             } else if key == "items" && doc["doctype"] == "Stock Entry" {
@@ -339,6 +352,7 @@ pub(super) fn bind_grid(
             for row in rows {
                 let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
                 super::master_fields::initialize_child(&mut draft, key.as_str(), index);
+                material_request::initialize_row(&mut draft, key.as_str(), index);
                 super::accounting_dimensions::copy_first_row(state.desk_loads.form_extras.as_ref(), &mut draft, key.as_str(), index, &child);
                 if key == "items" && draft["doctype"] == "Stock Entry" {
                     stock_warehouses::inherit_row_defaults(&mut draft, index);
@@ -421,6 +435,7 @@ pub(super) fn bind_grid(
                 row,
                 Some(&child),
                 grid_read_only(&app, doc, &table),
+                crate::frappe_core::boot::frappe_perpetual_inventory_enabled(state.frappe_boot.as_ref(), doc),
             );
             sync_write_dialogs_to_ui(&app, &desk);
         }
@@ -520,8 +535,9 @@ fn edit_grid_field(
     ) else { return false };
     let Some(doc) = state.frappe_current_document_payload.as_mut() else { return false };
     let was_inclusive = value_is_truthy(doc[table_key][row].get("included_in_print_rate"));
+    let mapped_value = super::item_variants::variant_settings_value(doc, table_key, field, value);
     if grid_read_only(app, doc, &table) || value_is_truthy(definition.get("read_only"))
-        || !update_child_row_field(doc, table_key, row, field, value,
+        || !update_child_row_field(doc, table_key, row, field, &mapped_value,
             definition["fieldtype"].as_str().unwrap_or_default())
     {
         return false;
@@ -538,7 +554,11 @@ fn edit_grid_field(
         return true;
     }
     let Some(doc) = state.frappe_current_document_payload.as_ref() else { return false; };
-    if stock_entry::handles(doc, table_key, field) {
+    if material_request::handles_row(doc, table_key, field) {
+        edit_material_request_row(app, state, desk, row, field);
+    } else if exchange_rate_revaluation::handles(doc, table_key, field) {
+        edit_revaluation_account(app, state, desk, row, field);
+    } else if stock_entry::handles(doc, table_key, field) {
         edit_stock_entry_row(app, state, desk, table_key, row, field);
     } else if journal_entry::handles(doc, table_key, field) {
         edit_journal_account(app, state, desk, row, field);
@@ -906,6 +926,43 @@ fn transaction_item_doctype(doctype: &str) -> bool {
     )
 }
 
+pub(super) fn edit_material_request_row(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &FullDeskControllers,
+    index: usize,
+    field: &str,
+) {
+    let (Some(client), Some(mut doc)) = (
+        state.erp_client.clone(),
+        state.frappe_current_document_payload.clone(),
+    ) else {
+        return;
+    };
+    let boot = state.frappe_boot.clone().unwrap_or(Value::Null);
+    let field = field.to_owned();
+    let original = doc.clone();
+    spawn_form_operation(app, desk, move || -> Result<_, String> {
+        let warning = material_request::edit_row(&client, &boot, &mut doc, index, &field)?;
+        Ok((doc, warning))
+    }, move |app, state, desk, result| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) {
+            return;
+        }
+        match result {
+            Ok((doc, warning)) => {
+                show_transaction_item_result(app, state, desk, doc, Some((index, Some(index))), None);
+                if let Some(warning) = warning {
+                    app.set_frappe_message_title("Message".into());
+                    app.set_frappe_message_text(warning.into());
+                    app.set_frappe_message_open(true);
+                }
+            }
+            Err(error) => show_alert(error, "red"),
+        }
+    });
+}
+
 pub(super) fn tax_row_trigger_field(field: &str) -> bool {
     matches!(field, "rate" | "tax_amount" | "row_id")
 }
@@ -1078,6 +1135,51 @@ fn edit_stock_entry_row(
             stock_selector::open(app, state, desk, index, false);
         }
     });
+}
+
+fn edit_revaluation_account(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &FullDeskControllers,
+    index: usize,
+    field: &str,
+) {
+    let (Some(client), Some(mut doc)) = (
+        state.erp_client.clone(),
+        state.frappe_current_document_payload.clone()
+            .filter(|doc| doc["doctype"] == "Exchange Rate Revaluation"),
+    ) else { return };
+    let defaults = state.sysdefaults.clone();
+    let boot = state.frappe_boot.clone();
+    let metadata = state.frappe_metadata.get("Exchange Rate Revaluation").cloned();
+    let field = field.to_owned();
+    let original = doc.clone();
+    spawn_form_operation(app, desk, move || -> Result<_, String> {
+        let settings = TransactionSettings {
+            defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
+        };
+        exchange_rate_revaluation::edit_row(&client, &mut doc, index, &field, &settings)?;
+        Ok(doc)
+    }, move |app, state, desk, result| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) {
+            return;
+        }
+        match result {
+            Ok(doc) => show_transaction_item_result(app, state, desk, doc, None, None),
+            Err(error) => exchange_rate_revaluation::show_message(app, &error),
+        }
+    });
+}
+
+pub(super) fn refresh_revaluation_totals(state: &mut PilotState, key: &str) {
+    let Some(doc) = state.frappe_current_document_payload.as_mut()
+        .filter(|doc| key == "accounts" && doc["doctype"] == "Exchange Rate Revaluation")
+    else { return };
+    let settings = TransactionSettings {
+        defaults: &state.sysdefaults, boot: state.frappe_boot.as_ref(),
+        metadata: state.frappe_metadata.get("Exchange Rate Revaluation"),
+    };
+    exchange_rate_revaluation::refresh_total(doc, &settings);
 }
 
 pub(super) fn refresh_journal_totals(state: &mut PilotState, key: &str) {
@@ -1554,12 +1656,16 @@ pub(super) fn choose_child_link(
         .is_some_and(|doc| stock_entry::handles(doc, &modal.table_fieldname, field));
     let journal_account = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| journal_entry::handles(doc, &modal.table_fieldname, field));
+    let revaluation_account = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| exchange_rate_revaluation::handles(doc, &modal.table_fieldname, field));
     let stock_warehouse = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| stock_warehouse_cell(doc, &modal.table_fieldname, field));
     let item_uom = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| item_uom_cell(doc, &modal.table_fieldname, field));
+    let material_item = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| material_request::handles_row(doc, &modal.table_fieldname, field));
     if app.get_frappe_form_busy()
-        && (tax_account || stock_item || journal_account || stock_warehouse
+        && (tax_account || stock_item || journal_account || revaluation_account || stock_warehouse || material_item
             || item_uom && !app.get_item_uom_lookup_pending())
     {
         return;
@@ -1574,31 +1680,35 @@ pub(super) fn choose_child_link(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
-    let modal = &desk.write.state.child_row_modal;
-    if payment_reconciliation::handles_amount(doc, &modal.table_fieldname, field) {
-        payment_reconciliation::edit_amount(app, state, desk, modal.row_index);
+    let modal_table = desk.write.state.child_row_modal.table_fieldname.clone();
+    let modal_index = desk.write.state.child_row_modal.row_index;
+    if payment_reconciliation::handles_amount(doc, &modal_table, field) {
+        payment_reconciliation::edit_amount(app, state, desk, modal_index);
         return;
     }
-    if super::master_fields::child_edited(app, state, desk, &modal.table_fieldname, modal.row_index, field) {
+    if super::master_fields::child_edited(app, state, desk, &modal_table, modal_index, field) {
         return;
     }
-    if stock_item {
-        edit_stock_entry_row(app, state, desk, &modal.table_fieldname, modal.row_index, field);
+    if material_item {
+        edit_material_request_row(app, state, desk, modal_index, field);
+    } else if stock_item {
+        edit_stock_entry_row(app, state, desk, &modal_table, modal_index, field);
     } else if journal_account {
-        edit_journal_account(app, state, desk, modal.row_index, field);
+        edit_journal_account(app, state, desk, modal_index, field);
+    } else if revaluation_account {
+        edit_revaluation_account(app, state, desk, modal_index, field);
     } else if item_uom {
         project_item_uom_field(app, "uom", value);
-        lookup_item_uom_factor(app, state, desk, modal.row_index);
+        lookup_item_uom_factor(app, state, desk, modal_index);
     } else if stock_warehouse {
-        edit_stock_warehouse(app, state, desk, modal.row_index, field);
+        edit_stock_warehouse(app, state, desk, modal_index, field);
     } else if tax_account {
-        let index = modal.row_index;
-        edit_tax_account(app, state, desk, index);
-        refresh_grid_modal(app, state, desk, "taxes", index);
+        edit_tax_account(app, state, desk, modal_index);
+        refresh_grid_modal(app, state, desk, "taxes", modal_index);
     } else if field == "item_code" && !value.is_empty() {
-        process_grid_item(app, state, desk, modal.table_fieldname.clone(), modal.row_index);
-    } else if modal.table_fieldname == "items" && transaction_trigger_field(field) {
-        refresh_transaction_item_edit(app, state, desk, modal.row_index, field.to_owned());
+        process_grid_item(app, state, desk, modal_table, modal_index);
+    } else if modal_table == "items" && transaction_trigger_field(field) {
+        refresh_transaction_item_edit(app, state, desk, modal_index, field.to_owned());
     }
 }
 
@@ -1652,6 +1762,7 @@ pub(super) fn choose_form_link(
             || stock_warehouses::handles(doc, &key)
             || super::stock_manufacturing::handles(doc, &key)
             || journal_entry::handles_header(doc, &key)
+            || material_request::handles_header(doc, &key)
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
@@ -1808,8 +1919,18 @@ fn apply_edited_header(
         journal_entry::edit_header(client, doc, key, settings)?;
         return Ok(None);
     }
+    if material_request::handles_header(doc, key) {
+        material_request::apply_header(doc, key);
+        if key == "set_from_warehouse" {
+            material_request::refresh_from_warehouse_rows(client, boot, doc)?;
+        }
+        if key == "company" {
+            material_request::apply_company(client, doc, settings)?;
+        }
+        return Ok(None);
+    }
     if super::stock_manufacturing::handles(doc, key) {
-        super::stock_manufacturing::edit_header(client, doc, key)?;
+        super::stock_manufacturing::edit_header(client, doc, key, &settings.precision(doc))?;
         return Ok(None);
     }
     if transaction_header && key == "shipping_rule" {
@@ -1917,6 +2038,7 @@ pub(crate) fn edit_transaction_header(
             || stock_warehouses::handles(doc, key)
             || super::stock_manufacturing::handles(doc, key)
             || journal_entry::handles_header(doc, key)
+            || material_request::handles_header(doc, key)
             || transaction_defaults::contact_trigger(doc, key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
     }).cloned() else {
