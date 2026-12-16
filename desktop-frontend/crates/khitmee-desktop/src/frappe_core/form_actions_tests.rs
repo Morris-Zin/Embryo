@@ -2919,3 +2919,63 @@ fn item_child_links_fetch_only_committed_values_and_keep_the_latest_commit() {
         assert_eq!(requests.iter().filter(|request| request.route == ATTRIBUTE).count(), 1);
     });
 }
+
+#[test]
+fn quick_entry_attach_field_stays_editable_outside_stock_selector() {
+    run_ui(|events| {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let fixture = DeskFixture::signed_in(&server.url, Route::Home { workspace: "Home".into() });
+        let app = &fixture.app;
+        app.window().set_size(slint::LogicalSize::new(1024.0, 768.0));
+        {
+            let mut desk = fixture.desk.borrow_mut();
+            let meta = json!({
+                "name": "Asset File",
+                "quick_entry": 1,
+                "fields": [
+                    {"fieldname": "title", "label": "Title", "fieldtype": "Data", "reqd": 1},
+                    {"fieldname": "attachment", "label": "Attachment", "fieldtype": "Attach", "allow_in_quick_entry": 1}
+                ]
+            });
+            assert!(desk.write.try_open_quick_entry("Asset File", &meta));
+            sync_write_dialogs_to_ui(app, &desk);
+        }
+        app.show().unwrap();
+        events.until_with_timers("quick entry attachment editor", || {
+            ElementHandle::find_by_accessible_label(app, "Attachment").any(|element| {
+                element.accessible_role() == Some(AccessibleRole::TextInput)
+                    && element.computed_opacity() > 0.0
+                    && element.size().width > 0.0
+                    && element.size().height > 0.0
+            })
+        });
+        assert!(visible_element(app, "Attach Attachment").is_none());
+        let field_input = ElementHandle::find_by_accessible_label(app, "Attachment")
+            .find(|element| element.accessible_role() == Some(AccessibleRole::TextInput))
+            .expect("attachment text input");
+        let input = field_input
+            .visit_descendants(|element| {
+                if element.type_name().is_some_and(|type_name| type_name == "TextInput") {
+                    std::ops::ControlFlow::Break(element)
+                } else {
+                    std::ops::ControlFlow::Continue(())
+                }
+            })
+            .unwrap_or(field_input);
+        let origin = input.absolute_position();
+        let size = input.size();
+        let position = slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+        let button = slint::platform::PointerEventButton::Left;
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        let path = "/private/files/asset.csv";
+        app.window().dispatch_event(WindowEvent::KeyPressed { text: path.into() });
+        let desk = fixture.desk.borrow();
+        let quick_entry = &desk.write.state.quick_entry;
+        assert_eq!(quick_entry.fields.iter().find(|field| field.key == "attachment").unwrap().value, path);
+        assert_eq!(quick_entry.draft_doc["attachment"], path);
+    });
+}

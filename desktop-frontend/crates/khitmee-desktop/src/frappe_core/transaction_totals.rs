@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::boot::{frappe_company_currency, frappe_fields, frappe_root_meta_ref};
-use khitmee_erp::sysdefaults::SysDefaults;
+use khitmee_erp::sysdefaults::{number_format_precision, SysDefaults};
 use khitmee_erp::write_path::value_is_truthy;
 use serde_json::{json, Map, Value};
 
@@ -185,15 +185,6 @@ fn numeric_precision(value: &Value) -> Option<usize> {
         .as_u64()
         .map(|value| value as usize)
         .or_else(|| value.as_str()?.trim().parse().ok())
-}
-
-fn number_format_precision(format: &str) -> usize {
-    let separator = match format {
-        "#.###" | "#,###" => return 0,
-        "#.###,##" | "# ###,##" => ',',
-        _ => '.',
-    };
-    format.split(separator).nth(1).map_or(0, str::len)
 }
 
 fn field_precision(field: &str, row: &Value, defaults: &TransactionPrecision<'_>) -> usize {

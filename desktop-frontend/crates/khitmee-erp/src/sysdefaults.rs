@@ -31,6 +31,18 @@ impl Default for SysDefaults {
     }
 }
 
+pub fn number_format_precision(number_format: &str) -> usize {
+    let format = number_format.trim();
+    if matches!(format, "#.###" | "#,###") {
+        return 0;
+    }
+    let decimal_separator = match format {
+        "#.###,##" | "# ###,##" => ",",
+        _ => ".",
+    };
+    format.split(decimal_separator).nth(1).map_or(0, str::len)
+}
+
 pub fn format_number_with_format(value: f64, precision: usize, number_format: &str) -> String {
     if !value.is_finite() {
         return value.to_string();
@@ -44,10 +56,15 @@ pub fn format_number_with_format(value: f64, precision: usize, number_format: &s
         .map(|(integer, fraction)| (integer, Some(fraction)))
         .unwrap_or((unsigned, None));
     let (group_separator, decimal_separator, indian_grouping) = match number_format.trim() {
-        "#.###,##" => ('.', ',', false),
-        "#,##,###.##" => (',', '.', true),
-        "# ###.##" => (' ', '.', false),
-        _ => (',', '.', false),
+        "#.###,##" => (".", ",", false),
+        "# ###.##" => (" ", ".", false),
+        "# ###,##" => (" ", ",", false),
+        "#'###.##" => ("'", ".", false),
+        "#, ###.##" => (", ", ".", false),
+        "#,##,###.##" => (",", ".", true),
+        "#.###" => (".", "", false),
+        "#,###" => (",", "", false),
+        _ => (",", ".", false),
     };
     let grouped = group_digits(integer, group_separator, indian_grouping);
     let mut output = String::new();
@@ -55,8 +72,10 @@ pub fn format_number_with_format(value: f64, precision: usize, number_format: &s
         output.push('-');
     }
     output.push_str(&grouped);
-    if let Some(fraction) = fraction.filter(|fraction| !fraction.is_empty()) {
-        output.push(decimal_separator);
+    if let Some(fraction) = fraction.filter(|fraction| {
+        !fraction.is_empty() && !decimal_separator.is_empty()
+    }) {
+        output.push_str(decimal_separator);
         output.push_str(fraction);
     }
     output
@@ -111,7 +130,7 @@ fn trim_compact_mantissa(value: f64, suffix: &str) -> String {
     format!("{mantissa}{suffix}")
 }
 
-fn group_digits(digits: &str, separator: char, indian: bool) -> String {
+fn group_digits(digits: &str, separator: &str, indian: bool) -> String {
     let len = digits.len();
     if len <= 3 {
         return digits.to_owned();
@@ -127,8 +146,8 @@ fn group_digits(digits: &str, separator: char, indian: bool) -> String {
             end = start;
         }
         groups.reverse();
-        let mut output = groups.join(&separator.to_string());
-        output.push(separator);
+        let mut output = groups.join(separator);
+        output.push_str(separator);
         output.push_str(last);
         output
     } else {
@@ -139,7 +158,7 @@ fn group_digits(digits: &str, separator: char, indian: bool) -> String {
         let mut output = digits[..first].to_owned();
         let mut index = first;
         while index < len {
-            output.push(separator);
+            output.push_str(separator);
             output.push_str(&digits[index..index + 3]);
             index += 3;
         }
@@ -335,6 +354,20 @@ mod tests {
         assert_eq!(defaults.default_currency, "MMK");
         assert_eq!(defaults.currency_symbol, "MMK");
         assert!(!defaults.currency_symbol_on_right);
+    }
+
+    #[test]
+    fn number_format_covers_frappe_styles_and_inferred_precision() {
+        assert_eq!(format_number_with_format(1_234_567.5, 2, "#,###.##"), "1,234,567.50");
+        assert_eq!(format_number_with_format(1_234_567.5, 2, "#.###,##"), "1.234.567,50");
+        assert_eq!(format_number_with_format(1_234_567.5, 2, "# ###.##"), "1 234 567.50");
+        assert_eq!(format_number_with_format(1_234_567.5, 2, "# ###,##"), "1 234 567,50");
+        assert_eq!(format_number_with_format(1_234_567.5, 2, "#'###.##"), "1'234'567.50");
+        assert_eq!(format_number_with_format(1_234_567.5, 2, "#, ###.##"), "1, 234, 567.50");
+        assert_eq!(format_number_with_format(12_345_678.0, 0, "#,##,###.##"), "1,23,45,678");
+        assert_eq!(format_number_with_format(1_234.56, 2, "#,###"), "1,234");
+        assert_eq!(number_format_precision("#,###.###"), 3);
+        assert_eq!(number_format_precision("#,###"), 0);
     }
 
     #[test]

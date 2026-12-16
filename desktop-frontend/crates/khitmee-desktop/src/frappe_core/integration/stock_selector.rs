@@ -239,7 +239,7 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControlle
                 prompt.fields.push(field("import_using_csv_file", "Import Using CSV file", "Check", "", &Value::Null));
                 prompt.update_field("import_using_csv_file", if has_serial { "0" } else { "1" });
                 prompt.fields.push(field("download_csv", "Download CSV Template", "Button", "", &Value::Null));
-                prompt.fields.push(field("attach_serial_batch_csv", "Attach CSV File", "Button", "", &Value::Null));
+                prompt.fields.push(field("attach_serial_batch_csv", "Attach CSV File", "Attach", "", &Value::Null));
             }
             prompt.error_message = error;
             if clear.is_some() {
@@ -429,6 +429,7 @@ fn scan(client: &ErpClient, selection: &Selection, entries: &mut Vec<Value>, ser
 
 enum ActionResult {
     Entries(Vec<Value>),
+    Imported(Vec<Value>, String),
     Downloaded(std::path::PathBuf),
     Unchanged,
 }
@@ -474,8 +475,16 @@ pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
     if matches!(key, "scan_serial_no" | "scan_batch_no") {
         prompt.update_field("enter_manually", "0");
     }
+    let mut picked_file = None;
+    if key == "attach_serial_batch_csv" && !truthy(&prompt.draft_doc[key]) {
+        let Some(path) = pick_csv_file() else { return; };
+        picked_file = Some(path);
+    }
     let mut entries = entries(prompt);
-    let data = prompt.draft_doc.clone();
+    let mut data = prompt.draft_doc.clone();
+    if let Some(path) = picked_file {
+        data[key] = json!(path.to_string_lossy().as_ref());
+    }
     let key = key.to_owned();
     let action = key.clone();
     if spawn_form_operation(app, desk, move || -> Result<ActionResult, String> {
@@ -494,17 +503,18 @@ pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
             }
             "attach_serial_batch_csv" => {
                 let path = data["attach_serial_batch_csv"].as_str().filter(|path| !path.is_empty())
-                    .map(std::path::PathBuf::from).or_else(pick_csv_file);
+                    .map(std::path::PathBuf::from);
                 let Some(path) = path else { return Ok(ActionResult::Unchanged); };
                 let upload = client.upload_file_path("", "", &path, true, None)
                     .map_err(|error| friendly_message(error.as_ref()))?;
-                let result = client.post_method(UPLOAD, &json!({"item_code": selection.row["item_code"], "file_path": upload.file_url}))
+                let file_url = upload.file_url;
+                let result = client.post_method(UPLOAD, &json!({"item_code": selection.row["item_code"], "file_path": file_url.clone()}))
                     .map_err(|error| friendly_message(error.as_ref()))?;
                 if let Some(imported) = ["serial_nos", "batch_nos"].into_iter()
                     .filter_map(|key| result[key].as_array()).find(|rows| !rows.is_empty()) {
                     entries.extend(normalized_rows(imported.iter().cloned()));
                 }
-                Ok(ActionResult::Entries(entries))
+                Ok(ActionResult::Imported(entries, file_url))
             }
             _ if truthy(&data[&action]) => {
                 let serial = (action == "scan_serial_no").then_some(&data[&action]);
@@ -522,6 +532,11 @@ pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
             Ok(ActionResult::Entries(entries)) => {
                 set_entries(prompt, entries);
                 if matches!(key.as_str(), "scan_serial_no" | "scan_batch_no") { prompt.update_field(&key, ""); }
+                prompt.error_message.clear();
+            }
+            Ok(ActionResult::Imported(entries, file_url)) => {
+                set_entries(prompt, entries);
+                prompt.update_field("attach_serial_batch_csv", &file_url);
                 prompt.error_message.clear();
             }
             Ok(ActionResult::Downloaded(path)) => show_alert(format!("Downloaded {}", path.display()), "green"),
@@ -1240,6 +1255,10 @@ mod tests {
     #[test]
     fn stock_selector_downloads_csv_and_appends_uploaded_batches_to_reconciliation() {
         run_ui(|events| {
+            let profile = tempfile::tempdir().unwrap();
+            let downloads = profile.path().join("Downloads");
+            std::fs::create_dir_all(&downloads).unwrap();
+            std::env::set_var("USERPROFILE", profile.path());
             let server = DeskServer::new(|request| {
                 if request.route.starts_with(&format!("GET /api/method/{DOWNLOAD}?")) {
                     return DeskReply::download("Batch No,Quantity\r\n");
@@ -1259,6 +1278,16 @@ mod tests {
             let fixture = fixture(&server, "Stock Reconciliation", "Stock Reconciliation Item", button,
                 json!({"warehouse":"Stores","qty":6}));
             open_dialog(&fixture, &events, button);
+            {
+                let desk = fixture.desk.borrow();
+                let attach = desk.write.state.quick_entry.fields.iter()
+                    .find(|field| field.key == "attach_serial_batch_csv").unwrap();
+                assert_eq!((attach.fieldtype.as_str(), attach.label.as_str()), ("Attach", "Attach CSV File"));
+            }
+            let template_path = downloads.join("serial_and_batch_bundle.csv");
+            fixture.app.invoke_stock_selector_field_committed("download_csv".into());
+            events.until("CSV template downloaded", || template_path.exists());
+            assert_eq!(std::fs::read(&template_path).unwrap(), b"Batch No,Quantity\r\n");
             fixture.app.invoke_quick_entry_save_clicked();
             assert_eq!(fixture.app.get_quick_entry_error(), "Please add atleast one Serial No / Batch No");
             for _ in 0..2 {
@@ -1276,6 +1305,9 @@ mod tests {
             edit(&fixture, "attach_serial_batch_csv", path.to_str().unwrap());
             events.until("CSV imported", || !fixture.app.get_quick_entry_busy());
             assert_eq!(requests(&server, UPLOAD), [json!({"item_code":"PART","file_path":"/private/files/batch.csv"})]);
+            assert_eq!(fixture.desk.borrow().write.state.quick_entry.draft_doc["attach_serial_batch_csv"], "/private/files/batch.csv");
+            fixture.app.invoke_quick_entry_field_edited("attach_serial_batch_csv".into(), "".into());
+            assert_eq!(fixture.desk.borrow().write.state.quick_entry.draft_doc["attach_serial_batch_csv"], "");
             edit(&fixture, "warehouse", "");
             fixture.app.invoke_quick_entry_save_clicked();
             assert_eq!(fixture.app.get_quick_entry_error(), "Please select a Warehouse");

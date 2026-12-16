@@ -1,5 +1,5 @@
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
-use khitmee_erp::sysdefaults::{format_compact_number, format_number_with_format, SysDefaults};
+use khitmee_erp::sysdefaults::{format_compact_number, format_number_with_format, number_format_precision, SysDefaults};
 use std::sync::RwLock;
 
 static SITE_SYSDEFAULTS: RwLock<Option<SysDefaults>> = RwLock::new(None);
@@ -75,11 +75,50 @@ pub fn format_currency(value: f64, currency: Option<&str>, defaults: &SysDefault
     } else {
         value
     };
-    let formatted = format_number_with_format(value, defaults.currency_precision, number_format);
-    if uses_default_currency && defaults.currency_symbol_on_right {
-        format!("{formatted} {symbol}")
+    format_currency_display(value, CurrencyDisplay {
+        number_format,
+        precision: defaults.currency_precision,
+        symbol,
+        symbol_on_right: uses_default_currency && defaults.currency_symbol_on_right,
+        hide_symbol: false,
+    })
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CurrencyDisplay<'a> {
+    pub(crate) number_format: &'a str,
+    pub(crate) precision: usize,
+    pub(crate) symbol: &'a str,
+    pub(crate) symbol_on_right: bool,
+    pub(crate) hide_symbol: bool,
+}
+
+pub(crate) fn currency_display_precision(
+    number_format: &str,
+    explicit_precision: Option<usize>,
+    decimal_places: usize,
+    fraction_units: Option<usize>,
+) -> usize {
+    let mut precision = explicit_precision.unwrap_or_else(|| number_format_precision(number_format));
+    if precision > 2 && (decimal_places < 3 || decimal_places < precision) {
+        let units = fraction_units.filter(|units| *units > 0).unwrap_or(100);
+        let unit_digits = units.to_string().len();
+        if decimal_places < unit_digits {
+            precision = unit_digits - 1;
+        }
+    }
+    precision
+}
+
+pub(crate) fn format_currency_display(value: f64, display: CurrencyDisplay<'_>) -> String {
+    let formatted = format_number_with_format(value, display.precision, display.number_format);
+    if display.hide_symbol || display.symbol.is_empty() {
+        return formatted;
+    }
+    if display.symbol_on_right {
+        format!("{formatted} {}", display.symbol)
     } else {
-        format!("{symbol} {formatted}")
+        format!("{} {formatted}", display.symbol)
     }
 }
 
@@ -203,6 +242,30 @@ mod tests {
         let mut site = SysDefaults::default();
         site.currency_symbol_on_right = true;
         assert_eq!(format_currency(1_250.5, None, &site), "1,250.50 MMK");
+    }
+
+    #[test]
+    fn currency_display_hides_or_places_symbol() {
+        let display = CurrencyDisplay {
+            number_format: "#,###.##",
+            precision: 2,
+            symbol: "$",
+            symbol_on_right: true,
+            hide_symbol: false,
+        };
+        assert_eq!(format_currency_display(12.5, display), "12.50 $");
+        assert_eq!(
+            format_currency_display(12.5, CurrencyDisplay { hide_symbol: true, ..display }),
+            "12.50"
+        );
+    }
+
+    #[test]
+    fn currency_display_precision_uses_fraction_units_for_short_values() {
+        assert_eq!(currency_display_precision("#,###.###", None, 0, None), 2);
+        assert_eq!(currency_display_precision("#,###.###", None, 3, Some(100)), 3);
+        assert_eq!(currency_display_precision("#,###.###", Some(4), 2, Some(1000)), 3);
+        assert_eq!(currency_display_precision("#.###,##", None, 0, Some(100)), 2);
     }
 
     #[test]
