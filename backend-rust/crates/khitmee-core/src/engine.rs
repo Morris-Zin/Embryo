@@ -1,5 +1,5 @@
 //! `DirectLedgerEngine`: Atomic single-transaction MariaDB implementation of `LedgerEngine`
-//! (Phase 4: Speed of Light — 4 pipelined `raw_sql` RTTs, clustered 7+3 PKs, zero `PREPARE`/`CLOSE`).
+//! (Phase 4: Speed of Light — 4 pipelined `raw_sql` RTTs, clustered 8+2 PKs, zero `PREPARE`/`CLOSE`).
 //!
 //! Executes Set A `submit_sale` and `submit_transfer` in 4 multi-statement `raw_sql` roundtrips
 //! (+ `BEGIN`/`COMMIT`) inside ONE `REPEATABLE READ` transaction (vs 5,024–6,147 SQL statements in
@@ -35,8 +35,9 @@ use crate::{
         append_reserve_idempotency, append_sales_invoice_insert, append_sales_invoice_items_batch,
         append_sales_invoice_payment, append_sle_batch, append_stock_entry_details_batch,
         append_stock_entry_insert, capture_site_now_pool, format_series_name,
-        generate_clustered_hashes, generate_frappe_hash, is_duplicate_entry,
-        is_retryable_lock_error, raw_execute_conn, raw_execute_tx, raw_fetch_all_pool,
+        generate_clustered_hashes, generate_frappe_hash, generated_name_primary_duplicate_value,
+        is_duplicate_entry, is_generated_name_primary_duplicate, is_retryable_lock_error,
+        raw_execute_conn, raw_execute_tx, raw_fetch_all_pool,
         raw_fetch_all_tx, resolve_captured_posting_datetime,
     },
     sql_literal::{push_sql_date, push_sql_pair_list, push_sql_str, push_sql_str_list},
@@ -69,9 +70,23 @@ use serde_json::{Value, json};
 use sqlx::{Connection, MySql, MySqlPool, QueryBuilder, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::future::Future;
 use std::time::Duration;
 
 const MAX_DEADLOCK_RETRIES: u32 = 3;
+const MAX_GENERATED_NAME_RETRIES: u32 = 2;
+const SALE_GENERATED_ROW_TABLES: &[&str] = &[
+    TAB_SALES_INVOICE_ITEM,
+    TAB_SALES_INVOICE_PAYMENT,
+    TAB_STOCK_LEDGER_ENTRY,
+    TAB_GL_ENTRY,
+    TAB_PAYMENT_LEDGER_ENTRY,
+];
+const TRANSFER_GENERATED_ROW_TABLES: &[&str] = &[
+    TAB_STOCK_ENTRY_DETAIL,
+    TAB_STOCK_LEDGER_ENTRY,
+    TAB_GL_ENTRY,
+];
 
 #[derive(Clone)]
 pub struct DirectLedgerEngine {
@@ -92,6 +107,29 @@ impl DirectLedgerEngine {
     pub fn with_fastpath_bin_first(mut self, fastpath_bin_first: bool) -> Self {
         self.fastpath_bin_first = fastpath_bin_first;
         self
+    }
+
+    async fn confirm_generated_name_duplicate(
+        &self,
+        err: &sqlx::Error,
+        tables: &[&str],
+    ) -> Result<bool, EngineError> {
+        let Some(name) = generated_name_primary_duplicate_value(err) else {
+            return Ok(false);
+        };
+        let mut sql = String::with_capacity(tables.len() * 128);
+        for (idx, table) in tables.iter().enumerate() {
+            if idx > 0 {
+                sql.push_str("\nUNION ALL ");
+            }
+            sql.push_str("SELECT 1 AS `found` FROM `");
+            sql.push_str(table);
+            sql.push_str("` WHERE `name` = ");
+            push_sql_str(&mut sql, name);
+        }
+        sql.push_str("\nLIMIT 1");
+        let rows = raw_fetch_all_pool(&self.pool, &sql).await?;
+        Ok(!rows.is_empty())
     }
 }
 
@@ -254,23 +292,26 @@ impl DirectLedgerEngine {
         // Phase 4: Zero pre-tx roundtrips on normal new vouchers!
         // `tabKhitmee Sale Posting Request` existence is checked inside RTT #1 (0 extra RTTs),
         // and idempotency replay is triggered automatically on `1062 Duplicate entry` from RTT #1.
-        for attempt in 0..=MAX_DEADLOCK_RETRIES {
-            match self
-                .execute_sale_once(auth, req, &key, &fingerprint, &legacy_fp, rollback_for_parity)
-                .await
-            {
-                Ok(outcome) => return Ok(outcome),
-                Err(EngineError::Db(err))
-                    if attempt < MAX_DEADLOCK_RETRIES && is_retryable_lock_error(&err) =>
-                {
-                    sleep_deadlock_backoff(attempt).await;
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        Err(EngineError::Deadlock(
-            "Exceeded deadlock retries on submit_sale".to_string(),
-        ))
+        execute_with_transaction_retries(
+            || {
+                self.execute_sale_once(
+                    auth,
+                    req,
+                    &key,
+                    &fingerprint,
+                    &legacy_fp,
+                    rollback_for_parity,
+                )
+            },
+            |err| async move {
+                let confirmed = self
+                    .confirm_generated_name_duplicate(&err, SALE_GENERATED_ROW_TABLES)
+                    .await
+                    .unwrap_or(false);
+                (confirmed, err)
+            },
+        )
+        .await
     }
 
     async fn handle_sale_duplicate(
@@ -595,7 +636,6 @@ impl DirectLedgerEngine {
         // Compute SLE valuation sequentially per line in `idx` order
         let mut sle_outputs = Vec::with_capacity(validated_lines.len());
         let mut gl_lines = Vec::with_capacity(validated_lines.len());
-        // Phase 4: Clustered 7+3 PK hashes (`z` + 6 random + 3 seq) for 11x-15x faster InnoDB inserts!
         let sii_names = generate_clustered_hashes(validated_lines.len());
         let sle_names = generate_clustered_hashes(validated_lines.len());
 
@@ -833,7 +873,10 @@ impl DirectLedgerEngine {
         append_bind_idempotency(&mut write_batch, key, "Sales Invoice", &invoice_name);
 
         // RTT #4: Execute ALL 9 writes in ONE single MariaDB roundtrip!
-        raw_execute_tx(&mut tx, &write_batch).await?;
+        if let Err(err) = raw_execute_tx(&mut tx, &write_batch).await {
+            tx.rollback().await?;
+            return Err(EngineError::Db(err));
+        }
 
         // Build exact HTTP response envelope
         let response = build_sale_response(
@@ -917,23 +960,19 @@ impl DirectLedgerEngine {
         );
 
         // Phase 4: Zero pre-tx roundtrips on normal new vouchers! Replay triggers on RTT #1 `1062`.
-        for attempt in 0..=MAX_DEADLOCK_RETRIES {
-            match self
-                .execute_transfer_once(auth, req, &key, &fingerprint, rollback_for_parity)
-                .await
-            {
-                Ok(outcome) => return Ok(outcome),
-                Err(EngineError::Db(err))
-                    if attempt < MAX_DEADLOCK_RETRIES && is_retryable_lock_error(&err) =>
-                {
-                    sleep_deadlock_backoff(attempt).await;
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        Err(EngineError::Deadlock(
-            "Exceeded deadlock retries on submit_transfer".to_string(),
-        ))
+        execute_with_transaction_retries(
+            || {
+                self.execute_transfer_once(auth, req, &key, &fingerprint, rollback_for_parity)
+            },
+            |err| async move {
+                let confirmed = self
+                    .confirm_generated_name_duplicate(&err, TRANSFER_GENERATED_ROW_TABLES)
+                    .await
+                    .unwrap_or(false);
+                (confirmed, err)
+            },
+        )
+        .await
     }
 
     async fn handle_transfer_duplicate(
@@ -1188,7 +1227,6 @@ impl DirectLedgerEngine {
         )
         .expect("validated dst account");
 
-        // Phase 4: Clustered 7+3 PK hashes for SED & SLE!
         let sed_names = generate_clustered_hashes(validated_lines.len());
         let sle_names = generate_clustered_hashes(validated_lines.len() * 2);
         let mut sed_data = Vec::with_capacity(validated_lines.len());
@@ -1387,7 +1425,10 @@ impl DirectLedgerEngine {
         append_bind_idempotency(&mut write_batch, key, "Stock Entry", &stock_entry_name);
 
         // RTT #4: Execute ALL 7 writes in ONE single MariaDB roundtrip!
-        raw_execute_tx(&mut tx, &write_batch).await?;
+        if let Err(err) = raw_execute_tx(&mut tx, &write_batch).await {
+            tx.rollback().await?;
+            return Err(EngineError::Db(err));
+        }
 
         let response = build_transfer_response(
             &stock_entry_name,
@@ -3973,6 +4014,43 @@ fn sale_posting_failure_json(code: Option<&str>) -> Value {
     json!({ "code": resolved, "message": message })
 }
 
+async fn execute_with_transaction_retries<T, F, Fut, C, CFut>(
+    mut operation: F,
+    mut confirm_generated_duplicate: C,
+) -> Result<T, EngineError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, EngineError>>,
+    C: FnMut(sqlx::Error) -> CFut,
+    CFut: Future<Output = (bool, sqlx::Error)>,
+{
+    let mut deadlock_retries = 0;
+    let mut generated_name_retries = 0;
+    loop {
+        match operation().await {
+            Ok(outcome) => return Ok(outcome),
+            Err(EngineError::Db(err))
+                if deadlock_retries < MAX_DEADLOCK_RETRIES && is_retryable_lock_error(&err) =>
+            {
+                let backoff_attempt = deadlock_retries;
+                deadlock_retries += 1;
+                sleep_deadlock_backoff(backoff_attempt).await;
+            }
+            Err(EngineError::Db(err))
+                if generated_name_retries < MAX_GENERATED_NAME_RETRIES
+                    && is_generated_name_primary_duplicate(&err) =>
+            {
+                let (confirmed, err) = confirm_generated_duplicate(err).await;
+                if !confirmed {
+                    return Err(EngineError::Db(err));
+                }
+                generated_name_retries += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
 async fn sleep_deadlock_backoff(attempt: u32) {
     let base_ms: u64 = (20_u64 << attempt).min(160);
     let max_ms: u64 = (base_ms * 2).min(250);
@@ -3983,6 +4061,57 @@ async fn sleep_deadlock_backoff(attempt: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sql_batch::generate_clustered_hashes_with_source;
+    use sqlx::error::{DatabaseError, ErrorKind};
+    use std::borrow::Cow;
+    use std::collections::BTreeSet;
+    use std::error::Error as StdError;
+    use std::fmt::{Display, Formatter};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug)]
+    struct FakeDatabaseError {
+        message: String,
+    }
+
+    impl Display for FakeDatabaseError {
+        fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.message)
+        }
+    }
+
+    impl StdError for FakeDatabaseError {}
+
+    impl DatabaseError for FakeDatabaseError {
+        fn message(&self) -> &str {
+            &self.message
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed("23000"))
+        }
+
+        fn as_error(&self) -> &(dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn StdError + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> ErrorKind {
+            ErrorKind::UniqueViolation
+        }
+    }
+
+    fn fake_duplicate(message: String) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(FakeDatabaseError { message }))
+    }
 
     fn transfer_line(idx: i32, qty: &str, uom: &str) -> StockEntryDetailInsert {
         let qty = Decimal::from_str_exact(qty).unwrap();
@@ -4026,6 +4155,151 @@ mod tests {
         assert_eq!(response.total_qty, 0.1_f64 + 0.2_f64);
         assert_eq!(response.total_qty.to_string(), "0.30000000000000004");
         assert_eq!(response.receipt_payload["total"], serde_json::json!(0.1_f64 + 0.2_f64));
+    }
+
+    #[tokio::test]
+    async fn generated_name_collision_retry_injects_new_prefix_and_commits_once() {
+        let existing_prefixes = Arc::new(BTreeSet::from(["zabcdefg"]));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let rollbacks = Arc::new(AtomicUsize::new(0));
+        let commits = Arc::new(AtomicUsize::new(0));
+        let invoices = Arc::new(AtomicUsize::new(0));
+        let idempotency_rows = Arc::new(AtomicUsize::new(0));
+        let confirmations = Arc::new(AtomicUsize::new(0));
+
+        let operation_existing = Arc::clone(&existing_prefixes);
+        let operation_attempts = Arc::clone(&attempts);
+        let operation_rollbacks = Arc::clone(&rollbacks);
+        let operation_commits = Arc::clone(&commits);
+        let operation_invoices = Arc::clone(&invoices);
+        let operation_idempotency_rows = Arc::clone(&idempotency_rows);
+        let confirm_attempts = Arc::clone(&confirmations);
+        let result = execute_with_transaction_retries(
+            move || {
+                let attempt = operation_attempts.fetch_add(1, Ordering::SeqCst);
+                let start_digit = if attempt == 0 { 10usize } else { 17usize };
+                let mut digit = start_digit;
+                let names = generate_clustered_hashes_with_source(2, || {
+                    let out = digit;
+                    digit += 1;
+                    out
+                });
+                let existing = Arc::clone(&operation_existing);
+                let rollbacks = Arc::clone(&operation_rollbacks);
+                let commits = Arc::clone(&operation_commits);
+                let invoices = Arc::clone(&operation_invoices);
+                let idempotency_rows = Arc::clone(&operation_idempotency_rows);
+                async move {
+                    let first = names[0].clone();
+                    if existing.contains(&first[..8]) {
+                        rollbacks.fetch_add(1, Ordering::SeqCst);
+                        Err(EngineError::Db(fake_duplicate(format!(
+                            "Duplicate entry '{first}' for key 'PRIMARY'"
+                        ))))
+                    } else {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                        invoices.fetch_add(1, Ordering::SeqCst);
+                        idempotency_rows.fetch_add(1, Ordering::SeqCst);
+                        Ok(names)
+                    }
+                }
+            },
+            move |err| {
+                let confirmations = Arc::clone(&confirm_attempts);
+                async move {
+                    confirmations.fetch_add(1, Ordering::SeqCst);
+                    (true, err)
+                }
+            },
+        )
+        .await
+        .expect("second generated prefix should commit");
+
+        assert_eq!(&result[0][..8], "zhijklmn");
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(rollbacks.load(Ordering::SeqCst), 1);
+        assert_eq!(commits.load(Ordering::SeqCst), 1);
+        assert_eq!(invoices.load(Ordering::SeqCst), 1);
+        assert_eq!(idempotency_rows.load(Ordering::SeqCst), 1);
+        assert_eq!(confirmations.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn generated_name_collision_retry_is_bounded() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let rollbacks = Arc::new(AtomicUsize::new(0));
+        let confirmations = Arc::new(AtomicUsize::new(0));
+        let operation_attempts = Arc::clone(&attempts);
+        let operation_rollbacks = Arc::clone(&rollbacks);
+        let confirm_attempts = Arc::clone(&confirmations);
+        let result: Result<Vec<String>, EngineError> = execute_with_transaction_retries(
+            move || {
+                operation_attempts.fetch_add(1, Ordering::SeqCst);
+                let rollbacks = Arc::clone(&operation_rollbacks);
+                async move {
+                    rollbacks.fetch_add(1, Ordering::SeqCst);
+                    Err(EngineError::Db(fake_duplicate(
+                        "Duplicate entry 'zabcdefg00' for key 'PRIMARY'".to_string(),
+                    )))
+                }
+            },
+            move |err| {
+                let confirmations = Arc::clone(&confirm_attempts);
+                async move {
+                    confirmations.fetch_add(1, Ordering::SeqCst);
+                    (true, err)
+                }
+            },
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1 + MAX_GENERATED_NAME_RETRIES as usize);
+        assert_eq!(rollbacks.load(Ordering::SeqCst), 3);
+        assert_eq!(confirmations.load(Ordering::SeqCst), MAX_GENERATED_NAME_RETRIES as usize);
+    }
+
+    #[tokio::test]
+    async fn series_and_unconfirmed_duplicates_are_not_retried() {
+        for message in [
+            "Duplicate entry 'ACC-SINV-2026-00001' for key 'PRIMARY'".to_string(),
+            "Duplicate entry 'sale:abc:cashier@example.com' for key 'idempotency_key'".to_string(),
+        ] {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let operation_attempts = Arc::clone(&attempts);
+            let result: Result<(), EngineError> = execute_with_transaction_retries(
+                move || {
+                    let attempts = Arc::clone(&operation_attempts);
+                    let message = message.clone();
+                    async move {
+                        attempts.fetch_add(1, Ordering::SeqCst);
+                        Err(EngineError::Db(fake_duplicate(message)))
+                    }
+                },
+                |err| async move { (true, err) },
+            )
+            .await;
+            assert!(result.is_err());
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        }
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let operation_attempts = Arc::clone(&attempts);
+        let result: Result<(), EngineError> = execute_with_transaction_retries(
+            move || {
+                let attempts = Arc::clone(&operation_attempts);
+                async move {
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                    Err(EngineError::Db(fake_duplicate(
+                        "Duplicate entry 'zabcdefg00' for key 'PRIMARY'".to_string(),
+                    )))
+                }
+            },
+            |err| async move { (false, err) },
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 
     #[test]
