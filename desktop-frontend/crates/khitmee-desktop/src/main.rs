@@ -33,8 +33,9 @@ pub(crate) use frappe_core::{
 };
 #[cfg(test)]
 pub(crate) use frappe_core::{
-    frappe_depends_visible, frappe_form_js_hidden_fields, frappe_form_js_read_only_fields,
-    frappe_list_definition,
+    append_frappe_tree_nodes, frappe_depends_visible, frappe_execute_list_formatter,
+    frappe_form_js_hidden_fields, frappe_form_js_read_only_fields, frappe_list_definition,
+    frappe_meta_is_tree, frappe_parse_list_js, frappe_tab_has_visible_content,
 };
 
 pub(crate) fn frappe_fetch_doctype_metadata(
@@ -2369,6 +2370,138 @@ mod frappe_architecture_tests {
         let locals = std::collections::HashMap::new();
         let value = frappe_eval_js_subset("!frm.is_new()", &json!({}), &locals);
         assert_eq!(value, Some(json!(true)));
+    }
+
+    #[test]
+    fn list_hooks_parse_and_execute_metadata_formatters() {
+        let meta = json!({"__list_js": r#"
+            frappe.listview_settings['Example'] = {
+                add_fields: ["status"],
+                filters: [["enabled", "=", "1"]],
+                formatters: {
+                    status: function(value, doc) {
+                        return {"Open": "green", "Closed": "grey"}[value];
+                    }
+                }
+            };
+        "#});
+
+        let config = frappe_parse_list_js(&meta);
+        assert_eq!(config.add_fields, vec!["status"]);
+        assert_eq!(config.filters, vec![("enabled".to_owned(), "=".to_owned(), "1".to_owned())]);
+        let formatter = config.formatters.get("status").expect("status formatter");
+        assert_eq!(
+            frappe_execute_list_formatter(formatter, Some(&json!("Open")), &json!({})),
+            Some(json!("green"))
+        );
+        assert_eq!(
+            frappe_execute_list_formatter(formatter, Some(&json!("Closed")), &json!({})),
+            Some(json!("grey"))
+        );
+    }
+
+    #[test]
+    fn tab_visibility_hook_detects_supported_content() {
+        let fields = vec![
+            json!({"fieldtype": "Tab Break", "label": "Details"}),
+            json!({"fieldtype": "Data", "fieldname": "visible_name"}),
+        ];
+        assert!(frappe_tab_has_visible_content(&fields, 0, &json!({}), None));
+
+        let empty_tab = vec![
+            json!({"fieldtype": "Tab Break", "label": "Details"}),
+            json!({"fieldtype": "Data", "fieldname": "hidden_name", "hidden": 1}),
+        ];
+        assert!(!frappe_tab_has_visible_content(&empty_tab, 0, &json!({}), None));
+    }
+
+    #[test]
+    fn tree_hooks_use_metadata_default_view_and_project_children() {
+        use crate::frappe_core::slow_desk_test_support::SlowDesk;
+        use std::time::Duration;
+
+        fn reply(_route: &str) -> (&'static str, String) {
+            (
+                "application/json",
+                json!({"message": [{"value": "Leaf", "title": "Leaf", "expandable": 0}]}).to_string(),
+            )
+        }
+
+        let default_view = "Tree";
+        let meta = json!({"default_view": default_view});
+        assert!(frappe_meta_is_tree(&meta));
+        assert!(frappe_meta_is_tree_view(&json!({}), &meta));
+
+        let server = SlowDesk::new(Duration::ZERO, reply);
+        let client = ErpClient::from_session_sid(&server.url, "fixture-sid").unwrap();
+        let is_root = true;
+        let rows = frappe_tree_children(
+            &client,
+            "frappe.desk.treeview.get_children",
+            "Account",
+            "",
+            "",
+            is_root,
+            false,
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["value"], json!("Leaf"));
+
+        let mut nodes = Vec::new();
+        append_frappe_tree_nodes(
+            &client,
+            "frappe.desk.treeview.get_children",
+            "Account",
+            "",
+            "",
+            is_root,
+            false,
+            0,
+            Some(&[]),
+            &mut nodes,
+        );
+        assert_eq!(nodes.len(), 1);
+        let projected = nodes
+            .into_iter()
+            .map(crate::frappe_core::tree::project_tree_node)
+            .collect::<Vec<_>>();
+        assert_eq!(projected.len(), 1);
+        assert!(projected[0].is_root);
+    }
+
+    #[test]
+    fn form_layout_hides_empty_read_only_fields_only_when_configured() {
+        let meta = json!({"fields": [
+            {"fieldtype": "Section Break", "label": "Details"},
+            {"fieldtype": "Data", "fieldname": "empty_note", "label": "Empty Note", "read_only": 1}
+        ]});
+        let document = json!({"empty_note": ""});
+        let hidden_fields = std::collections::HashSet::new();
+        let read_only_fields = std::collections::HashSet::new();
+        let hide_empty_read_only_fields = true;
+
+        let hidden_layout = frappe_build_tab_layouts(
+            &meta,
+            &document,
+            &[],
+            false,
+            hide_empty_read_only_fields,
+            &hidden_fields,
+            &read_only_fields,
+        );
+        assert!(hidden_layout[0].is_empty());
+
+        let shown_layout = frappe_build_tab_layouts(
+            &meta,
+            &document,
+            &[],
+            false,
+            !hide_empty_read_only_fields,
+            &hidden_fields,
+            &read_only_fields,
+        );
+        assert_eq!(shown_layout[0].len(), 1);
+        assert_eq!(shown_layout[0][0].1[0][0]["fieldname"], json!("empty_note"));
     }
 
     #[test]

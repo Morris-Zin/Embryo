@@ -137,7 +137,7 @@ fn tree_node(raw: &serde_json::Value, depth: i32, expanded: bool) -> Option<Tree
     Some(TreeNode { value, title, depth, expandable, expanded: expandable && expanded })
 }
 
-fn project_tree_node(node: TreeNode) -> FrappeTreeNode {
+pub(crate) fn project_tree_node(node: TreeNode) -> FrappeTreeNode {
     FrappeTreeNode {
         value: node.value.into(),
         title: node.title.into(),

@@ -638,6 +638,30 @@ class TestDesktopLintBlanket(unittest.TestCase):
 		self.assertEqual(len(violations), 1)
 		self.assertEqual(violations[0].rule, "desktop-lint-blanket")
 
+	def test_inner_expect_is_rejected(self):
+		violations = self.scan("#![expect(unused_imports, reason = \"pending cleanup\")]\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-lint-blanket")
+
+	def test_item_level_expect_is_rejected(self):
+		violations = self.scan("#[expect(dead_code, reason = \"pending cleanup\")]\nfn helper() {}\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-lint-blanket")
+
+	def test_cfg_attr_expect_is_rejected(self):
+		violations = self.scan("#![cfg_attr(not(windows), expect(dead_code, reason = \"platform helper\"))]\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-lint-blanket")
+
+	def test_multiline_cfg_attr_expect_is_rejected(self):
+		violations = self.scan("#![cfg_attr(\n    not(windows),\n    expect(unused_imports, reason = \"platform helper\"),\n)]\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].line, 1)
+
 	def test_unrelated_allow_is_accepted(self):
 		self.assertEqual(self.scan("#[allow(clippy::too_many_arguments)]\nfn helper() {}\n"), [])
 

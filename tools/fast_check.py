@@ -1254,7 +1254,7 @@ def scan_desktop_starter_row_boundary(root):
 
 
 DESKTOP_LINT_BLANKET_RE = re.compile(
-	r"\ballow\s*\([^)]*\b(?:unused_imports|dead_code)\b"
+	r"\b(?:allow|expect)\s*\([^)]*\b(?:unused_imports|dead_code)\b"
 )
 DESKTOP_LINT_ATTRIBUTE_START_RE = re.compile(r"#\s*!?\s*\[")
 
