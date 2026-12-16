@@ -818,8 +818,9 @@ class ProfileBudgetTest(unittest.TestCase):
         token = "${KHITMEE_SCHEDULER_TOKEN:-khitmee-local-parity}"
 
         self.assertEqual(token, backend_env.get("KHITMEE_SCHEDULER_TOKEN"))
+        self.assertEqual(token, backend_env.get("KHITMEE_ORACLE_AUTH"))
         self.assertEqual(token, scheduler_env.get("KHITMEE_SCHEDULER_TOKEN"))
-        self.assertEqual(f"Bearer {token}", scheduler_env.get("KHITMEE_ORACLE_AUTH"))
+        self.assertEqual(token, scheduler_env.get("KHITMEE_ORACLE_AUTH"))
         self.assertEqual(
             "http://backend:8000/api/method/khitmee_ops.api.internal_scheduler.trigger_repost_entries",
             scheduler_env.get("KHITMEE_REPOST_HOOK_URL"),
