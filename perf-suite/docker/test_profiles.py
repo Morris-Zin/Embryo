@@ -781,6 +781,36 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertIsNotNone(export_match)
         self.assertIn("proxy_buffering off;", export_match.group(0))
 
+    def test_radical_prepared_report_worker_is_bounded_within_steady_state_budget(self):
+        services = load_profile("2gb-radical")
+        queue = services["queue"]
+
+        self.assertEqual("khitmeeperf.slice", queue.get("cgroup_parent"))
+        self.assertEqual(256.0, memory_mib(queue.get("mem_limit")))
+        self.assertEqual(416, int(str(queue.get("cpu_shares"))))
+        self.assertEqual(50, runc_132_cgroup_v2_weight(416))
+        self.assertEqual(["bench", "worker", "--queue", "long,default"], command_list(queue))
+        self.assertEqual("/home/frappe/frappe-bench/apps/khitmee_ops", queue["environment"].get("PYTHONPATH"))
+
+        steady_services = {
+            "db",
+            "backend",
+            "queue",
+            "khitmee-edge",
+            "khitmee-scheduler",
+            "redis-cache",
+            "redis-queue",
+            "frontend",
+        }
+        steady_memory = sum(memory_mib(services[name].get("mem_limit")) or 0.0 for name in steady_services)
+        self.assertEqual(1136.0, steady_memory)
+        self.assertLessEqual(steady_memory, STEADY_STATE_MEMORY_BUDGET_MIB)
+        self.assertEqual(432.0, STEADY_STATE_MEMORY_BUDGET_MIB - steady_memory)
+
+        contents = (DOCKER_DIR / "profile-2gb-radical.yaml").read_text(encoding="utf-8")
+        queue_block = contents.split("\n  queue:", 1)[1].split("\n  # Unified Rust Edge", 1)[0]
+        self.assertIn("/srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:rw", queue_block)
+
     def test_radical_scheduler_hooks_use_configured_scheduler_token(self):
         services = load_profile("2gb-radical")
         backend_env = services["backend"]["environment"]
