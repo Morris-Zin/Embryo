@@ -59,6 +59,10 @@ class TestIndexDefinitions(unittest.TestCase):
 		definition = {name: (table, columns) for table, name, columns in indexes.COMPOSITE_INDEXES}
 
 		self.assertEqual(
+			definition["khitmee_lci_receipt_status"],
+			("tabLanded Cost Item", ("receipt_document", "docstatus")),
+		)
+		self.assertEqual(
 			definition["khitmee_si_co_ds_ret_date"],
 			(
 				"tabSales Invoice",

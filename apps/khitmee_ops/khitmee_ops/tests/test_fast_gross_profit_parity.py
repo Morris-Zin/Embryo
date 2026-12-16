@@ -1995,6 +1995,28 @@ class TestInvoicePackedBundleLimits(unittest.TestCase):
 		generator.get_buying_amount = lambda row, item_code: row["qty"] * {"PART-A": 4, "PART-B": 7}[item_code]
 		return generator
 
+	def test_packed_group_filter_keeps_pairs_and_component_budget_across_chunks(self):
+		self.connection.executescript("""
+			INSERT INTO `tabPacked Item` VALUES
+				('Sales Invoice', 'SI-1', 'A', 'PART-A', 'W1', 1, 4, 'L1', NULL, 1),
+				('Sales Invoice', 'SI-1', 'Z', 'OTHER', 'W1', 1, 4, 'L2', NULL, 1),
+				('Sales Invoice', 'SI-2', 'A', 'OTHER', 'W1', 1, 4, 'L3', NULL, 1),
+				('Sales Invoice', 'SI-2', 'Z', 'PART-B', 'W1', 1, 7, 'L4', NULL, 1);
+		""")
+		groups = {("SI-1", str(i)) for i in range(126)} | {("SI-1", "A"), ("SI-2", "Z"), ("SI-3", "A")}
+		generator = self.make_generator()
+		generator.product_bundles = {}
+		generator._read_packed_groups("Sales Invoice", groups, component_budget=2)
+		bundles = generator.product_bundles["Sales Invoice"]
+		self.assertEqual([row.item_code for row in bundles["SI-1"]["A"]], ["PART-A"])
+		self.assertEqual([row.item_code for row in bundles["SI-2"]["Z"]], ["PART-B"])
+		self.assertEqual(self.packed_rows_read, [("Sales Invoice", 2), ("Sales Invoice", 0)])
+		self.connection.execute(
+			"INSERT INTO `tabPacked Item` VALUES ('Sales Invoice', 'SI-3', 'A', 'PART-A', 'W1', 1, 4, 'L5', NULL, 1)"
+		)
+		with self.assertRaises(fast_gross_profit.InvoiceBatchTooLarge):
+			generator._read_packed_groups("Sales Invoice", groups, component_budget=2)
+
 	def test_one_invoice_line_on_delivery_with_5001_unrelated_packed_items_still_renders(self):
 		self.connection.executemany(
 			"INSERT INTO `tabPacked Item` VALUES (?, ?, ?, ?, 'W1', 1, 0, ?, NULL, 1)",

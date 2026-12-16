@@ -2255,10 +2255,12 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 
 	def _read_packed_groups(self, parenttype, groups, component_budget=None):
 		for chunk in batched(sorted(groups), 128):
+			parents = list(dict.fromkeys(parent for parent, _ in chunk))
+			parent_keys = ", ".join(["%s"] * len(parents))
 			pairs = ", ".join(["(%s, %s)"] * len(chunk))
 			count = self._read_packed_items(
-				f"parenttype = %s AND (parent, parent_item) IN ({pairs})",
-				[parenttype, *(value for group in chunk for value in group)],
+				f"parenttype = %s AND parent IN ({parent_keys}) AND ((parent, parent_item) IN ({pairs})) IS TRUE",
+				[parenttype, *parents, *(value for group in chunk for value in group)],
 				component_budget,
 			)
 			if component_budget is not None:
