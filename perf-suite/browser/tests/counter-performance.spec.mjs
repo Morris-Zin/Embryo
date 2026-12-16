@@ -7,7 +7,6 @@ import {
   ean13ForIndex,
   installProbe,
   itemCode,
-  loginContext,
   measureBarcodeRepeat,
   measureBarcodeScan,
   openCounter,
@@ -38,7 +37,6 @@ test.afterAll(async () => {
 
 async function openAuthenticatedCounter(page, counterPath = "/khitmee_sales") {
   test.skip(!password, "BENCH_ADMIN_PASSWORD or perf-suite/docker/.env is required");
-  await loginContext(page.context(), baseUrl, fixtureMode ? "fixture" : process.env.BENCH_ADMIN_USER || "Administrator", password);
   await openCounter(page, baseUrl, counterPath);
   await installProbe(page);
 }
