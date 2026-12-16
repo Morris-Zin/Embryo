@@ -1155,6 +1155,18 @@ def rule_no_silent_zero_coercion_in_ledgers(file_map: FileMap) -> list[Violation
 
 
 
+def _desktop_production_rust_sources(file_map: FileMap) -> str:
+    prefix = "desktop-frontend/crates/khitmee-desktop/src/"
+    return "\n".join(
+        raw.decode("utf-8", errors="replace")
+        for path, raw in sorted(file_map.items())
+        if path.startswith(prefix)
+        and path.endswith(".rs")
+        and not path.endswith("_tests.rs")
+        and "test_support" not in path
+    )
+
+
 def rule_frappe_list_shared_flex_geometry(file_map: FileMap) -> list[Violation]:
     """Prevent detached Rust/Slint list-row geometry regressions.
 
@@ -1188,8 +1200,9 @@ def rule_frappe_list_shared_flex_geometry(file_map: FileMap) -> list[Violation]:
     if not any(all(token in ui for token in form) for form in pitch_forms):
         missing = [token for token in pitch_forms[0] if token not in ui]
         violations.append(_v(rule_id, ui_path, 1, f"missing shared list flex geometry primitive {missing[0]!r}"))
+    desktop_sources = _desktop_production_rust_sources(file_map)
     for token in ("frappe_metadata_width", "frappe_boot_user_can", "hide_empty_read_only_fields", "set_frappe_show_add", "frappe_currency_symbol_for_field", "frappe_parse_list_js", "frappe_execute_list_formatter", "frappe_tab_has_visible_content", "frappe_meta_is_tree_view", "frappe_form_js_hidden_fields"):
-        if token not in main:
+        if token not in desktop_sources:
             violations.append(_v(rule_id, main_path, 1, f"missing generic list/form permission or width hook {token!r}"))
     return violations
 
@@ -1200,13 +1213,13 @@ def rule_frappe_tree_view_metadata_architecture(file_map: FileMap) -> list[Viola
     main_path = "desktop-frontend/crates/khitmee-desktop/src/main.rs"
     ui_path = "desktop-frontend/crates/khitmee-desktop/ui/frappe.slint"
     proof_path = "desktop-frontend/tools/prove_frappe_generalization.py"
-    main = (file_map.get(main_path) or b"").decode("utf-8", errors="replace")
     ui = (file_map.get(ui_path) or b"").decode("utf-8", errors="replace")
     if main_path not in file_map and ui_path not in file_map and proof_path not in file_map:
         return violations
     proof = (file_map.get(proof_path) or b"").decode("utf-8", errors="replace")
+    desktop_sources = _desktop_production_rust_sources(file_map)
     for token in ("frappe_meta_is_tree", "default_view", "append_frappe_tree_nodes", "is_root"):
-        if token not in main:
+        if token not in desktop_sources:
             violations.append(_v(rule_id, main_path, 1, f"missing metadata-driven tree hook {token!r}"))
     for token in ("FrappeTreeView", "FrappeTreeNode", "toggle-node"):
         if token not in ui:

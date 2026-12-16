@@ -1,18 +1,11 @@
 // Khitmee Desktop native Frappe rendering engine.
-#![allow(unused_imports, dead_code)]
 use crate::*;
 use super::state::replace_model_if_changed;
 use crate::frappe_write::ConfirmActionKind;
 use crate::runtime::services::alerts::show_alert;
-#[cfg(feature = "encrypted-catalog")]
-use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
-use khitmee_catalog::{CatalogIndex, CatalogItem};
-use khitmee_erp::{ErpClient, SaleItem};
-use slint::{Model, ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
+use khitmee_erp::ErpClient;
+use slint::{Model, SharedString, VecModel};
 use std::collections::HashMap;
-use std::env;
-use std::rc::Rc;
 
 /// Version rows store old/new values as raw JSON: numbers and booleans must render too.
 fn frappe_version_value_text(value: &serde_json::Value) -> String {
@@ -299,10 +292,6 @@ fn frappe_array_values_with_parent(
         .collect())
 }
 
-pub(crate) fn frappe_array_values(expression: &str, doc: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
-    frappe_array_values_with_parent(expression, doc, doc)
-}
-
 fn frappe_array_member_search_with_parent(
     expression: &str,
     doc: &serde_json::Value,
@@ -331,10 +320,6 @@ fn frappe_array_member_search_with_parent(
         }
     }
     None
-}
-
-pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Value) -> Option<serde_json::Value> {
-    frappe_array_member_search_with_parent(expression, doc, doc)
 }
 
 fn frappe_condition_value_with_parent(
@@ -410,10 +395,6 @@ fn frappe_condition_value_with_parent(
     value.into_owned()
 }
 
-pub(crate) fn frappe_condition_value(expression: &str, doc: &serde_json::Value) -> serde_json::Value {
-    frappe_condition_value_with_parent(expression, doc, doc)
-}
-
 pub(crate) fn frappe_condition_equal(left: &serde_json::Value, right: &serde_json::Value, strict: bool) -> bool {
     if strict && std::mem::discriminant(left) != std::mem::discriminant(right) {
         return false;
@@ -448,10 +429,6 @@ fn frappe_eval_in_list_with_parent(
         .collect::<Vec<_>>();
     let needle = frappe_condition_value_with_parent(parts[1], doc, parent);
     Some(values.iter().any(|value| frappe_condition_equal(value, &needle, false)))
-}
-
-pub(crate) fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> Option<bool> {
-    frappe_eval_in_list_with_parent(expression, doc, doc)
 }
 
 pub(crate) fn frappe_eval_condition_expression_with_parent(
