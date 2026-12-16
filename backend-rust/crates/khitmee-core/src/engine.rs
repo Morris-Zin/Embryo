@@ -22,8 +22,9 @@ use crate::{
         SaleGlLine, SaleGlSpec, TransferGlRow, TransferGlSpec, build_sale_gl_and_ple,
         build_native_transfer_gl,
     },
+    money_words::{CurrencyWordsSpec, money_in_words_en},
     rounding::{
-        clean_zero, decimal_to_clean_f64, flt, python_round_f64,
+        clean_zero, decimal_from_python_f64, decimal_to_clean_f64, flt, python_round_f64,
         round_based_on_smallest_currency_fraction,
     },
     sql_batch::{
@@ -412,6 +413,20 @@ impl DirectLedgerEngine {
             Err(err) => return Err(EngineError::Db(err)),
         };
 
+        if rtt1.session_language != "en" {
+            tx.rollback().await?;
+            return Ok(EngineOutcome::Fallback(FallbackReason::UnknownEdgeCase(
+                format!("unsupported_language:{}", rtt1.session_language),
+            )));
+        }
+        let money_in_million = rtt1.money_in_million;
+        if !rtt1.money_number_format_supported {
+            tx.rollback().await?;
+            return Ok(EngineOutcome::Fallback(FallbackReason::UnknownEdgeCase(
+                "unsupported_number_format".to_string(),
+            )));
+        }
+
         if rtt1.has_bg_req {
             tx.rollback().await?;
             return Ok(EngineOutcome::Fallback(
@@ -719,6 +734,36 @@ impl DirectLedgerEngine {
             p_row.against_voucher_no = invoice_name.clone();
         }
 
+        if g.currency_fraction_units.is_some_and(|units| units < 0)
+            || (g.currency_fraction_units.unwrap_or(0) > 0
+                && g.currency_fraction.as_deref().is_none_or(str::is_empty))
+        {
+            tx.rollback().await?;
+            return Ok(EngineOutcome::Fallback(FallbackReason::UnknownEdgeCase(
+                "unsupported_currency_fraction".to_string(),
+            )));
+        }
+
+        let amount_eligible_for_commission = validated_lines
+            .iter()
+            .zip(line_amounts.iter())
+            .filter(|(line, _)| line.grant_commission)
+            .map(|(_, amount)| *amount)
+            .sum::<Decimal>();
+        let words_amount = if g.disable_rounded_total {
+            grand_total
+        } else {
+            rounded_total
+        }
+        .abs();
+        let words_spec = CurrencyWordsSpec {
+            main_currency: &g.company_currency,
+            fraction_currency: g.currency_fraction.as_deref().filter(|v| !v.is_empty()),
+            fraction_units: g.currency_fraction_units,
+            in_million: money_in_million,
+        };
+        let in_words = money_in_words_en(words_amount, &words_spec);
+
         // 9. Build ALL Write Payloads in Rust, then fire RTT #4 as ONE multi-statement `raw_sql` batch!
         let si_insert = SalesInvoiceInsert {
             name: invoice_name.clone(),
@@ -728,7 +773,7 @@ impl DirectLedgerEngine {
             naming_series: "ACC-SINV-.YYYY.-".to_string(),
             customer: cust.name.clone(),
             customer_name: cust.customer_name.clone(),
-            title: cust.customer_name.clone(),
+            title: None,
             customer_group: cust.customer_group.clone(),
             territory: cust.territory.clone(),
             posting_date,
@@ -736,7 +781,10 @@ impl DirectLedgerEngine {
             due_date: posting_date,
             is_pos: i8::from(is_pos),
             set_warehouse: wh.name.clone(),
-            cost_center: cost_center.clone(),
+            cost_center: None,
+            tax_category: String::new(),
+            po_no: String::new(),
+            language: cust.language.clone(),
             currency: g.company_currency.clone(),
             selling_price_list: req.price_list.trim().to_string(),
             ignore_pricing_rule: i8::from(req.override_rate),
@@ -752,13 +800,16 @@ impl DirectLedgerEngine {
             base_grand_total: grand_total,
             base_rounded_total: rounded_total,
             base_rounding_adjustment: rounding_adjustment,
+            amount_eligible_for_commission,
+            in_words: in_words.clone(),
+            base_in_words: in_words,
             paid_amount,
             base_paid_amount: paid_amount,
             outstanding_amount,
             debit_to: debit_to.clone(),
             against_income_account: distinct_income_accounts.join(", "),
             status: status.clone(),
-            letter_head: g.default_letter_head.clone(),
+            letter_head: rtt1.default_letter_head.clone().or_else(|| g.default_letter_head.clone()),
         };
 
         let mut sii_inserts = Vec::with_capacity(validated_lines.len());
@@ -771,6 +822,14 @@ impl DirectLedgerEngine {
             } else {
                 line.rate
             };
+            let item_snap = &gate_snap.items[&line.item_code];
+            let pricing = sale_margin_pricing(
+                line.price_list_rate,
+                line.rate,
+                g.currency_precision,
+                g.float_precision,
+                rm,
+            );
             sii_inserts.push(SalesInvoiceItemInsert {
                 name: sii_names[i].clone(),
                 parent: invoice_name.clone(),
@@ -781,12 +840,18 @@ impl DirectLedgerEngine {
                 description: line.description.clone(),
                 item_group: line.item_group.clone(),
                 brand: line.brand.clone(),
+                image: item_snap.image.clone().unwrap_or_default().trim().to_string(),
                 qty: line.qty,
                 stock_uom: line.stock_uom.clone(),
                 uom: line.uom.clone(),
                 conversion_factor: line.conversion_factor,
                 stock_qty: line.stock_qty,
                 price_list_rate: line.price_list_rate,
+                margin_type: pricing.margin_type,
+                margin_rate_or_amount: pricing.margin_rate_or_amount,
+                rate_with_margin: pricing.rate_with_margin,
+                discount_percentage: pricing.discount_percentage,
+                discount_amount: pricing.discount_amount,
                 rate: line.rate,
                 amount: line_amounts[i],
                 stock_uom_rate,
@@ -795,6 +860,7 @@ impl DirectLedgerEngine {
                 warehouse: wh.name.clone(),
                 incoming_rate: sle_out.consumed_unit_rate,
                 actual_qty: bin_before.actual_qty,
+                company_total_stock: item_snap.company_total_stock.unwrap_or_default(),
                 cost_center: line.cost_center.clone(),
                 grant_commission: i8::from(line.grant_commission),
             });
@@ -1254,9 +1320,10 @@ impl DirectLedgerEngine {
                 }
             };
 
-            // ERPNext `get_incoming_rate_from_outward_leg`: exact inward unit rate is
-            // `abs(out_sle.stock_value_difference) / transfer_qty`!
-            let inward_rate = clean_zero((-out_sle.stock_value_difference) / line.transfer_qty);
+            let inward_rate = decimal_from_python_f64(
+                decimal_to_clean_f64(-out_sle.stock_value_difference)
+                    / decimal_to_clean_f64(line.transfer_qty),
+            );
 
             // Incoming leg into target warehouse
             let dst_state = val_states
@@ -2074,6 +2141,7 @@ struct SinglesSnapshot {
     profit_day_currency_precision: i32,
     profit_day_float_precision: i32,
     time_zone: Option<String>,
+    system_language: Option<String>,
     disable_rounded_total: bool,
     allow_negative_stock: bool,
     auto_insert_price_list_rate_if_missing: bool,
@@ -2090,6 +2158,10 @@ struct Rtt1Parsed {
     iso: String,
     has_bg_req: bool,
     singles: SinglesSnapshot,
+    session_language: String,
+    default_letter_head: Option<String>,
+    money_in_million: bool,
+    money_number_format_supported: bool,
     warehouses: BTreeMap<String, WarehouseSnapshot>,
 }
 
@@ -2198,7 +2270,7 @@ fn build_rtt1_sql(
     let _ = writeln!(
         sql,
         "SELECT 4 AS `__rs`, `doctype`, `field`, `value` FROM `{TAB_SINGLES}` \
-         WHERE (`doctype` = 'System Settings' AND `field` IN ('rounding_method', 'currency_precision', 'float_precision', 'time_zone')) \
+         WHERE (`doctype` = 'System Settings' AND `field` IN ('rounding_method', 'currency_precision', 'float_precision', 'time_zone', 'language')) \
             OR (`doctype` = 'Global Defaults' AND `field` IN ('disable_rounded_total')) \
             OR (`doctype` = 'Stock Settings' AND `field` IN ('allow_negative_stock', 'stock_frozen_upto', 'auto_insert_price_list_rate_if_missing')) \
             OR (`doctype` = 'Accounts Settings' AND `field` IN ('acc_frozen_upto')){lock_suffix};"
@@ -2207,7 +2279,7 @@ fn build_rtt1_sql(
     // 5. `tabDefaultValue` defaults for Profit Day State flags
     sql.push_str(
         "SELECT 5 AS `__rs`, `defkey`, `defvalue` FROM `tabDefaultValue` \
-         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method');\n",
+         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method', 'number_format', 'letter_head');\n",
     );
 
     // 6. `tabWarehouse` lookup (resolves `company` before RTT #2!)
@@ -2231,6 +2303,11 @@ fn build_rtt1_sql(
         );
     }
 
+    sql.push_str("SELECT 7 AS `__rs`, `language` FROM `tabUser` WHERE `name` = ");
+    push_sql_str(&mut sql, user);
+    sql.push_str(" LIMIT 1;\n");
+    sql.push_str("SELECT 8 AS `__rs`, `number_format` FROM `tabLanguage` WHERE `name` = 'en' LIMIT 1;\n");
+
     sql
 }
 
@@ -2248,6 +2325,8 @@ fn parse_rtt1_rows(
     let mut singles_map: BTreeMap<(String, String), String> = BTreeMap::new();
     let mut def_map: BTreeMap<String, String> = BTreeMap::new();
     let mut warehouses = BTreeMap::new();
+    let mut user_language: Option<String> = None;
+    let mut en_number_format: Option<String> = None;
 
     for r in rows {
         let rs: i64 = r.try_get("__rs")?;
@@ -2297,6 +2376,8 @@ fn parse_rtt1_rows(
                             != 0,
                         valuation_method: r.try_get("valuation_method")?,
                         grant_commission: r.try_get::<i8, _>("grant_commission")? != 0,
+                        image: r.try_get("image")?,
+                        company_total_stock: None,
                         barcode: None,
                         income_account_override: None,
                         expense_account_override: None,
@@ -2365,6 +2446,12 @@ fn parse_rtt1_rows(
                 };
                 warehouses.insert(wh.name.clone(), wh);
             }
+            7 => {
+                user_language = r.try_get("language")?;
+            }
+            8 => {
+                en_number_format = r.try_get("number_format")?;
+            }
             _ => {}
         }
     }
@@ -2405,6 +2492,10 @@ fn parse_rtt1_rows(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string),
+        system_language: get_s("System Settings", "language")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
         disable_rounded_total: parse_bool(get_s("Global Defaults", "disable_rounded_total")),
         allow_negative_stock: parse_bool(get_s("Stock Settings", "allow_negative_stock")),
         auto_insert_price_list_rate_if_missing: parse_bool(get_s(
@@ -2414,6 +2505,33 @@ fn parse_rtt1_rows(
         stock_frozen_upto: parse_date(get_s("Stock Settings", "stock_frozen_upto")),
         acc_frozen_upto: parse_date(get_s("Accounts Settings", "acc_frozen_upto")),
     };
+
+    let non_empty_owned = |value: Option<String>| value.filter(|v| !v.trim().is_empty());
+    let session_language = non_empty_owned(user_language)
+        .or_else(|| singles.system_language.clone())
+        .unwrap_or_else(|| "en".to_string());
+    let number_format = if session_language == "en" {
+        non_empty_owned(en_number_format)
+    } else {
+        None
+    }
+    .or_else(|| def_map.get("number_format").cloned())
+    .unwrap_or_else(|| "#,###.##".to_string());
+    let money_in_million = number_format != "#,##,###.##";
+    let money_number_format_supported = matches!(
+        number_format.as_str(),
+        "#,###.##"
+            | "#.###,##"
+            | "# ###.##"
+            | "# ###,##"
+            | "#'###.##"
+            | "#, ###.##"
+            | "#,##,###.##"
+            | "#,###.###"
+            | "#.###"
+            | "#,###"
+            | "#.########"
+    );
 
     Ok(Rtt1Parsed {
         items_map,
@@ -2425,6 +2543,10 @@ fn parse_rtt1_rows(
         iso,
         has_bg_req,
         singles,
+        session_language,
+        default_letter_head: def_map.get("letter_head").cloned().filter(|v| !v.is_empty()),
+        money_in_million,
+        money_number_format_supported,
         warehouses,
     })
 }
@@ -2455,7 +2577,7 @@ fn append_company_and_guards_rs10(
                 c.`round_off_account`, c.`round_off_cost_center`, c.`cost_center`, \
                 c.`enable_perpetual_inventory`, c.`enable_item_wise_inventory_account`, \
                 c.`valuation_method`, c.`default_letter_head`, \
-                cur.`smallest_currency_fraction_value`, cur.`number_format`, \
+                cur.`smallest_currency_fraction_value`, cur.`number_format`, cur.`fraction`, cur.`fraction_units`, \
                 (SELECT fy.`name` FROM `{TAB_FISCAL_YEAR}` AS fy \
                  LEFT JOIN `{TAB_FISCAL_YEAR_COMPANY}` AS fyc ON fyc.`parent` = fy.`name` \
                  WHERE fy.`disabled` = 0 AND fy.`year_start_date` <= "
@@ -2597,7 +2719,7 @@ fn build_sale_rtt2_sql(
         "SELECT 11 AS `__rs`, c.`name`, c.`customer_name`, c.`customer_group`, c.`territory`, \
                 c.`default_currency`, c.`disabled`, c.`is_frozen`, c.`is_internal_customer`, \
                 c.`represents_company`, c.`loyalty_program`, c.`payment_terms`, \
-                c.`default_sales_partner`, c.`tax_category`, \
+                c.`default_sales_partner`, c.`tax_category`, c.`language`, \
                 EXISTS(SELECT 1 FROM `tabCustomer Credit Limit` cl \
                        WHERE cl.`parent` = c.`name` AND cl.`company` = "
     );
@@ -2724,6 +2846,16 @@ fn build_sale_rtt2_sql(
         bin_pairs,
     );
 
+    for chunk in loaded_item_codes.chunks(LOCK_BATCH_SIZE) {
+        sql.push_str("SELECT 25 AS `__rs`, b.`item_code`, CAST(SUM(b.`actual_qty`) AS DECIMAL(65,30)) AS `company_total_stock`");
+        sql.push_str(" FROM `tabBin` AS b INNER JOIN `tabWarehouse` AS w ON w.`name` = b.`warehouse`");
+        sql.push_str(" WHERE w.`company` = ");
+        push_sql_str(&mut sql, company);
+        sql.push_str(" AND b.`item_code` IN (");
+        push_sql_str_list(&mut sql, chunk.iter().map(String::as_str));
+        sql.push_str(") GROUP BY b.`item_code`;\n");
+    }
+
     // __rs = 23 & 24: Rollback parity baselines (0 extra RTTs!)
     if let Some(prefixes) = parity_prefixes {
         let _ = write!(
@@ -2793,6 +2925,8 @@ fn parse_company_rs10_row(
         .unwrap_or_else(|| Decimal::new(1, 2));
     let currency_fmt: Option<String> = r.try_get("number_format")?;
     let currency_fmt_prec = precision_from_number_format(currency_fmt.as_deref());
+    let currency_fraction: Option<String> = r.try_get("fraction")?;
+    let currency_fraction_units: Option<i32> = r.try_get("fraction_units")?;
     let currency_precision = singles
         .currency_precision_setting
         .unwrap_or(currency_fmt_prec);
@@ -2823,6 +2957,8 @@ fn parse_company_rs10_row(
             round_off_cost_center: r.try_get("round_off_cost_center")?,
             cost_center: r.try_get("cost_center")?,
             default_letter_head: r.try_get("default_letter_head")?,
+            currency_fraction,
+            currency_fraction_units,
             allow_negative_stock: singles.allow_negative_stock,
             auto_insert_price_list_rate_if_missing: singles.auto_insert_price_list_rate_if_missing,
             disable_rounded_total: singles.disable_rounded_total,
@@ -2918,6 +3054,7 @@ fn parse_sale_rtt2_rows(
                     payment_terms: r.try_get("payment_terms")?,
                     default_sales_partner: r.try_get("default_sales_partner")?,
                     tax_category: r.try_get("tax_category")?,
+                    language: r.try_get("language")?,
                     has_credit_limit: r.try_get::<i64, _>("has_credit_limit")? != 0,
                     has_party_account_override: r.try_get::<i64, _>("has_party_acct")? != 0,
                 });
@@ -3003,6 +3140,12 @@ fn parse_sale_rtt2_rows(
             }
             24 => {
                 day_gen_before = r.try_get::<Option<i64>, _>("dirty_generation")?.unwrap_or(0);
+            }
+            25 => {
+                let parent: String = r.try_get("item_code")?;
+                if let Some(item) = items_map.get_mut(&parent) {
+                    item.company_total_stock = r.try_get("company_total_stock")?;
+                }
             }
             _ => {}
         }
@@ -3255,6 +3398,64 @@ fn compute_projected_qty(actual_qty: Decimal, bin: &BinAndSleSnapshot) -> Decima
             - bin.reserved_qty_for_sub_contract
             - bin.reserved_qty_for_production_plan,
     )
+}
+
+struct SaleMarginPricing {
+    margin_type: Option<String>,
+    margin_rate_or_amount: Decimal,
+    rate_with_margin: Decimal,
+    discount_percentage: Decimal,
+    discount_amount: Decimal,
+}
+
+fn sale_margin_pricing(
+    price_list_rate: Decimal,
+    rate: Decimal,
+    currency_precision: i32,
+    float_precision: i32,
+    rounding_method: RoundingMethod,
+) -> SaleMarginPricing {
+    if price_list_rate.is_zero() {
+        return SaleMarginPricing {
+            margin_type: None,
+            margin_rate_or_amount: Decimal::ZERO,
+            rate_with_margin: Decimal::ZERO,
+            discount_percentage: Decimal::ZERO,
+            discount_amount: Decimal::ZERO,
+        };
+    }
+
+    let calculated_rate = flt(price_list_rate, Some(currency_precision), rounding_method);
+    if rate == calculated_rate {
+        return SaleMarginPricing {
+            margin_type: Some(String::new()),
+            margin_rate_or_amount: Decimal::ZERO,
+            rate_with_margin: price_list_rate,
+            discount_percentage: Decimal::ZERO,
+            discount_amount: Decimal::ZERO,
+        };
+    }
+    if rate > price_list_rate {
+        return SaleMarginPricing {
+            margin_type: Some("Amount".to_string()),
+            margin_rate_or_amount: flt(
+                rate - price_list_rate,
+                Some(float_precision),
+                rounding_method,
+            ),
+            rate_with_margin: rate,
+            discount_percentage: Decimal::ZERO,
+            discount_amount: Decimal::ZERO,
+        };
+    }
+
+    SaleMarginPricing {
+        margin_type: None,
+        margin_rate_or_amount: Decimal::ZERO,
+        rate_with_margin: price_list_rate,
+        discount_percentage: Decimal::ZERO,
+        discount_amount: flt(price_list_rate - rate, Some(currency_precision), rounding_method),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3629,10 +3830,10 @@ async fn read_back_sale_parity_tables(
     let si_sql = format!(
         "SELECT `company`, `customer`, `posting_date`, `currency`, `conversion_rate`, \
                 `selling_price_list`, `price_list_currency`, `plc_conversion_rate`, \
-                `is_pos`, `update_stock`, `set_warehouse`, `total_qty`, `base_total`, `total`, \
+                `is_pos`, `update_stock`, `set_warehouse`, `cost_center`, `tax_category`, `po_no`, `language`, `title`, `letter_head`, `total_qty`, `base_total`, `total`, \
                 `base_net_total`, `net_total`, `base_grand_total`, `grand_total`, \
                 `rounding_adjustment`, `base_rounding_adjustment`, `rounded_total`, \
-                `base_rounded_total`, `disable_rounded_total`, `paid_amount`, `base_paid_amount`, \
+                `base_rounded_total`, `amount_eligible_for_commission`, `in_words`, `base_in_words`, `disable_rounded_total`, `paid_amount`, `base_paid_amount`, \
                 `outstanding_amount`, `change_amount`, `base_change_amount`, `discount_amount`, \
                 `total_taxes_and_charges`, `status`, `debit_to`, `is_return`, `docstatus` \
          FROM `{TAB_SALES_INVOICE}` WHERE `name` = ? LIMIT 1"
@@ -3642,49 +3843,60 @@ async fn read_back_sale_parity_tables(
         .fetch_optional(&mut **tx)
         .await?
     {
-        Some(r) => json!({
-            "company": r.try_get::<Option<String>, _>("company")?,
-            "customer": r.try_get::<Option<String>, _>("customer")?,
-            "posting_date": r.try_get::<Option<NaiveDate>, _>("posting_date")?.map(|d| d.to_string()),
-            "currency": r.try_get::<Option<String>, _>("currency")?,
-            "conversion_rate": r.try_get::<Decimal, _>("conversion_rate")?.to_string(),
-            "selling_price_list": r.try_get::<Option<String>, _>("selling_price_list")?,
-            "price_list_currency": r.try_get::<Option<String>, _>("price_list_currency")?,
-            "plc_conversion_rate": r.try_get::<Decimal, _>("plc_conversion_rate")?.to_string(),
-            "is_pos": r.try_get::<i8, _>("is_pos")?,
-            "update_stock": r.try_get::<i8, _>("update_stock")?,
-            "set_warehouse": r.try_get::<Option<String>, _>("set_warehouse")?,
-            "total_qty": r.try_get::<Decimal, _>("total_qty")?.to_string(),
-            "base_total": r.try_get::<Decimal, _>("base_total")?.to_string(),
-            "total": r.try_get::<Decimal, _>("total")?.to_string(),
-            "base_net_total": r.try_get::<Decimal, _>("base_net_total")?.to_string(),
-            "net_total": r.try_get::<Decimal, _>("net_total")?.to_string(),
-            "base_grand_total": r.try_get::<Decimal, _>("base_grand_total")?.to_string(),
-            "grand_total": r.try_get::<Decimal, _>("grand_total")?.to_string(),
-            "rounding_adjustment": r.try_get::<Decimal, _>("rounding_adjustment")?.to_string(),
-            "base_rounding_adjustment": r.try_get::<Decimal, _>("base_rounding_adjustment")?.to_string(),
-            "rounded_total": r.try_get::<Decimal, _>("rounded_total")?.to_string(),
-            "base_rounded_total": r.try_get::<Decimal, _>("base_rounded_total")?.to_string(),
-            "disable_rounded_total": r.try_get::<i8, _>("disable_rounded_total")?,
-            "paid_amount": r.try_get::<Decimal, _>("paid_amount")?.to_string(),
-            "base_paid_amount": r.try_get::<Decimal, _>("base_paid_amount")?.to_string(),
-            "outstanding_amount": r.try_get::<Decimal, _>("outstanding_amount")?.to_string(),
-            "change_amount": r.try_get::<Decimal, _>("change_amount")?.to_string(),
-            "base_change_amount": r.try_get::<Decimal, _>("base_change_amount")?.to_string(),
-            "discount_amount": r.try_get::<Decimal, _>("discount_amount")?.to_string(),
-            "total_taxes_and_charges": r.try_get::<Decimal, _>("total_taxes_and_charges")?.to_string(),
-            "status": r.try_get::<Option<String>, _>("status")?,
-            "debit_to": r.try_get::<Option<String>, _>("debit_to")?,
-            "is_return": r.try_get::<i8, _>("is_return")?,
-            "docstatus": r.try_get::<i8, _>("docstatus")?,
-        }),
+        Some(r) => {
+            let mut obj = serde_json::Map::new();
+            obj.insert("company".to_string(), json!(r.try_get::<Option<String>, _>("company")?));
+            obj.insert("customer".to_string(), json!(r.try_get::<Option<String>, _>("customer")?));
+            obj.insert("posting_date".to_string(), json!(r.try_get::<Option<NaiveDate>, _>("posting_date")?.map(|d| d.to_string())));
+            obj.insert("currency".to_string(), json!(r.try_get::<Option<String>, _>("currency")?));
+            obj.insert("conversion_rate".to_string(), json!(r.try_get::<Decimal, _>("conversion_rate")?.to_string()));
+            obj.insert("selling_price_list".to_string(), json!(r.try_get::<Option<String>, _>("selling_price_list")?));
+            obj.insert("price_list_currency".to_string(), json!(r.try_get::<Option<String>, _>("price_list_currency")?));
+            obj.insert("plc_conversion_rate".to_string(), json!(r.try_get::<Decimal, _>("plc_conversion_rate")?.to_string()));
+            obj.insert("is_pos".to_string(), json!(r.try_get::<i8, _>("is_pos")?));
+            obj.insert("update_stock".to_string(), json!(r.try_get::<i8, _>("update_stock")?));
+            obj.insert("set_warehouse".to_string(), json!(r.try_get::<Option<String>, _>("set_warehouse")?));
+            obj.insert("cost_center".to_string(), json!(r.try_get::<Option<String>, _>("cost_center")?));
+            obj.insert("tax_category".to_string(), json!(r.try_get::<Option<String>, _>("tax_category")?));
+            obj.insert("po_no".to_string(), json!(r.try_get::<Option<String>, _>("po_no")?));
+            obj.insert("language".to_string(), json!(r.try_get::<Option<String>, _>("language")?));
+            obj.insert("title".to_string(), json!(r.try_get::<Option<String>, _>("title")?));
+            obj.insert("letter_head".to_string(), json!(r.try_get::<Option<String>, _>("letter_head")?));
+            obj.insert("total_qty".to_string(), json!(r.try_get::<Decimal, _>("total_qty")?.to_string()));
+            obj.insert("base_total".to_string(), json!(r.try_get::<Decimal, _>("base_total")?.to_string()));
+            obj.insert("total".to_string(), json!(r.try_get::<Decimal, _>("total")?.to_string()));
+            obj.insert("base_net_total".to_string(), json!(r.try_get::<Decimal, _>("base_net_total")?.to_string()));
+            obj.insert("net_total".to_string(), json!(r.try_get::<Decimal, _>("net_total")?.to_string()));
+            obj.insert("base_grand_total".to_string(), json!(r.try_get::<Decimal, _>("base_grand_total")?.to_string()));
+            obj.insert("grand_total".to_string(), json!(r.try_get::<Decimal, _>("grand_total")?.to_string()));
+            obj.insert("rounding_adjustment".to_string(), json!(r.try_get::<Decimal, _>("rounding_adjustment")?.to_string()));
+            obj.insert("base_rounding_adjustment".to_string(), json!(r.try_get::<Decimal, _>("base_rounding_adjustment")?.to_string()));
+            obj.insert("rounded_total".to_string(), json!(r.try_get::<Decimal, _>("rounded_total")?.to_string()));
+            obj.insert("base_rounded_total".to_string(), json!(r.try_get::<Decimal, _>("base_rounded_total")?.to_string()));
+            obj.insert("amount_eligible_for_commission".to_string(), json!(r.try_get::<Decimal, _>("amount_eligible_for_commission")?.to_string()));
+            obj.insert("in_words".to_string(), json!(r.try_get::<Option<String>, _>("in_words")?));
+            obj.insert("base_in_words".to_string(), json!(r.try_get::<Option<String>, _>("base_in_words")?));
+            obj.insert("disable_rounded_total".to_string(), json!(r.try_get::<i8, _>("disable_rounded_total")?));
+            obj.insert("paid_amount".to_string(), json!(r.try_get::<Decimal, _>("paid_amount")?.to_string()));
+            obj.insert("base_paid_amount".to_string(), json!(r.try_get::<Decimal, _>("base_paid_amount")?.to_string()));
+            obj.insert("outstanding_amount".to_string(), json!(r.try_get::<Decimal, _>("outstanding_amount")?.to_string()));
+            obj.insert("change_amount".to_string(), json!(r.try_get::<Decimal, _>("change_amount")?.to_string()));
+            obj.insert("base_change_amount".to_string(), json!(r.try_get::<Decimal, _>("base_change_amount")?.to_string()));
+            obj.insert("discount_amount".to_string(), json!(r.try_get::<Decimal, _>("discount_amount")?.to_string()));
+            obj.insert("total_taxes_and_charges".to_string(), json!(r.try_get::<Decimal, _>("total_taxes_and_charges")?.to_string()));
+            obj.insert("status".to_string(), json!(r.try_get::<Option<String>, _>("status")?));
+            obj.insert("debit_to".to_string(), json!(r.try_get::<Option<String>, _>("debit_to")?));
+            obj.insert("is_return".to_string(), json!(r.try_get::<i8, _>("is_return")?));
+            obj.insert("docstatus".to_string(), json!(r.try_get::<i8, _>("docstatus")?));
+            Value::Object(obj)
+        },
         None => json!({}),
     };
 
     let sii_sql = format!(
         "SELECT `idx`, `item_code`, `item_name`, `qty`, `stock_qty`, `uom`, `stock_uom`, \
-                `conversion_factor`, `price_list_rate`, `rate`, `amount`, `net_rate`, `net_amount`, \
-                `base_rate`, `base_amount`, `base_net_rate`, `base_net_amount`, `incoming_rate`, \
+                `conversion_factor`, `price_list_rate`, `margin_type`, `margin_rate_or_amount`, `rate_with_margin`, `discount_percentage`, `discount_amount`, `base_rate_with_margin`, `rate`, `amount`, `net_rate`, `net_amount`, \
+                `base_rate`, `base_amount`, `base_net_rate`, `base_net_amount`, `incoming_rate`, `company_total_stock`, `image`, \
                 `warehouse`, `income_account`, `expense_account`, `cost_center` \
          FROM `{TAB_SALES_INVOICE_ITEM}` WHERE `parent` = ? ORDER BY `idx` ASC"
     );
@@ -3700,6 +3912,12 @@ async fn read_back_sale_parity_tables(
             "stock_uom": r.try_get::<Option<String>, _>("stock_uom")?,
             "conversion_factor": r.try_get::<Decimal, _>("conversion_factor")?.to_string(),
             "price_list_rate": r.try_get::<Decimal, _>("price_list_rate")?.to_string(),
+            "margin_type": r.try_get::<Option<String>, _>("margin_type")?,
+            "margin_rate_or_amount": r.try_get::<Decimal, _>("margin_rate_or_amount")?.to_string(),
+            "rate_with_margin": r.try_get::<Decimal, _>("rate_with_margin")?.to_string(),
+            "discount_percentage": r.try_get::<Decimal, _>("discount_percentage")?.to_string(),
+            "discount_amount": r.try_get::<Decimal, _>("discount_amount")?.to_string(),
+            "base_rate_with_margin": r.try_get::<Decimal, _>("base_rate_with_margin")?.to_string(),
             "rate": r.try_get::<Decimal, _>("rate")?.to_string(),
             "amount": r.try_get::<Decimal, _>("amount")?.to_string(),
             "net_rate": r.try_get::<Decimal, _>("net_rate")?.to_string(),
@@ -3709,6 +3927,8 @@ async fn read_back_sale_parity_tables(
             "base_net_rate": r.try_get::<Decimal, _>("base_net_rate")?.to_string(),
             "base_net_amount": r.try_get::<Decimal, _>("base_net_amount")?.to_string(),
             "incoming_rate": r.try_get::<Decimal, _>("incoming_rate")?.to_string(),
+            "company_total_stock": r.try_get::<Decimal, _>("company_total_stock")?.to_string(),
+            "image": r.try_get::<Option<String>, _>("image")?,
             "warehouse": r.try_get::<Option<String>, _>("warehouse")?,
             "income_account": r.try_get::<Option<String>, _>("income_account")?,
             "expense_account": r.try_get::<Option<String>, _>("expense_account")?,
@@ -4441,5 +4661,58 @@ mod tests {
         assert!(sql.contains("SELECT 22 AS `__rs`"));
         assert!(sql.contains("SELECT 23 AS `__rs`"));
         assert!(sql.contains("SELECT 24 AS `__rs`"));
+        assert!(sql.contains("SELECT 25 AS `__rs`"));
+        assert!(sql.contains("INNER JOIN `tabWarehouse` AS w ON w.`name` = b.`warehouse`"));
+        assert!(sql.contains("GROUP BY b.`item_code`"));
+    }
+
+    #[test]
+    fn sale_margin_pricing_matches_stock_empty_amount_and_null_cases() {
+        let rm = RoundingMethod::BankersLegacy;
+        let standard = sale_margin_pricing(
+            Decimal::new(3809, 2),
+            Decimal::new(3809, 2),
+            2,
+            3,
+            rm,
+        );
+        assert_eq!(standard.margin_type.as_deref(), Some(""));
+        assert_eq!(standard.margin_rate_or_amount, Decimal::ZERO);
+        assert_eq!(standard.rate_with_margin, Decimal::new(3809, 2));
+        assert_eq!(standard.discount_amount, Decimal::ZERO);
+
+        let higher = sale_margin_pricing(
+            Decimal::new(3809, 2),
+            Decimal::new(4000, 2),
+            2,
+            3,
+            rm,
+        );
+        assert_eq!(higher.margin_type.as_deref(), Some("Amount"));
+        assert_eq!(higher.margin_rate_or_amount, Decimal::new(191, 2));
+        assert_eq!(higher.rate_with_margin, Decimal::new(4000, 2));
+        assert_eq!(higher.discount_amount, Decimal::ZERO);
+
+        let lower = sale_margin_pricing(
+            Decimal::new(3809, 2),
+            Decimal::new(3500, 2),
+            2,
+            3,
+            rm,
+        );
+        assert_eq!(lower.margin_type, None);
+        assert_eq!(lower.rate_with_margin, Decimal::new(3809, 2));
+        assert_eq!(lower.discount_percentage, Decimal::ZERO);
+        assert_eq!(lower.discount_amount, Decimal::new(309, 2));
+
+        let rounded_equal = sale_margin_pricing(
+            Decimal::new(10004, 3),
+            Decimal::new(1000, 2),
+            2,
+            3,
+            rm,
+        );
+        assert_eq!(rounded_equal.margin_type.as_deref(), Some(""));
+        assert_eq!(rounded_equal.rate_with_margin, Decimal::new(10004, 3));
     }
 }
