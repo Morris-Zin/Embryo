@@ -922,14 +922,14 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             clicked => { root.field-committed(field.key); }
                         }
 
-                        if field.fieldtype == "Attach" && field.value == "": DialogActionButton {
+                        if field.fieldtype == "Attach" && root.stock-selector && field.value == "": DialogActionButton {
                             text: "Attach";
                             accessible-name: "Attach " + field.label;
                             enabled: !root.busy && !field.read-only;
                             clicked => { root.field-committed(field.key); }
                         }
 
-                        if field.fieldtype == "Attach" && field.value != "": HorizontalLayout {
+                        if field.fieldtype == "Attach" && root.stock-selector && field.value != "": HorizontalLayout {
                             spacing: 8px;
                             Text {
                                 horizontal-stretch: 1;
@@ -951,7 +951,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             }
                         }
 
-                        if field.fieldtype != "Button" && field.fieldtype != "Attach" && field.fieldtype != "Section Break" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Pill Check" && field.fieldtype != "Variant Number" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.fieldtype != "Button" && (field.fieldtype != "Attach" || !root.stock-selector) && field.fieldtype != "Section Break" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Pill Check" && field.fieldtype != "Variant Number" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
