@@ -77,7 +77,7 @@ pub fn raw_fetch_all_pool<'a>(
 }
 
 const HASH_ALPHABET: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-const CLUSTERED_SEQ_CAP: usize = 36 * 36; // 1,296 sequential rows per random prefix
+const CLUSTERED_SEQ_CAP: usize = 36 * 36;
 
 /// Generate a 10-character lowercase alphanumeric hash matching Frappe `^[a-z0-9]{10}$`.
 pub fn generate_frappe_hash() -> String {

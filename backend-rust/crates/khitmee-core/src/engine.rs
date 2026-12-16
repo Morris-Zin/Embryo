@@ -636,7 +636,6 @@ impl DirectLedgerEngine {
         // Compute SLE valuation sequentially per line in `idx` order
         let mut sle_outputs = Vec::with_capacity(validated_lines.len());
         let mut gl_lines = Vec::with_capacity(validated_lines.len());
-        // Phase 4: Clustered 8+2 PK hashes (`z` + 7 random + 2 seq) for InnoDB insert locality!
         let sii_names = generate_clustered_hashes(validated_lines.len());
         let sle_names = generate_clustered_hashes(validated_lines.len());
 
@@ -1228,7 +1227,6 @@ impl DirectLedgerEngine {
         )
         .expect("validated dst account");
 
-        // Phase 4: Clustered 8+2 PK hashes for SED & SLE!
         let sed_names = generate_clustered_hashes(validated_lines.len());
         let sle_names = generate_clustered_hashes(validated_lines.len() * 2);
         let mut sed_data = Vec::with_capacity(validated_lines.len());
