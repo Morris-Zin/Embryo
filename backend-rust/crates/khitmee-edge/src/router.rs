@@ -1488,14 +1488,16 @@ fn gross_profit_detail_input_preflight_required(
 }
 
 async fn oracle_logged_user(state: &AppState, headers: &HeaderMap) -> Option<String> {
-    let authorization = headers.get(http::header::AUTHORIZATION)?;
-    let mut request = state
-        .http_client
-        .get(format!(
-            "{}/api/method/frappe.auth.get_logged_user",
-            state.config.oracle_url
-        ))
-        .header(http::header::AUTHORIZATION, authorization.clone());
+    let mut request = state.http_client.get(format!(
+        "{}/api/method/frappe.auth.get_logged_user",
+        state.config.oracle_url
+    ));
+    if let Some(authorization) = headers.get(http::header::AUTHORIZATION) {
+        request = request.header(http::header::AUTHORIZATION, authorization.clone());
+    }
+    for cookie in headers.get_all(http::header::COOKIE).iter() {
+        request = request.header(http::header::COOKIE, cookie.clone());
+    }
     if let Some(source) = headers.get("frappe-authorization-source") {
         request = request.header("frappe-authorization-source", source.clone());
     }
@@ -1525,9 +1527,6 @@ async fn oracle_validated_auth_context(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Option<AuthContext> {
-    if !has_non_session_auth_credentials(headers) {
-        return None;
-    }
     let user = oracle_logged_user(state, headers).await?;
     load_auth_context_for_user(
         &state.pool,
@@ -1585,14 +1584,14 @@ async fn gross_profit_fallback_capacity(
         return None;
     }
 
-    let token_auth = if authenticated_auth.is_none()
-        && extract_raw_sid(headers, param_str(&params, "sid").as_deref()).is_none()
-    {
+    let has_oracle_checkable_credentials = extract_raw_sid(headers, param_str(&params, "sid").as_deref()).is_some()
+        || has_non_session_auth_credentials(headers);
+    let oracle_auth = if authenticated_auth.is_none() && has_oracle_checkable_credentials {
         oracle_validated_auth_context(state, headers).await
     } else {
         None
     };
-    let Some(auth) = authenticated_auth.or(token_auth.as_ref()) else {
+    let Some(auth) = authenticated_auth.or(oracle_auth.as_ref()) else {
         return None;
     };
     if !gross_profit_preflight_authorized(state, auth, report_name, &filter_map).await {
@@ -2348,7 +2347,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invalid_report_credentials_fall_through_without_capacity_probe() {
+    async fn report_credentials_are_oracle_validated_before_capacity_decision() {
         use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
         let logged_user_calls = Arc::new(AtomicUsize::new(0));
@@ -2357,11 +2356,20 @@ mod tests {
                 "/api/method/frappe.auth.get_logged_user",
                 axum_get({
                     let logged_user_calls = Arc::clone(&logged_user_calls);
-                    move || {
+                    move |headers: HeaderMap| {
                         let logged_user_calls = Arc::clone(&logged_user_calls);
                         async move {
                             logged_user_calls.fetch_add(1, AtomicOrdering::SeqCst);
-                            StatusCode::UNAUTHORIZED
+                            let valid_session = headers
+                                .get_all(http::header::COOKIE)
+                                .iter()
+                                .filter_map(|value| value.to_str().ok())
+                                .any(|cookie| cookie.split(';').any(|part| part.trim() == "sid=valid-redis"));
+                            if valid_session {
+                                (StatusCode::OK, Json(json!({"message": "Administrator"})))
+                            } else {
+                                (StatusCode::UNAUTHORIZED, Json(json!({"message": "Guest"})))
+                            }
                         }
                     }
                 }),
@@ -2407,8 +2415,8 @@ mod tests {
         assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 1);
         drop(response);
 
-        let mut sid_headers = json_headers();
-        sid_headers.insert(
+        let mut invalid_sid_headers = json_headers();
+        invalid_sid_headers.insert(
             http::header::COOKIE,
             HeaderValue::from_static("sid=invalid"),
         );
@@ -2417,8 +2425,8 @@ mod tests {
             FallbackReason::UnauthenticatedOrSessionMiss,
             &method,
             &uri,
-            &sid_headers,
-            body,
+            &invalid_sid_headers,
+            body.clone(),
             None,
             Instant::now(),
         )
@@ -2430,7 +2438,37 @@ mod tests {
                 .get("x-khitmee-capacity-rejection")
                 .is_none()
         );
-        assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 1);
+        assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 2);
+        drop(response);
+
+        let mut valid_sid_headers = json_headers();
+        valid_sid_headers.insert(
+            http::header::COOKIE,
+            HeaderValue::from_static("sid=valid-redis"),
+        );
+        let mut unparseable_date_report: Value = serde_json::from_slice(&body).unwrap();
+        unparseable_date_report["filters"]["from_date"] = json!("not-a-date");
+        let unparseable_date_body = Bytes::from(unparseable_date_report.to_string());
+        let (response, _, _) = proxy_fallback(
+            &state,
+            FallbackReason::UnauthenticatedOrSessionMiss,
+            &method,
+            &uri,
+            &valid_sid_headers,
+            unparseable_date_body,
+            None,
+            Instant::now(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response
+                .headers()
+                .get("x-khitmee-capacity-rejection")
+                .and_then(|value| value.to_str().ok()),
+            Some(GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON)
+        );
+        assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 3);
     }
 
     #[test]
