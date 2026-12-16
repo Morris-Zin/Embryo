@@ -175,7 +175,7 @@ def balances(arm):
     }
 
 
-def compare(left, right):
+def compare(left, right, ordering_sensitive=False):
     diffs = []
     for table in sorted(left.keys() | right.keys()):
         a, b = left.get(table, []), right.get(table, [])
@@ -183,6 +183,10 @@ def compare(left, right):
             diffs.append((table, "count", len(a), len(b)))
         for index, (ra, rb) in enumerate(zip(a, b)):
             for field, x, y in zip(TABLES[table][1], ra, rb, strict=True):
+                if ordering_sensitive and (table, field) == ("Sales Invoice Item", "company_total_stock"):
+                    if bool(float(x)) != bool(float(y)):
+                        diffs.append((table, field, index, x, y))
+                    continue
                 if x != y:
                     diffs.append((table, field, index, x, y))
     return diffs

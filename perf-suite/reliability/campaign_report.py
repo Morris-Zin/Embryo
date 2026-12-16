@@ -96,9 +96,15 @@ def collect(root):
         metadata = sorted(set(review.get("mismatches", {})) & METADATA_FIELDS)
         if metadata:
             counts = review.get("mismatches", {})
+            financial_metadata = {
+                "Sales Invoice.cost_center",
+                "Sales Invoice.amount_eligible_for_commission",
+                "Sales Invoice Item.company_total_stock",
+            }
+            severity = "high" if financial_metadata.intersection(metadata) else "medium"
             add(
                 findings,
-                "high",
+                severity,
                 "sales invoice document parity",
                 "candidate hot-path invoices omit or differ in ERPNext-populated document metadata",
                 [

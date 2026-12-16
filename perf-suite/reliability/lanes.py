@@ -98,6 +98,7 @@ def start(pair, extra_services=None):
             "configurator",
             "redis-queue",
             "redis-cache",
+            "queue",
             "khitmee-scheduler",
             "khitmee-edge",
         ):

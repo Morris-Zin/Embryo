@@ -2038,5 +2038,10 @@
       "notes": "Hypothesis generates valid dependent sequences with deterministic replay artifacts; live lanes replay them in lockstep and the minimizer removes independent operations while preserving the failure fingerprint.",
       "residual_risks": []
     }
-  ]
+  ],
+  "normalization": {
+    "generated_identifiers": "document names are mapped to logical per-run indexes before comparison",
+    "timestamps": "creation/modification timestamps are outside the compared business-field projections",
+    "company_total_stock": "paired concurrent replay compares zero versus nonzero presence rather than exact historical snapshot value because ERPNext records a global stock snapshot whose value depends on permitted transaction ordering; serial journeys and large-invoice checks still compare exact values"
+  }
 }

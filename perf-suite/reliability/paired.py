@@ -182,7 +182,7 @@ def check_batch(log, batch, checkpoint, results, before):
             for d in candidates
         ):
             errors.append([step, "missing submission", refs])
-        diffs = compare(*candidates)
+        diffs = compare(*candidates, ordering_sensitive=True)
         if diffs:
             errors.append([step, refs, diffs])
     record = {
