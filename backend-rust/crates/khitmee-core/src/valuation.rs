@@ -576,9 +576,6 @@ mod tests {
 
     #[test]
     fn fifo_live_erpnext_rounding_parity_example() {
-        // Matches live ACC-SINV-2026-317829: 2 units @ 29.106. Python float arithmetic gives
-        // stock_value_difference -58.20999999999913 in memory; MariaDB DECIMAL(21,9) stores -58.21,
-        // while consumed_unit_rate (SII.incoming_rate) = 29.106!
         let mut state = WarehouseValuationState::from_prev_sle(
             dec("984"),
             dec("29.106"),

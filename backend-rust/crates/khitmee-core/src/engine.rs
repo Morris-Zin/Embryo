@@ -1320,7 +1320,6 @@ impl DirectLedgerEngine {
                 }
             };
 
-            // ERPNext `get_incoming_rate_from_outward_leg`: `abs(stock_value_difference) / transfer_qty`.
             let inward_rate = decimal_from_python_f64(
                 decimal_to_clean_f64(-out_sle.stock_value_difference)
                     / decimal_to_clean_f64(line.transfer_qty),
