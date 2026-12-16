@@ -18,6 +18,14 @@ def invoice_doc(gl=None):
     }
 
 
+def stock_movement():
+    row = [0] * 13
+    row[0] = "KM-01026"
+    row[1] = "Shop 1 - KMD"
+    row[4] = -1
+    return row
+
+
 def write_events(root, events):
     with (root / "events.jsonl").open("w", encoding="utf-8", newline="") as out:
         for event in events:
@@ -83,6 +91,7 @@ class RetryReplayTests(unittest.TestCase):
         docs = {
             invoice: {
                 "Sales Invoice Item": [],
+                "Stock Ledger Entry": [stock_movement()],
                 "GL Entry": [("Cash", None, None, 10, 0)],
             }
         }
