@@ -825,10 +825,7 @@ class ProfileBudgetTest(unittest.TestCase):
             "http://backend:8000/api/method/khitmee_ops.api.internal_scheduler.trigger_repost_entries",
             scheduler_env.get("KHITMEE_REPOST_HOOK_URL"),
         )
-        self.assertEqual(
-            "http://backend:8000/api/method/khitmee_ops.api.internal_scheduler.trigger_dispatch_pending_sales",
-            scheduler_env.get("KHITMEE_SALE_POSTING_HOOK_URL"),
-        )
+        self.assertNotIn("KHITMEE_SALE_POSTING_HOOK_URL", scheduler_env)
 
     def test_radical_topology_check_expects_every_long_running_compose_service(self):
         base = parse_compose_services(DOCKER_DIR / "compose.base.yaml")

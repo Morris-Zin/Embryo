@@ -192,7 +192,6 @@ services:
       KHITMEE_SCHEDULER_TOKEN: ${KHITMEE_SCHEDULER_TOKEN:-khitmee-local-parity}
       KHITMEE_ORACLE_AUTH: ${KHITMEE_SCHEDULER_TOKEN:-khitmee-local-parity}
       KHITMEE_REPOST_HOOK_URL: http://backend:8000/api/method/khitmee_ops.api.internal_scheduler.trigger_repost_entries
-      KHITMEE_SALE_POSTING_HOOK_URL: http://backend:8000/api/method/khitmee_ops.api.internal_scheduler.trigger_dispatch_pending_sales
       RUST_LOG: ${KHITMEE_EDGE_LOG:-info}
     command:
       - /bin/sh
