@@ -277,7 +277,6 @@ def _build_common_filter_sql(filters: dict):
 		where.append(
 			"EXISTS (SELECT 1 FROM `tabSales Team` AS `st_f` "
 			"WHERE `st_f`.`parent` = `si`.`name` "
-			"AND `st_f`.`parenttype` = 'Sales Invoice' "
 			"AND `st_f`.`sales_person` = %s)"
 		)
 		params.append(sales_person)
@@ -333,16 +332,14 @@ def build_detail_preflight_query(filters: dict, cap: int | None = None):
 	filter_joins = common["joins"]
 	common_params = common["params"]
 
-	sales_team_join = (
-		"LEFT JOIN `tabSales Team` AS `st` ON `st`.`parent` = `si`.`name` AND `st`.`parenttype` = 'Sales Invoice'"
-	)
+	sales_team_join = "LEFT JOIN `tabSales Team` AS `st` ON `st`.`parent` = `si`.`name`"
 	group_joins = []
 	group_by = str(filters.get("group_by") or "").lower()
 	if group_by == "sales person":
 		group_joins.append(sales_team_join)
 	if group_by == "payment term":
 		group_joins.append(
-			"LEFT JOIN `tabPayment Schedule` AS `ps` ON `ps`.`parent` = `si`.`name` AND `ps`.`parenttype` = 'Sales Invoice'"
+			"LEFT JOIN `tabPayment Schedule` AS `ps` ON `ps`.`parent` = `si`.`name` AND `si`.`is_return` = 0"
 		)
 
 	sales_invoice = filters.get("sales_invoice")
