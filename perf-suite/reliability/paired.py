@@ -7,11 +7,13 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 
+from admission import REOPEN_BUDGET_SECONDS, parse_retry_after, retry_delay_seconds
 from bench import (
     HERE,
     LANE,
     PROJECTS,
     SALE,
+    SALE_STATUS,
     SEARCH,
     Employee,
     Log,
@@ -107,6 +109,69 @@ def resolve(step, draw, products, offset):
     return payload, products[first][2]
 
 
+def reopen_read(user, step, p, name):
+    if user.arm == "edge":
+        return user.call(
+            step,
+            SALE_STATUS,
+            {"client_voucher_id": p["client_voucher_id"]},
+            expected=(200, 429),
+            http_method="GET",
+        )
+    return user.call(
+        step,
+        "frappe.client.get",
+        {"doctype": "Sales Invoice", "name": name},
+        expected=(200, 429),
+    )
+
+
+def reopen_matches(user, got, name, customer):
+    if user.arm == "edge":
+        receipt = got.get("receipt") or {}
+        return (
+            got.get("status") == "posted"
+            and got.get("voucher_no") == name
+            and receipt.get("voucher_no") == name
+            and receipt.get("party") == customer
+        )
+    return (
+        got.get("docstatus") == 1
+        and got.get("name") == name
+        and got.get("customer") == customer
+    )
+
+
+def reopen_committed_invoice(
+    user,
+    step,
+    p,
+    name,
+    *,
+    sleep=time.sleep,
+    monotonic=time.monotonic,
+    random_value=random.random,
+):
+    deadline = monotonic() + REOPEN_BUDGET_SECONDS
+    attempt = 0
+    while True:
+        got = reopen_read(user, step, p, name)
+        if got.get("status") != 429:
+            if not reopen_matches(user, got, name, p["customer"]):
+                raise ValueError("reopen mismatch")
+            return got
+        remaining = deadline - monotonic()
+        delay = retry_delay_seconds(
+            attempt, parse_retry_after(got.get("retry_after")), random_value()
+        )
+        if delay > remaining:
+            raise ValueError(
+                f"invoice reopen exhausted the {REOPEN_BUDGET_SECONDS:.0f}-second HTTP 429 admission budget"
+            )
+        sleep(delay)
+        attempt += 1
+
+
 def journey(user, step, action, p, barcode, prices, replies):
     if action == 0:
         code = p["items"][0]["item_code"]
@@ -140,24 +205,7 @@ def journey(user, step, action, p, barcode, prices, replies):
     ):
         raise ValueError("retry changed reference")
     if action in (3, 4):
-        for attempt in range(6):
-            got = user.call(
-                step,
-                "frappe.client.get",
-                {"doctype": "Sales Invoice", "name": name},
-                expected=(200, 429),
-            )
-            if got.get("status") != 429:
-                break
-            time.sleep(0.05 * 2**attempt)
-        else:
-            raise ValueError("invoice reopen exhausted six HTTP 429 attempts")
-        if (
-            got["docstatus"] != 1
-            or got["name"] != name
-            or got["customer"] != p["customer"]
-        ):
-            raise ValueError("reopen mismatch")
+        reopen_committed_invoice(user, step, p, name)
 
 
 def check_batch(log, batch, checkpoint, results, before):

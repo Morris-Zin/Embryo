@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from bench import (
     LANE,
+    PERF_EDGE_PORT,
     PROJECTS,
     REPORT,
     SALE,
@@ -46,7 +47,7 @@ def sample():
     stats = {"memory": int((CGROUP / "memory.current").read_text())}
     try:
         with urllib.request.urlopen(
-            "http://127.0.0.1:18088/metrics", timeout=1
+            f"http://127.0.0.1:{PERF_EDGE_PORT}/metrics", timeout=1
         ) as response:
             metrics = json.load(response)
             stats["in_flight"] = metrics["in_flight"]
@@ -223,7 +224,20 @@ def report_outcome(events):
         if event.get("status") == 200 and event.get("step") in REPORT_KINDS
     }
     failed = any("failure" in event for event in events)
-    return {"complete": REPORT_KINDS <= successful, "failed": failed}
+    gross_profit_reports = [
+        event
+        for event in events
+        if event.get("status") == 200 and event.get("step") == "Gross Profit"
+    ]
+    gross_profit_native = bool(gross_profit_reports) and all(
+        event.get("handler") == "rust" and not event.get("fallback")
+        for event in gross_profit_reports
+    )
+    return {
+        "complete": REPORT_KINDS <= successful,
+        "failed": failed,
+        "gross_profit_native": gross_profit_native,
+    }
 
 
 def observe(manager, stop, interval=20):
@@ -354,7 +368,12 @@ def run(args, after_wave=None):
     report_failure = False
     if observer:
         outcome = report_outcome(manager.log.events)
-        report_failure = outcome["failed"] or not outcome["complete"]
+        report_failure = (
+            outcome["failed"]
+            or not outcome["complete"]
+            or not outcome["gross_profit_native"]
+        )
+
     if not LANE:
         resources = sample()
         failed = any(resources[k] > baseline[k] for k in ("oom", "oom_kill"))

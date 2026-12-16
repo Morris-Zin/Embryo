@@ -97,20 +97,35 @@ class LoadReportOutcomeTests(unittest.TestCase):
     def test_report_outcome_requires_both_report_kinds(self):
         self.assertEqual(
             load.report_outcome([{"step": "Stock Balance", "status": 200}]),
-            {"complete": False, "failed": False},
+            {"complete": False, "failed": False, "gross_profit_native": False},
         )
         self.assertEqual(
             load.report_outcome([
                 {"step": "Stock Balance", "status": 200},
                 {"step": "Gross Profit", "status": 200},
             ]),
-            {"complete": True, "failed": False},
+            {"complete": True, "failed": False, "gross_profit_native": False},
         )
 
     def test_report_outcome_records_failures(self):
         self.assertEqual(
             load.report_outcome([{"step": "Gross Profit", "failure": "timeout"}]),
-            {"complete": False, "failed": True},
+            {"complete": False, "failed": True, "gross_profit_native": False},
+        )
+
+    def test_report_outcome_marks_native_gross_profit(self):
+        self.assertEqual(
+            load.report_outcome([
+                {"step": "Stock Balance", "status": 200, "handler": "rust", "fallback": ""},
+                {"step": "Gross Profit", "status": 200, "handler": "rust", "fallback": ""},
+            ]),
+            {"complete": True, "failed": False, "gross_profit_native": True},
+        )
+        self.assertEqual(
+            load.report_outcome([
+                {"step": "Gross Profit", "status": 200, "handler": "python", "fallback": "fallback"}
+            ])["gross_profit_native"],
+            False,
         )
 
 
