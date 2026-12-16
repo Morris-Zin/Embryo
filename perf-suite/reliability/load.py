@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from bench import (
     LANE,
+    PERF_EDGE_PORT,
     PROJECTS,
     REPORT,
     SALE,
@@ -46,7 +47,7 @@ def sample():
     stats = {"memory": int((CGROUP / "memory.current").read_text())}
     try:
         with urllib.request.urlopen(
-            "http://127.0.0.1:18088/metrics", timeout=1
+            f"http://127.0.0.1:{PERF_EDGE_PORT}/metrics", timeout=1
         ) as response:
             metrics = json.load(response)
             stats["in_flight"] = metrics["in_flight"]
