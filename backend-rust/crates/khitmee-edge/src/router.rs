@@ -1501,11 +1501,18 @@ enum OracleValidatedAuthContext {
     Unavailable,
 }
 
-async fn oracle_logged_user(state: &AppState, headers: &HeaderMap) -> OracleLoggedUser {
+async fn oracle_logged_user(
+    state: &AppState,
+    headers: &HeaderMap,
+    param_sid: Option<&str>,
+) -> OracleLoggedUser {
     let mut request = state.http_client.get(format!(
         "{}/api/method/frappe.auth.get_logged_user",
         state.config.oracle_url
     ));
+    if let Some(sid) = param_sid.filter(|sid| !sid.trim().is_empty()) {
+        request = request.query(&[("sid", sid)]);
+    }
     if let Some(authorization) = headers.get(http::header::AUTHORIZATION) {
         request = request.header(http::header::AUTHORIZATION, authorization.clone());
     }
@@ -1555,8 +1562,9 @@ async fn oracle_logged_user(state: &AppState, headers: &HeaderMap) -> OracleLogg
 async fn oracle_validated_auth_context(
     state: &AppState,
     headers: &HeaderMap,
+    param_sid: Option<&str>,
 ) -> OracleValidatedAuthContext {
-    let user = match oracle_logged_user(state, headers).await {
+    let user = match oracle_logged_user(state, headers, param_sid).await {
         OracleLoggedUser::User(user) => user,
         OracleLoggedUser::Rejected => return OracleValidatedAuthContext::Rejected,
         OracleLoggedUser::Unavailable => return OracleValidatedAuthContext::Unavailable,
@@ -1656,10 +1664,11 @@ async fn gross_profit_fallback_capacity(
         return None;
     }
 
-    let has_oracle_checkable_credentials = extract_raw_sid(headers, param_str(&params, "sid").as_deref()).is_some()
+    let param_sid = param_str(&params, "sid");
+    let has_oracle_checkable_credentials = extract_raw_sid(headers, param_sid.as_deref()).is_some()
         || has_non_session_auth_credentials(headers);
     let oracle_validation = if authenticated_auth.is_none() && has_oracle_checkable_credentials {
-        Some(oracle_validated_auth_context(state, headers).await)
+        Some(oracle_validated_auth_context(state, headers, param_sid.as_deref()).await)
     } else {
         None
     };
@@ -2524,15 +2533,20 @@ mod tests {
                 "/api/method/frappe.auth.get_logged_user",
                 axum_get({
                     let logged_user_calls = Arc::clone(&logged_user_calls);
-                    move |headers: HeaderMap| {
+                    move |headers: HeaderMap,
+                          query: axum::extract::Query<std::collections::HashMap<String, String>>| {
                         let logged_user_calls = Arc::clone(&logged_user_calls);
                         async move {
                             logged_user_calls.fetch_add(1, AtomicOrdering::SeqCst);
-                            let valid_session = headers
+                            let valid_cookie_session = headers
                                 .get_all(http::header::COOKIE)
                                 .iter()
                                 .filter_map(|value| value.to_str().ok())
                                 .any(|cookie| cookie.split(';').any(|part| part.trim() == "sid=valid-redis"));
+                            let valid_param_session = query
+                                .get("sid")
+                                .is_some_and(|sid| sid == "valid-redis-param");
+                            let valid_session = valid_cookie_session || valid_param_session;
                             let unavailable_validation = headers
                                 .get(http::header::AUTHORIZATION)
                                 .and_then(|value| value.to_str().ok())
@@ -2659,7 +2673,7 @@ mod tests {
             &method,
             &uri,
             &unavailable_headers,
-            body,
+            body.clone(),
             None,
             Instant::now(),
         )
@@ -2673,6 +2687,32 @@ mod tests {
             Some(GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON)
         );
         assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 4);
+        drop(response);
+
+        let param_sid_uri: Uri = "/api/method/frappe.desk.query_report.run?sid=valid-redis-param"
+            .parse()
+            .unwrap();
+        let param_sid_headers = json_headers();
+        let (response, _, _) = proxy_fallback(
+            &state,
+            FallbackReason::UnauthenticatedOrSessionMiss,
+            &method,
+            &param_sid_uri,
+            &param_sid_headers,
+            body,
+            None,
+            Instant::now(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response
+                .headers()
+                .get("x-khitmee-capacity-rejection")
+                .and_then(|value| value.to_str().ok()),
+            Some(GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON)
+        );
+        assert_eq!(logged_user_calls.load(AtomicOrdering::SeqCst), 5);
     }
 
     #[test]
