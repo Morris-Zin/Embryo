@@ -5,8 +5,10 @@
 //! - Uncached live `information_schema.TRIGGERS` verification of all 3 `Repost Item Valuation` triggers.
 //! - Exact `REPEATABLE READ` snapshot checking `tabRepost Item Valuation` blocking reposts,
 //!   cumulative completed-repost `(count, max_modified, BIT_XOR(CRC32))` signatures,
-//!   `tabKhitmee Profit Dirty Range`, every day in `tabKhitmee Profit Day State`,
-//!   and bounded replay of visible `tabKhitmee Profit Replay Candidate` rows in `[from_date..=to_date]`.
+//!   `tabKhitmee Profit Dirty Range`, and every day in `tabKhitmee Profit Day State`.
+//!   Requested days are partitioned exactly as `query.py::partition_request_days`: verified
+//!   clean past days read stored rows, while dirty, missing, current, and future days are
+//!   recomputed live in the same snapshot. Visible clean-day replay candidates remain bounded.
 //! - Exact `rust_decimal::Decimal` accumulation from `tabDaily Profit by Shop` with
 //!   `MAX_SAFE_ABS_SUM` envelope check, `expand_warehouse_scope` (`lft..rgt`),
 //!   blank warehouse exclusion for `Warehouse` ONLY (included for `Monthly`),
@@ -25,12 +27,14 @@ use khitmee_proto::{
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Map, Value, json};
+use sqlx::mysql::MySqlRow;
 use sqlx::{MySql, MySqlConnection, Pool, Row};
 
-use crate::authz::{
-    ProfitAuthOutcome, authorize_profit_request_for_report, collect_link_filters,
+use crate::authz::{ProfitAuthOutcome, authorize_profit_request_for_report, collect_link_filters};
+use crate::invoice_detail::{
+    InvoiceFilters, InvoiceLineOrder, InvoiceOutput, LinkedReturnMode,
+    detect_cross_voucher_sle_ties, fetch_all_day_invoice_keys, render_invoice_batch,
 };
-use crate::invoice_detail::detect_cross_voucher_sle_ties;
 use crate::rounding::{
     SUMMARY_STORAGE_SCALE, SiteProfitFlags, flt, flt_decimal, is_rounding_ambiguous,
     max_safe_abs_sum, parse_site_profit_flags_checked, resolve_site_now_fast,
@@ -59,6 +63,8 @@ pub const ALLOWED_SUMMARY_FILTER_KEYS: [&str; 7] = [
 const DEFAULT_MAX_OUTPUT_ROWS: usize = 40_000;
 const DEFAULT_MAX_REPLAY_INVOICES: usize = 1_000;
 const DEFAULT_MAX_REPLAY_FAMILY_ROWS: usize = 5_000;
+const LIVE_SUMMARY_INVOICE_BATCH_SIZE: usize = 100;
+const DEFAULT_MAX_LIVE_SUMMARY_ROWS: usize = 200_000;
 
 const MONTH_ABBREVIATIONS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -219,16 +225,18 @@ pub fn value_is_truthy(val: Option<&Value>) -> bool {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
         Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0 || n.as_f64().unwrap_or(0.0) != 0.0,
-        Some(Value::String(s)) => {
-            !matches!(s.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no" | "off")
-        }
+        Some(Value::String(s)) => !matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "" | "0" | "false" | "no" | "off"
+        ),
         Some(Value::Array(a)) => !a.is_empty(),
         Some(Value::Object(o)) => !o.is_empty(),
     }
 }
 
 pub fn has_padded_string_filter(map: &Map<String, Value>) -> bool {
-    map.values().any(|value| matches!(value, Value::String(s) if s.trim() != s))
+    map.values()
+        .any(|value| matches!(value, Value::String(s) if s.trim() != s))
 }
 
 pub fn get_filter_str(map: &Map<String, Value>, key: &str) -> Option<String> {
@@ -389,6 +397,68 @@ pub fn verify_all_days_clean(
     Ok(())
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SummaryDayPartition {
+    pub clean_past_days: Vec<NaiveDate>,
+    pub dirty_past_days: Vec<NaiveDate>,
+    pub missing_days: Vec<NaiveDate>,
+    pub live_days: Vec<NaiveDate>,
+}
+
+/// Split a request into certified clean past days and days that must be evaluated live.
+pub fn partition_summary_days(
+    from_date: NaiveDate,
+    to_date: NaiveDate,
+    site_today: NaiveDate,
+    expected_flags: &SiteProfitFlags,
+    day_states: &HashMap<NaiveDate, DayStateRecord>,
+    repost_sigs: &HashMap<NaiveDate, RepostSignature>,
+    min_dirty_range_effective_date: Option<NaiveDate>,
+) -> SummaryDayPartition {
+    let expected_rounding = expected_flags.rounding_method.as_erpnext_str();
+    let mut partition = SummaryDayPartition::default();
+    let mut current = from_date;
+    while current <= to_date {
+        if current >= site_today {
+            partition.live_days.push(current);
+            current += Duration::days(1);
+            continue;
+        }
+
+        let Some(state) = day_states.get(&current) else {
+            partition.missing_days.push(current);
+            partition.live_days.push(current);
+            current += Duration::days(1);
+            continue;
+        };
+        let current_sig = repost_sigs.get(&current).cloned().unwrap_or_default();
+        let stored_sig = RepostSignature {
+            completed_count: state.repost_completed_count,
+            watermark: state.repost_watermark,
+            set_digest: state.repost_set_digest,
+        };
+        let covered_by_dirty_range = min_dirty_range_effective_date.is_some_and(|d| current >= d);
+        let is_clean = state.status == "clean"
+            && state.built_generation == state.dirty_generation
+            && state.calc_version == expected_flags.calc_version
+            && state.currency_precision == expected_flags.currency_precision
+            && state.float_precision == expected_flags.float_precision
+            && state.rounding_method == expected_rounding
+            && state.is_additive_safe
+            && stored_sig == current_sig
+            && !covered_by_dirty_range;
+
+        if is_clean {
+            partition.clean_past_days.push(current);
+        } else {
+            partition.dirty_past_days.push(current);
+            partition.live_days.push(current);
+        }
+        current += Duration::days(1);
+    }
+    partition
+}
+
 pub fn max_precision_exceeds_storage(flags: &SiteProfitFlags) -> bool {
     flags.currency_precision.max(flags.float_precision) > SUMMARY_STORAGE_SCALE
 }
@@ -534,7 +604,10 @@ pub fn aggregate_stored_and_replay_rows(
             group.abs_qty_sum += row.normal_abs_qty_sum;
             group.abs_base_sum += row.normal_abs_base_sum;
             group.abs_buying_sum += row.normal_abs_buying_sum;
-            merge_first_seen_key(&mut group.first_seen_key, row.normal_first_seen_key.as_deref());
+            merge_first_seen_key(
+                &mut group.first_seen_key,
+                row.normal_first_seen_key.as_deref(),
+            );
         }
 
         // Unlinked return bucket
@@ -578,14 +651,17 @@ pub fn aggregate_stored_and_replay_rows(
         group.abs_qty_sum += contrib.qty.abs();
         group.abs_base_sum += contrib.base_amount.abs();
         group.abs_buying_sum += contrib.buying_amount.abs();
-        merge_first_seen_key(&mut group.first_seen_key, Some(contrib.first_seen_key.as_str()));
+        merge_first_seen_key(
+            &mut group.first_seen_key,
+            Some(contrib.first_seen_key.as_str()),
+        );
     }
 
     let qty_cap = max_safe_abs_sum(float_precision);
     let money_cap = max_safe_abs_sum(currency_precision);
-    let cap_exceeded = groups.values().any(|g| {
-        g.abs_qty_sum > qty_cap || g.abs_base_sum.max(g.abs_buying_sum) > money_cap
-    });
+    let cap_exceeded = groups
+        .values()
+        .any(|g| g.abs_qty_sum > qty_cap || g.abs_base_sum.max(g.abs_buying_sum) > money_cap);
 
     let estimated_output_rows = groups.len() + 1;
     SummaryAggregation {
@@ -673,9 +749,9 @@ fn aggregate_sql_grouped_rows(
 
     let qty_cap = max_safe_abs_sum(float_precision);
     let money_cap = max_safe_abs_sum(currency_precision);
-    let cap_exceeded = groups.iter().any(|g| {
-        g.abs_qty_sum > qty_cap || g.abs_base_sum.max(g.abs_buying_sum) > money_cap
-    });
+    let cap_exceeded = groups
+        .iter()
+        .any(|g| g.abs_qty_sum > qty_cap || g.abs_base_sum.max(g.abs_buying_sum) > money_cap);
 
     let estimated_output_rows = groups.len() + 1;
     SqlGroupedSummaryAggregation {
@@ -762,7 +838,11 @@ fn format_ordered_summary_groups(
         let gross_profit_val = flt_decimal(gross_profit, currency_precision, rounding_method);
 
         let avg_selling_rate = if qty_val != 0.0 {
-            flt(selling_val / qty_val, Some(float_precision), rounding_method)
+            flt(
+                selling_val / qty_val,
+                Some(float_precision),
+                rounding_method,
+            )
         } else {
             0.0
         };
@@ -782,7 +862,10 @@ fn format_ordered_summary_groups(
         };
 
         let mut row = Map::new();
-        row.insert(group_field.to_string(), Value::String(group.group_id.clone()));
+        row.insert(
+            group_field.to_string(),
+            Value::String(group.group_id.clone()),
+        );
         row.insert("qty".to_string(), json!(qty_val));
         row.insert("avg._selling_rate".to_string(), json!(avg_selling_rate));
         row.insert("valuation_rate".to_string(), json!(valuation_rate));
@@ -998,7 +1081,12 @@ pub async fn run_summary_report(
     {
         return Ok(EngineOutcome::fallback(reason));
     }
-    if crate::stock_balance::link_titles_may_apply(pool, crate::stock_balance::GP_SUMMARY_LINK_DOCTYPES).await? {
+    if crate::stock_balance::link_titles_may_apply(
+        pool,
+        crate::stock_balance::GP_SUMMARY_LINK_DOCTYPES,
+    )
+    .await?
+    {
         return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
             "report_link_titles".to_owned(),
         )));
@@ -1077,8 +1165,7 @@ fn shop_bucket_columns(bucket: &str, filtered_to_present: bool) -> String {
 
 fn build_shop_day_groups_sql(
     company_q: &str,
-    from_q: &str,
-    to_q: &str,
+    clean_days: &[NaiveDate],
     group_by: SummaryGroupBy,
     warehouse_filter_q: Option<&str>,
     include_returns: bool,
@@ -1088,9 +1175,14 @@ fn build_shop_day_groups_sql(
         SummaryGroupBy::Monthly => ("EXTRACT(YEAR_MONTH FROM `posting_date`)", "''"),
     };
 
+    let date_in = clean_days
+        .iter()
+        .map(|day| sql_quote_date(*day))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut conditions = vec![
         format!("`company` = {company_q}"),
-        format!("`posting_date` BETWEEN {from_q} AND {to_q}"),
+        format!("`posting_date` IN ({date_in})"),
     ];
 
     if include_returns {
@@ -1136,6 +1228,190 @@ fn build_shop_day_groups_sql(
     )
 }
 
+fn parse_stored_shop_group_row(row: &MySqlRow) -> Result<StoredShopGroupRow, EngineError> {
+    Ok(StoredShopGroupRow {
+        posting_date: row.try_get("posting_date")?,
+        warehouse: row
+            .try_get::<Option<String>, _>("warehouse")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        normal_has_rows: row_i64(row, "normal_has_rows"),
+        normal_qty: row.try_get("normal_qty").unwrap_or(Decimal::ZERO),
+        normal_base_amount: row.try_get("normal_base_amount").unwrap_or(Decimal::ZERO),
+        normal_buying_amount: row.try_get("normal_buying_amount").unwrap_or(Decimal::ZERO),
+        normal_abs_qty_sum: row.try_get("normal_abs_qty_sum").unwrap_or(Decimal::ZERO),
+        normal_abs_base_sum: row.try_get("normal_abs_base_sum").unwrap_or(Decimal::ZERO),
+        normal_abs_buying_sum: row
+            .try_get("normal_abs_buying_sum")
+            .unwrap_or(Decimal::ZERO),
+        normal_first_seen_key: row
+            .try_get::<Option<String>, _>("normal_first_seen_key")
+            .ok()
+            .flatten(),
+        unlinked_return_has_rows: row_i64(row, "unlinked_return_has_rows"),
+        unlinked_return_qty: row.try_get("unlinked_return_qty").unwrap_or(Decimal::ZERO),
+        unlinked_return_base_amount: row
+            .try_get("unlinked_return_base_amount")
+            .unwrap_or(Decimal::ZERO),
+        unlinked_return_buying_amount: row
+            .try_get("unlinked_return_buying_amount")
+            .unwrap_or(Decimal::ZERO),
+        unlinked_return_abs_qty_sum: row
+            .try_get("unlinked_return_abs_qty_sum")
+            .unwrap_or(Decimal::ZERO),
+        unlinked_return_abs_base_sum: row
+            .try_get("unlinked_return_abs_base_sum")
+            .unwrap_or(Decimal::ZERO),
+        unlinked_return_abs_buying_sum: row
+            .try_get("unlinked_return_abs_buying_sum")
+            .unwrap_or(Decimal::ZERO),
+        unlinked_return_first_seen_key: row
+            .try_get::<Option<String>, _>("unlinked_return_first_seen_key")
+            .ok()
+            .flatten(),
+    })
+}
+
+fn decimal_from_rendered_float(value: f64) -> Option<Decimal> {
+    if !value.is_finite() {
+        return None;
+    }
+    let rendered = value.to_string();
+    Decimal::from_str(&rendered)
+        .ok()
+        .or_else(|| Decimal::from_scientific(&rendered).ok())
+}
+
+fn rendered_amounts_precision_safe(
+    qty: f64,
+    base_amount: f64,
+    buying_amount: f64,
+    flags: &SiteProfitFlags,
+) -> bool {
+    flt(qty, Some(flags.float_precision), flags.rounding_method) == qty
+        && flt(
+            base_amount,
+            Some(flags.currency_precision),
+            flags.rounding_method,
+        ) == base_amount
+        && flt(
+            buying_amount,
+            Some(flags.currency_precision),
+            flags.rounding_method,
+        ) == buying_amount
+}
+
+async fn collect_live_summary_contributions(
+    conn: &mut MySqlConnection,
+    filters: &SummaryFilters,
+    warehouse_scope: Option<&[String]>,
+    live_days: &[NaiveDate],
+    flags: &SiteProfitFlags,
+) -> Result<Result<Vec<ReplayContribution>, FallbackReason>, EngineError> {
+    if live_days.is_empty() {
+        return Ok(Ok(Vec::new()));
+    }
+    if let Some(scope) = warehouse_scope
+        && scope.is_empty()
+    {
+        return Ok(Ok(Vec::new()));
+    }
+
+    let invoice_filters = InvoiceFilters {
+        company: filters.company.clone(),
+        from_date: filters.from_date,
+        to_date: filters.to_date,
+        warehouse: filters.warehouse.clone(),
+        include_returned_invoices: filters.include_returned_invoices,
+        customer: None,
+        item_code: None,
+        brand: None,
+        sales_invoice: None,
+        currency: filters.currency.clone(),
+        invoice_page: None,
+    };
+    let mut contributions = Vec::new();
+
+    for day in live_days {
+        let invoice_keys =
+            fetch_all_day_invoice_keys(conn, &invoice_filters, warehouse_scope, *day).await?;
+        for chunk in invoice_keys.chunks(LIVE_SUMMARY_INVOICE_BATCH_SIZE) {
+            let invoice_names: Vec<String> = chunk.iter().map(|(name, _)| name.clone()).collect();
+            let mut posting_times: HashMap<String, NaiveTime> = HashMap::with_capacity(chunk.len());
+            for (name, posting_time) in chunk {
+                posting_times.insert(name.clone(), *posting_time);
+            }
+
+            let rendered = match render_invoice_batch(
+                conn,
+                &invoice_filters,
+                warehouse_scope,
+                &invoice_names,
+                flags,
+                filters.currency.as_deref(),
+                LinkedReturnMode::Reject,
+                InvoiceOutput::ReportTree(InvoiceLineOrder::Export),
+            )
+            .await?
+            {
+                Ok(rows) => rows,
+                Err(reason) => return Ok(Err(reason)),
+            };
+
+            for row in rendered {
+                if row.indent == Some(2.0) {
+                    return Ok(Err(FallbackReason::ProductBundle));
+                }
+                if row.indent != Some(1.0) {
+                    continue;
+                }
+                let Some(qty) = row.qty else {
+                    return Ok(Err(FallbackReason::SetBReplayRequired));
+                };
+                if !rendered_amounts_precision_safe(
+                    qty,
+                    row.selling_amount,
+                    row.buying_amount,
+                    flags,
+                ) {
+                    return Ok(Err(FallbackReason::SetBReplayRequired));
+                }
+                let (Some(qty_decimal), Some(base_decimal), Some(buying_decimal)) = (
+                    decimal_from_rendered_float(qty),
+                    decimal_from_rendered_float(row.selling_amount),
+                    decimal_from_rendered_float(row.buying_amount),
+                ) else {
+                    return Ok(Err(FallbackReason::SetBReplayRequired));
+                };
+                let Some(invoice_name) = row.parent_invoice.as_ref() else {
+                    return Ok(Err(FallbackReason::SetBReplayRequired));
+                };
+                let Some(posting_time) = posting_times.get(invoice_name) else {
+                    return Ok(Err(FallbackReason::SetBReplayRequired));
+                };
+
+                contributions.push(ReplayContribution {
+                    sales_invoice: invoice_name.clone(),
+                    posting_date: *day,
+                    warehouse: row.warehouse.clone().unwrap_or_default(),
+                    qty: qty_decimal,
+                    base_amount: base_decimal,
+                    buying_amount: buying_decimal,
+                    first_seen_key: make_phase_first_seen_key(1, *day, *posting_time),
+                });
+                if contributions.len() > DEFAULT_MAX_LIVE_SUMMARY_ROWS {
+                    return Ok(Err(FallbackReason::UnknownEdgeCase(
+                        "live_summary_row_budget_exceeded".to_owned(),
+                    )));
+                }
+            }
+        }
+    }
+
+    Ok(Ok(contributions))
+}
+
 async fn execute_summary_batched(
     conn: &mut MySqlConnection,
     filters: &SummaryFilters,
@@ -1159,15 +1435,6 @@ async fn execute_summary_batched(
         ),
         None => String::new(),
     };
-
-    let shop_agg_sql = build_shop_day_groups_sql(
-        &co_q,
-        &from_q,
-        &to_q,
-        filters.group_by,
-        wh_q.as_deref(),
-        filters.include_returned_invoices,
-    );
 
     let batch_sql = format!(
         "SELECT 1 AS `_rs`, CAST(COUNT(DISTINCT `TRIGGER_NAME`) AS SIGNED) AS `cnt` \
@@ -1210,20 +1477,8 @@ async fn execute_summary_batched(
            WHERE `company` = {co_q} AND `docstatus` = 1 AND `status` = 'Completed' \
              AND `posting_date` <= {to_q} \
            ORDER BY `posting_date` ASC; \
-         SELECT 8 AS `_rs`, `rc`.`sales_invoice`, \
-                COALESCE(`si`.`is_return`, 0) AS `is_return`, \
-                CASE WHEN `si`.`return_against` IS NOT NULL AND `si`.`return_against` != '' THEN 1 ELSE 0 END AS `has_return_against` \
-           FROM ( \
-             SELECT DISTINCT `sales_invoice` \
-             FROM `{tab_rc}` \
-             WHERE `company` = {co_q} AND `posting_date` BETWEEN {from_q} AND {to_q} \
-               AND `sales_invoice` IS NOT NULL AND `sales_invoice` != '' \
-             ORDER BY `sales_invoice` ASC \
-             LIMIT {replay_limit} \
-           ) AS `rc` \
-           LEFT JOIN `{tab_si}` AS `si` ON `si`.`name` = `rc`.`sales_invoice`; \
          {wh_stmt}\
-         {shop_agg_sql}",
+",
         t0 = REQUIRED_RIV_TRIGGERS[0],
         t1 = REQUIRED_RIV_TRIGGERS[1],
         t2 = REQUIRED_RIV_TRIGGERS[2],
@@ -1232,8 +1487,6 @@ async fn execute_summary_batched(
         tab_riv = schema_catalog::TAB_REPOST_ITEM_VALUATION,
         tab_dirty = schema_catalog::TAB_KHITMEE_PROFIT_DIRTY_RANGE,
         tab_day = schema_catalog::TAB_KHITMEE_PROFIT_DAY_STATE,
-        tab_rc = schema_catalog::TAB_KHITMEE_PROFIT_REPLAY_CANDIDATE,
-        tab_si = schema_catalog::TAB_SALES_INVOICE,
     );
 
     let rows = raw_fetch_all_conn(conn, &batch_sql).await?;
@@ -1279,20 +1532,36 @@ async fn execute_summary_batched(
                     .ok()
                     .flatten()
                     .filter(|s| !s.is_empty());
-                utc_now = row.try_get::<Option<NaiveDateTime>, _>("utc_now").ok().flatten();
-                db_now = row.try_get::<Option<NaiveDateTime>, _>("db_now").ok().flatten();
+                utc_now = row
+                    .try_get::<Option<NaiveDateTime>, _>("utc_now")
+                    .ok()
+                    .flatten();
+                db_now = row
+                    .try_get::<Option<NaiveDateTime>, _>("db_now")
+                    .ok()
+                    .flatten();
             }
             5 => {
-                min_blocking = row.try_get::<Option<NaiveDate>, _>("min_blocking").ok().flatten();
-                min_dirty_eff = row.try_get::<Option<NaiveDate>, _>("min_dirty_eff").ok().flatten();
+                min_blocking = row
+                    .try_get::<Option<NaiveDate>, _>("min_blocking")
+                    .ok()
+                    .flatten();
+                min_dirty_eff = row
+                    .try_get::<Option<NaiveDate>, _>("min_dirty_eff")
+                    .ok()
+                    .flatten();
             }
             6 => {
                 let posting_date: NaiveDate = row.try_get("posting_date")?;
                 let record = DayStateRecord {
                     posting_date,
                     status: row.try_get::<String, _>("status").unwrap_or_default(),
-                    dirty_generation: row.try_get::<Option<i64>, _>("dirty_generation")?.unwrap_or(0),
-                    built_generation: row.try_get::<Option<i64>, _>("built_generation")?.unwrap_or(0),
+                    dirty_generation: row
+                        .try_get::<Option<i64>, _>("dirty_generation")?
+                        .unwrap_or(0),
+                    built_generation: row
+                        .try_get::<Option<i64>, _>("built_generation")?
+                        .unwrap_or(0),
                     calc_version: row_i64(&row, "calc_version") as i32,
                     currency_precision: row_i64(&row, "currency_precision") as i32,
                     float_precision: row_i64(&row, "float_precision") as i32,
@@ -1320,21 +1589,6 @@ async fn execute_summary_batched(
                 let entry_crc = row_u64(&row, "entry_crc");
                 completed_reposts.push((row_date, modified, entry_crc));
             }
-            8 => {
-                let si_name: String = row.try_get("sales_invoice").unwrap_or_default();
-                if !si_name.is_empty() {
-                    all_replay_count += 1;
-                    let is_return = row_i64(&row, "is_return") != 0;
-                    let has_return_against = row_i64(&row, "has_return_against") != 0;
-                    // When `include_returned_invoices == false`, unlinked returns are NEVER visible.
-                    let visible = filters.include_returned_invoices
-                        || !is_return
-                        || has_return_against;
-                    if visible {
-                        visible_replay_ids.push(si_name);
-                    }
-                }
-            }
             9 => {
                 if let Ok(name) = row.try_get::<String, _>("name")
                     && !name.is_empty()
@@ -1342,55 +1596,15 @@ async fn execute_summary_batched(
                     wh_scope_rows.push(name);
                 }
             }
-            10 => {
-                stored_rows.push(StoredShopGroupRow {
-                    posting_date: row.try_get("posting_date")?,
-                    warehouse: row
-                        .try_get::<Option<String>, _>("warehouse")
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default(),
-                    normal_has_rows: row_i64(&row, "normal_has_rows"),
-                    normal_qty: row.try_get("normal_qty").unwrap_or(Decimal::ZERO),
-                    normal_base_amount: row.try_get("normal_base_amount").unwrap_or(Decimal::ZERO),
-                    normal_buying_amount: row.try_get("normal_buying_amount").unwrap_or(Decimal::ZERO),
-                    normal_abs_qty_sum: row.try_get("normal_abs_qty_sum").unwrap_or(Decimal::ZERO),
-                    normal_abs_base_sum: row.try_get("normal_abs_base_sum").unwrap_or(Decimal::ZERO),
-                    normal_abs_buying_sum: row.try_get("normal_abs_buying_sum").unwrap_or(Decimal::ZERO),
-                    normal_first_seen_key: row
-                        .try_get::<Option<String>, _>("normal_first_seen_key")
-                        .ok()
-                        .flatten(),
-                    unlinked_return_has_rows: row_i64(&row, "unlinked_return_has_rows"),
-                    unlinked_return_qty: row.try_get("unlinked_return_qty").unwrap_or(Decimal::ZERO),
-                    unlinked_return_base_amount: row
-                        .try_get("unlinked_return_base_amount")
-                        .unwrap_or(Decimal::ZERO),
-                    unlinked_return_buying_amount: row
-                        .try_get("unlinked_return_buying_amount")
-                        .unwrap_or(Decimal::ZERO),
-                    unlinked_return_abs_qty_sum: row
-                        .try_get("unlinked_return_abs_qty_sum")
-                        .unwrap_or(Decimal::ZERO),
-                    unlinked_return_abs_base_sum: row
-                        .try_get("unlinked_return_abs_base_sum")
-                        .unwrap_or(Decimal::ZERO),
-                    unlinked_return_abs_buying_sum: row
-                        .try_get("unlinked_return_abs_buying_sum")
-                        .unwrap_or(Decimal::ZERO),
-                    unlinked_return_first_seen_key: row
-                        .try_get::<Option<String>, _>("unlinked_return_first_seen_key")
-                        .ok()
-                        .flatten(),
-                });
-            }
             _ => {}
         }
     }
 
     // Gate 1: Uncached active-database repost trigger check.
     if triggers_found as usize != REQUIRED_RIV_TRIGGERS.len() {
-        return Ok(EngineOutcome::fallback(FallbackReason::BlockingRepostActive));
+        return Ok(EngineOutcome::fallback(
+            FallbackReason::BlockingRepostActive,
+        ));
     }
 
     // Gate 2: Precision envelope.
@@ -1430,40 +1644,70 @@ async fn execute_summary_batched(
             }
         }
     };
-    if filters.to_date >= site_today {
-        return Ok(EngineOutcome::fallback(
-            FallbackReason::MissingOrDirtyProfitDays,
-        ));
-    }
-
-    // Gate 4: Blocking repost check & day-state coverage.
     if min_blocking.is_some() {
-        return Ok(EngineOutcome::fallback(FallbackReason::BlockingRepostActive));
-    }
-    let expected_days = (filters.to_date - filters.from_date).num_days() as usize + 1;
-    if day_states.len() != expected_days {
         return Ok(EngineOutcome::fallback(
-            FallbackReason::MissingOrDirtyProfitDays,
+            FallbackReason::BlockingRepostActive,
         ));
     }
 
-    // Gate 5: Cumulative completed repost signatures + strict ADR-0001 clean-day proof.
-    let repost_sigs = build_cumulative_repost_signatures(
-        &completed_reposts,
-        filters.from_date,
-        filters.to_date,
-    );
-    if let Err(reason) = verify_all_days_clean(
+    let repost_sigs =
+        build_cumulative_repost_signatures(&completed_reposts, filters.from_date, filters.to_date);
+    let partition = partition_summary_days(
         filters.from_date,
         filters.to_date,
         site_today,
         &flags,
         &day_states,
         &repost_sigs,
-        min_blocking,
         min_dirty_eff,
-    ) {
-        return Ok(EngineOutcome::fallback(reason));
+    );
+
+    if partition.dirty_past_days.len() + partition.missing_days.len() > 7 {
+        return Ok(EngineOutcome::fallback(
+            FallbackReason::MissingOrDirtyProfitDays,
+        ));
+    }
+
+    if !partition.clean_past_days.is_empty() {
+        let date_in = partition
+            .clean_past_days
+            .iter()
+            .map(|day| sql_quote_date(*day))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let replay_sql = format!(
+            "SELECT 8 AS `_rs`, `rc`.`sales_invoice`,                     COALESCE(`si`.`is_return`, 0) AS `is_return`,                     CASE WHEN `si`.`return_against` IS NOT NULL AND `si`.`return_against` != '' THEN 1 ELSE 0 END AS `has_return_against`              FROM (                SELECT DISTINCT `sales_invoice`                FROM `{tab_rc}`                WHERE `company` = {co_q} AND `posting_date` IN ({date_in})                  AND `sales_invoice` IS NOT NULL AND `sales_invoice` != ''                ORDER BY `sales_invoice` ASC                LIMIT {replay_limit}              ) AS `rc`              LEFT JOIN `{tab_si}` AS `si` ON `si`.`name` = `rc`.`sales_invoice`",
+            tab_rc = schema_catalog::TAB_KHITMEE_PROFIT_REPLAY_CANDIDATE,
+            tab_si = schema_catalog::TAB_SALES_INVOICE,
+        );
+        let shop_agg_sql = build_shop_day_groups_sql(
+            &co_q,
+            &partition.clean_past_days,
+            filters.group_by,
+            wh_q.as_deref(),
+            filters.include_returned_invoices,
+        );
+        let certified_rows =
+            raw_fetch_all_conn(conn, &format!("{replay_sql}; {shop_agg_sql}")).await?;
+        for row in certified_rows {
+            match row_rs_tag(&row) {
+                8 => {
+                    let si_name: String = row.try_get("sales_invoice").unwrap_or_default();
+                    if !si_name.is_empty() {
+                        all_replay_count += 1;
+                        let is_return = row_i64(&row, "is_return") != 0;
+                        let has_return_against = row_i64(&row, "has_return_against") != 0;
+                        let visible =
+                            filters.include_returned_invoices || !is_return || has_return_against;
+                        if visible {
+                            visible_replay_ids.push(si_name);
+                        }
+                    }
+                }
+                10 => stored_rows.push(parse_stored_shop_group_row(&row)?),
+                _ => {}
+            }
+        }
     }
 
     // Gate 6: Replay invoice budget check (`DEFAULT_MAX_REPLAY_INVOICES`).
@@ -1497,8 +1741,30 @@ async fn execute_summary_batched(
         }
     };
 
+    let live_contributions = match collect_live_summary_contributions(
+        conn,
+        filters,
+        warehouse_scope.as_deref(),
+        &partition.live_days,
+        &flags,
+    )
+    .await?
+    {
+        Ok(contribs) => contribs,
+        Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+    };
+
+    let mut all_contributions = replay_contributions;
+    all_contributions.extend(live_contributions);
+
+    if all_contributions.len() > DEFAULT_MAX_LIVE_SUMMARY_ROWS {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "combined_live_rows_exceeds_sync_row_budget".to_owned(),
+        )));
+    }
+
     let mut family_counts: HashMap<&str, usize> = HashMap::new();
-    for c in &replay_contributions {
+    for c in &all_contributions {
         let count = family_counts.entry(c.sales_invoice.as_str()).or_insert(0);
         *count += 1;
         if *count > DEFAULT_MAX_REPLAY_FAMILY_ROWS {
@@ -1506,7 +1772,7 @@ async fn execute_summary_batched(
         }
     }
 
-    let aggregation = if replay_contributions.is_empty() {
+    let aggregation = if all_contributions.is_empty() {
         aggregate_sql_grouped_rows(
             stored_rows,
             filters.group_by,
@@ -1521,7 +1787,7 @@ async fn execute_summary_batched(
             estimated_output_rows,
         } = aggregate_stored_and_replay_rows(
             &stored_rows,
-            &replay_contributions,
+            &all_contributions,
             filters.group_by,
             filters.include_returned_invoices,
             warehouse_scope.as_deref(),
@@ -1848,9 +2114,7 @@ async fn replay_set_b_contributions_in_snapshot(
             .entry((parent, parent_item))
             .or_default()
             .push(ReplayPackedComp {
-                parent_detail_docname: prow
-                    .try_get("parent_detail_docname")
-                    .unwrap_or_default(),
+                parent_detail_docname: prow.try_get("parent_detail_docname").unwrap_or_default(),
                 item_code,
                 warehouse: prow
                     .try_get::<Option<String>, _>("warehouse")
@@ -1889,9 +2153,8 @@ async fn replay_set_b_contributions_in_snapshot(
         let item_code: String = row.try_get("item_code").unwrap_or_default();
         let warehouse: String = row.try_get("warehouse").unwrap_or_default();
         let item_master_name: String = row.try_get("item_master_name").unwrap_or_default();
-        let serial_and_batch_bundle: String = row
-            .try_get("serial_and_batch_bundle")
-            .unwrap_or_default();
+        let serial_and_batch_bundle: String =
+            row.try_get("serial_and_batch_bundle").unwrap_or_default();
         let serial_no: String = row.try_get("serial_no").unwrap_or_default();
         let batch_no: String = row.try_get("batch_no").unwrap_or_default();
         let has_serial_no = row_i64(&row, "has_serial_no");
@@ -2019,34 +2282,76 @@ async fn replay_set_b_contributions_in_snapshot(
     let mut tie_pairs: HashSet<(String, String)> = HashSet::new();
 
     for row in sle_rows {
-        let vno: String = row.try_get::<Option<String>, _>("voucher_no").ok().flatten().unwrap_or_default();
+        let vno: String = row
+            .try_get::<Option<String>, _>("voucher_no")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         if !visible_parents.contains(vno.as_str()) {
             continue;
         }
-        let ic: String = row.try_get::<Option<String>, _>("item_code").ok().flatten().unwrap_or_default();
-        let wh: String = row.try_get::<Option<String>, _>("warehouse").ok().flatten().unwrap_or_default();
-        let vdet: String = row.try_get::<Option<String>, _>("voucher_detail_no").ok().flatten().unwrap_or_default();
-        let Some(pdt) = row.try_get::<Option<NaiveDateTime>, _>("posting_datetime").ok().flatten() else {
+        let ic: String = row
+            .try_get::<Option<String>, _>("item_code")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let wh: String = row
+            .try_get::<Option<String>, _>("warehouse")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let vdet: String = row
+            .try_get::<Option<String>, _>("voucher_detail_no")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let Some(pdt) = row
+            .try_get::<Option<NaiveDateTime>, _>("posting_datetime")
+            .ok()
+            .flatten()
+        else {
             return Ok(Err(FallbackReason::SetBReplayRequired));
         };
-        let Some(cr) = row.try_get::<Option<NaiveDateTime>, _>("creation").ok().flatten() else {
+        let Some(cr) = row
+            .try_get::<Option<NaiveDateTime>, _>("creation")
+            .ok()
+            .flatten()
+        else {
             return Ok(Err(FallbackReason::SetBReplayRequired));
         };
         let pair = (ic.clone(), wh.clone());
-        if !seen_orderings.entry(pair.clone()).or_default().insert((pdt, cr)) {
+        if !seen_orderings
+            .entry(pair.clone())
+            .or_default()
+            .insert((pdt, cr))
+        {
             tie_pairs.insert(pair);
         }
         let entry = ReplaySle {
             name: row.try_get::<String, _>("name").unwrap_or_default(),
-            stock_value: row.try_get::<Decimal, _>("stock_value").unwrap_or(Decimal::ZERO).to_f64().unwrap_or(0.0),
-            stock_value_difference: row.try_get::<Decimal, _>("stock_value_difference").unwrap_or(Decimal::ZERO).to_f64().unwrap_or(0.0),
-            actual_qty: row.try_get::<Decimal, _>("actual_qty").unwrap_or(Decimal::ZERO).to_f64().unwrap_or(0.0),
+            stock_value: row
+                .try_get::<Decimal, _>("stock_value")
+                .unwrap_or(Decimal::ZERO)
+                .to_f64()
+                .unwrap_or(0.0),
+            stock_value_difference: row
+                .try_get::<Decimal, _>("stock_value_difference")
+                .unwrap_or(Decimal::ZERO)
+                .to_f64()
+                .unwrap_or(0.0),
+            actual_qty: row
+                .try_get::<Decimal, _>("actual_qty")
+                .unwrap_or(Decimal::ZERO)
+                .to_f64()
+                .unwrap_or(0.0),
             posting_datetime: pdt,
             creation: cr,
         };
         let key = (ic, wh, vno, vdet);
         match latest_sle.get(&key) {
-            Some(prev) if (prev.posting_datetime, prev.creation) >= (entry.posting_datetime, entry.creation) => {}
+            Some(prev)
+                if (prev.posting_datetime, prev.creation)
+                    >= (entry.posting_datetime, entry.creation) => {}
             _ => {
                 latest_sle.insert(key, entry);
             }
@@ -2065,7 +2370,8 @@ async fn replay_set_b_contributions_in_snapshot(
         "set-b replay tie detection"
     );
 
-    let mut zero_predecessor_specs: HashMap<ReplaySleKey, ZeroPredecessorContextSpec> = HashMap::new();
+    let mut zero_predecessor_specs: HashMap<ReplaySleKey, ZeroPredecessorContextSpec> =
+        HashMap::new();
     for line in &all_lines {
         let line_posting_datetime = line.posting_date.and_time(line.posting_time);
         let bundle_key = (line.parent.clone(), line.item_code.clone());
@@ -2214,9 +2520,16 @@ async fn replay_set_b_contributions_in_snapshot(
 
         // Precision safety check matching `query.py:488-493`.
         if flt(qty, Some(flags.float_precision), flags.rounding_method) != qty
-            || flt(base_amount, Some(flags.currency_precision), flags.rounding_method) != base_amount
-            || flt(buying_amount, Some(flags.currency_precision), flags.rounding_method)
-                != buying_amount
+            || flt(
+                base_amount,
+                Some(flags.currency_precision),
+                flags.rounding_method,
+            ) != base_amount
+            || flt(
+                buying_amount,
+                Some(flags.currency_precision),
+                flags.rounding_method,
+            ) != buying_amount
         {
             return Ok(Err(FallbackReason::SetBReplayRequired));
         }
@@ -2528,9 +2841,9 @@ pub(crate) async fn fetch_zero_predecessor_contexts(
             continue;
         }
         let boundary = boundary_for_idx(idx);
-        let boundary_rate = boundary
-            .as_ref()
-            .and_then(|boundary| average_rate_from_boundary(boundary, spec.qty, &spec.valuation_method));
+        let boundary_rate = boundary.as_ref().and_then(|boundary| {
+            average_rate_from_boundary(boundary, spec.qty, &spec.valuation_method)
+        });
         if boundary_rate.is_some() {
             continue;
         }
@@ -2743,10 +3056,10 @@ fn resolve_replay_sle_buying_raw(
         match context.predecessor_stock_value {
             Some(v) if v != 0.0 => v,
             _ => {
-                let boundary_rate = context
-                    .boundary_sle
-                    .as_ref()
-                    .and_then(|boundary| valuation_method.and_then(|method| average_rate_from_boundary(boundary, qty, method)));
+                let boundary_rate = context.boundary_sle.as_ref().and_then(|boundary| {
+                    valuation_method
+                        .and_then(|method| average_rate_from_boundary(boundary, qty, method))
+                });
                 let average_rate = boundary_rate
                     .or(context.last_valuation_rate)
                     .or(item_fallback_rate);
@@ -2892,13 +3205,8 @@ mod tests {
                     2,
                     true,
                 );
-                let fast = aggregate_sql_grouped_rows(
-                    rows.clone(),
-                    group_by,
-                    include_returns,
-                    3,
-                    2,
-                );
+                let fast =
+                    aggregate_sql_grouped_rows(rows.clone(), group_by, include_returns, 3, 2);
 
                 assert_eq!(fast.cap_exceeded, reference.cap_exceeded);
                 assert_eq!(fast.estimated_output_rows, reference.estimated_output_rows);
@@ -2933,10 +3241,12 @@ mod tests {
 
     #[test]
     fn shop_group_sql_projects_only_buckets_visible_to_the_response() {
+        let clean_days: Vec<NaiveDate> = (0..31)
+            .map(|offset| d(2026, 1, 1) + Duration::days(offset))
+            .collect();
         let without_returns = build_shop_day_groups_sql(
             "'Company'",
-            "'2026-01-01'",
-            "'2026-01-31'",
+            &clean_days,
             SummaryGroupBy::Warehouse,
             None,
             false,
@@ -2950,8 +3260,7 @@ mod tests {
 
         let with_returns = build_shop_day_groups_sql(
             "'Company'",
-            "'2026-01-01'",
-            "'2026-01-31'",
+            &clean_days,
             SummaryGroupBy::Monthly,
             None,
             true,
@@ -2962,12 +3271,108 @@ mod tests {
         assert!(with_returns.contains(
             "CAST(COALESCE(SUM(CASE WHEN `unlinked_return_has_rows` <> 0 THEN `unlinked_return_qty` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `unlinked_return_qty`"
         ));
-        assert!(with_returns.contains(
-            "(`normal_has_rows` <> 0 OR `unlinked_return_has_rows` <> 0)"
-        ));
+        assert!(
+            with_returns.contains("(`normal_has_rows` <> 0 OR `unlinked_return_has_rows` <> 0)")
+        );
         assert!(with_returns.contains("GROUP BY EXTRACT(YEAR_MONTH FROM `posting_date`)"));
         assert!(!with_returns.contains("CHAR_LENGTH(`warehouse`) > 0"));
         assert!(without_returns.len() < with_returns.len());
+    }
+
+    fn clean_day_state(posting_date: NaiveDate, flags: &SiteProfitFlags) -> DayStateRecord {
+        DayStateRecord {
+            posting_date,
+            status: "clean".to_string(),
+            dirty_generation: 7,
+            built_generation: 7,
+            calc_version: flags.calc_version,
+            currency_precision: flags.currency_precision,
+            float_precision: flags.float_precision,
+            rounding_method: flags.rounding_method.as_erpnext_str().to_string(),
+            is_additive_safe: true,
+            repost_completed_count: 0,
+            repost_watermark: None,
+            repost_set_digest: 0,
+        }
+    }
+
+    #[test]
+    fn partition_summary_days_splits_clean_dirty_missing_and_today() {
+        let flags = SiteProfitFlags::default();
+        let mut states = HashMap::new();
+        states.insert(d(2026, 1, 1), clean_day_state(d(2026, 1, 1), &flags));
+        let mut dirty = clean_day_state(d(2026, 1, 2), &flags);
+        dirty.built_generation = 6;
+        states.insert(d(2026, 1, 2), dirty);
+
+        let partition = partition_summary_days(
+            d(2026, 1, 1),
+            d(2026, 1, 4),
+            d(2026, 1, 4),
+            &flags,
+            &states,
+            &HashMap::new(),
+            None,
+        );
+
+        assert_eq!(partition.clean_past_days, vec![d(2026, 1, 1)]);
+        assert_eq!(partition.dirty_past_days, vec![d(2026, 1, 2)]);
+        assert_eq!(partition.missing_days, vec![d(2026, 1, 3)]);
+        assert_eq!(
+            partition.live_days,
+            vec![d(2026, 1, 2), d(2026, 1, 3), d(2026, 1, 4)]
+        );
+    }
+
+    #[test]
+    fn partition_summary_days_treats_dirty_range_coverage_as_live() {
+        let flags = SiteProfitFlags::default();
+        let mut states = HashMap::new();
+        for day in [d(2026, 1, 1), d(2026, 1, 2), d(2026, 1, 3)] {
+            states.insert(day, clean_day_state(day, &flags));
+        }
+
+        let partition = partition_summary_days(
+            d(2026, 1, 1),
+            d(2026, 1, 3),
+            d(2026, 1, 4),
+            &flags,
+            &states,
+            &HashMap::new(),
+            Some(d(2026, 1, 2)),
+        );
+
+        assert_eq!(partition.clean_past_days, vec![d(2026, 1, 1)]);
+        assert_eq!(partition.live_days, vec![d(2026, 1, 2), d(2026, 1, 3)]);
+    }
+
+    #[test]
+    fn partition_summary_days_treats_repost_signature_mismatch_as_live() {
+        let flags = SiteProfitFlags::default();
+        let day = d(2026, 1, 1);
+        let mut states = HashMap::new();
+        states.insert(day, clean_day_state(day, &flags));
+        let mut signatures = HashMap::new();
+        signatures.insert(
+            day,
+            RepostSignature {
+                completed_count: 1,
+                watermark: None,
+                set_digest: 9,
+            },
+        );
+
+        let partition =
+            partition_summary_days(day, day, d(2026, 1, 2), &flags, &states, &signatures, None);
+
+        assert!(partition.clean_past_days.is_empty());
+        assert_eq!(partition.live_days, vec![day]);
+    }
+
+    #[test]
+    fn rendered_float_decimal_conversion_accepts_python_scientific_shape() {
+        assert_eq!(decimal_from_rendered_float(1e-7), Some(Decimal::new(1, 7)));
+        assert_eq!(decimal_from_rendered_float(f64::NAN), None);
     }
 
     #[test]
@@ -2985,13 +3390,19 @@ mod tests {
     fn fifo_stock_queue_rate_dilutes_unsatisfied_qty_like_erpnext() {
         let rate = fifo_lifo_stock_queue_rate("[[2.0, 10.0], [2.0, 20.0]]", -5.0, "FIFO").unwrap();
         assert!((rate - 12.0).abs() < 1e-9);
-        assert_eq!(fifo_lifo_stock_queue_rate("[[-2.0, 10.0]]", -1.0, "FIFO"), None);
+        assert_eq!(
+            fifo_lifo_stock_queue_rate("[[-2.0, 10.0]]", -1.0, "FIFO"),
+            None
+        );
         assert_eq!(fifo_lifo_stock_queue_rate("not-json", -1.0, "FIFO"), None);
     }
 
     #[test]
     fn fifo_stock_queue_rate_rounds_near_zero_totals_like_erpnext() {
-        assert_eq!(fifo_lifo_stock_queue_rate("[[0.00000009, 10.0]]", 1.0, "FIFO"), Some(0.0));
+        assert_eq!(
+            fifo_lifo_stock_queue_rate("[[0.00000009, 10.0]]", 1.0, "FIFO"),
+            Some(0.0)
+        );
         assert_eq!(
             fifo_lifo_stock_queue_rate("[[1.0, 10.0]]", -1.00000009, "FIFO"),
             Some(10.0)

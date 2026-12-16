@@ -30,6 +30,7 @@ use crate::rounding::{
     SUMMARY_STORAGE_SCALE, SiteProfitFlags, flt, is_rounding_ambiguous, load_site_profit_flags,
     max_safe_abs_sum, site_now,
 };
+use crate::sql_batch::row_u64;
 use crate::summary::{RepostSignature, verify_repost_triggers_installed};
 
 pub const SINGLE_FLIGHT_LOCK_NAME: &str = "khitmee_profit_summary_rebuilder";
@@ -920,11 +921,7 @@ async fn compute_day_snapshot_in_tx(
             .try_get::<Option<NaiveDateTime>, _>("watermark")
             .ok()
             .flatten(),
-        set_digest: sig_row
-            .try_get::<Option<u64>, _>("set_digest")
-            .ok()
-            .flatten()
-            .unwrap_or(0),
+        set_digest: row_u64(&sig_row, "set_digest"),
     };
 
     // Load all submitted non-opening invoice lines on `claim.posting_date`.

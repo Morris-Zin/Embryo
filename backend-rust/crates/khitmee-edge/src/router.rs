@@ -1394,6 +1394,12 @@ async fn proxy_fallback(
             .record_fallback(code, started.elapsed().as_micros() as u64);
         return (resp, "oracle-proxy", Some(code));
     }
+    tracing::info!(
+        native_fallback_reason = code,
+        native_fallback_detail = ?reason,
+        path = %uri.path(),
+        "native engine requested oracle fallback"
+    );
     if let Some((response, reason)) =
         gross_profit_fallback_capacity(state, uri, headers, &body_bytes, authenticated_auth).await
     {

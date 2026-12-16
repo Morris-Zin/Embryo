@@ -1709,12 +1709,12 @@ pub async fn fetch_day_invoice_names_keyset(
 
 /// Fetch ALL ordered Phase-1 invoice names for a single day in ONE single query (~25 KiB for 1,000
 /// invoices), eliminating multi-batch cursor roundtrips and preventing any cursor-boundary drops!
-pub async fn fetch_all_day_invoice_names(
+pub async fn fetch_all_day_invoice_keys(
     conn: &mut MySqlConnection,
     filters: &InvoiceFilters,
     warehouse_scope: Option<&[String]>,
     day: NaiveDate,
-) -> Result<Vec<String>, EngineError> {
+) -> Result<Vec<(String, NaiveTime)>, EngineError> {
     if let Some(scope) = warehouse_scope
         && scope.is_empty()
     {
@@ -1781,9 +1781,27 @@ pub async fn fetch_all_day_invoice_names(
     let rows = raw_fetch_all_conn(conn, &sql).await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        out.push(row.try_get::<String, _>("name")?);
+        out.push((
+            row.try_get::<String, _>("name")?,
+            row_naive_time(&row, "time_key"),
+        ));
     }
     Ok(out)
+}
+
+pub async fn fetch_all_day_invoice_names(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    warehouse_scope: Option<&[String]>,
+    day: NaiveDate,
+) -> Result<Vec<String>, EngineError> {
+    Ok(
+        fetch_all_day_invoice_keys(conn, filters, warehouse_scope, day)
+            .await?
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect(),
+    )
 }
 
 /// Fetch ordered Phase-0 standalone linked-return invoice names in `[from_date..=to_date]`
