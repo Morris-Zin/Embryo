@@ -420,6 +420,12 @@ impl DirectLedgerEngine {
             )));
         }
         let money_in_million = rtt1.money_in_million;
+        if !rtt1.money_number_format_supported {
+            tx.rollback().await?;
+            return Ok(EngineOutcome::Fallback(FallbackReason::UnknownEdgeCase(
+                "unsupported_number_format".to_string(),
+            )));
+        }
 
         if rtt1.has_bg_req {
             tx.rollback().await?;
@@ -2135,7 +2141,6 @@ struct SinglesSnapshot {
     profit_day_float_precision: i32,
     time_zone: Option<String>,
     system_language: Option<String>,
-    system_number_format: Option<String>,
     disable_rounded_total: bool,
     allow_negative_stock: bool,
     auto_insert_price_list_rate_if_missing: bool,
@@ -2154,6 +2159,7 @@ struct Rtt1Parsed {
     singles: SinglesSnapshot,
     session_language: String,
     money_in_million: bool,
+    money_number_format_supported: bool,
     warehouses: BTreeMap<String, WarehouseSnapshot>,
 }
 
@@ -2262,7 +2268,7 @@ fn build_rtt1_sql(
     let _ = writeln!(
         sql,
         "SELECT 4 AS `__rs`, `doctype`, `field`, `value` FROM `{TAB_SINGLES}` \
-         WHERE (`doctype` = 'System Settings' AND `field` IN ('rounding_method', 'currency_precision', 'float_precision', 'time_zone', 'language', 'number_format')) \
+         WHERE (`doctype` = 'System Settings' AND `field` IN ('rounding_method', 'currency_precision', 'float_precision', 'time_zone', 'language')) \
             OR (`doctype` = 'Global Defaults' AND `field` IN ('disable_rounded_total')) \
             OR (`doctype` = 'Stock Settings' AND `field` IN ('allow_negative_stock', 'stock_frozen_upto', 'auto_insert_price_list_rate_if_missing')) \
             OR (`doctype` = 'Accounts Settings' AND `field` IN ('acc_frozen_upto')){lock_suffix};"
@@ -2271,7 +2277,7 @@ fn build_rtt1_sql(
     // 5. `tabDefaultValue` defaults for Profit Day State flags
     sql.push_str(
         "SELECT 5 AS `__rs`, `defkey`, `defvalue` FROM `tabDefaultValue` \
-         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method');\n",
+         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method', 'number_format');\n",
     );
 
     // 6. `tabWarehouse` lookup (resolves `company` before RTT #2!)
@@ -2488,10 +2494,6 @@ fn parse_rtt1_rows(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string),
-        system_number_format: get_s("System Settings", "number_format")
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string),
         disable_rounded_total: parse_bool(get_s("Global Defaults", "disable_rounded_total")),
         allow_negative_stock: parse_bool(get_s("Stock Settings", "allow_negative_stock")),
         auto_insert_price_list_rate_if_missing: parse_bool(get_s(
@@ -2511,9 +2513,23 @@ fn parse_rtt1_rows(
     } else {
         None
     }
-    .or_else(|| singles.system_number_format.clone())
+    .or_else(|| def_map.get("number_format").cloned())
     .unwrap_or_else(|| "#,###.##".to_string());
     let money_in_million = number_format != "#,##,###.##";
+    let money_number_format_supported = matches!(
+        number_format.as_str(),
+        "#,###.##"
+            | "#.###,##"
+            | "# ###.##"
+            | "# ###,##"
+            | "#'###.##"
+            | "#, ###.##"
+            | "#,##,###.##"
+            | "#,###.###"
+            | "#.###"
+            | "#,###"
+            | "#.########"
+    );
 
     Ok(Rtt1Parsed {
         items_map,
@@ -2527,6 +2543,7 @@ fn parse_rtt1_rows(
         singles,
         session_language,
         money_in_million,
+        money_number_format_supported,
         warehouses,
     })
 }
@@ -3823,51 +3840,53 @@ async fn read_back_sale_parity_tables(
         .fetch_optional(&mut **tx)
         .await?
     {
-        Some(r) => json!({
-            "company": r.try_get::<Option<String>, _>("company")?,
-            "customer": r.try_get::<Option<String>, _>("customer")?,
-            "posting_date": r.try_get::<Option<NaiveDate>, _>("posting_date")?.map(|d| d.to_string()),
-            "currency": r.try_get::<Option<String>, _>("currency")?,
-            "conversion_rate": r.try_get::<Decimal, _>("conversion_rate")?.to_string(),
-            "selling_price_list": r.try_get::<Option<String>, _>("selling_price_list")?,
-            "price_list_currency": r.try_get::<Option<String>, _>("price_list_currency")?,
-            "plc_conversion_rate": r.try_get::<Decimal, _>("plc_conversion_rate")?.to_string(),
-            "is_pos": r.try_get::<i8, _>("is_pos")?,
-            "update_stock": r.try_get::<i8, _>("update_stock")?,
-            "set_warehouse": r.try_get::<Option<String>, _>("set_warehouse")?,
-            "cost_center": r.try_get::<Option<String>, _>("cost_center")?,
-            "tax_category": r.try_get::<Option<String>, _>("tax_category")?,
-            "po_no": r.try_get::<Option<String>, _>("po_no")?,
-            "language": r.try_get::<Option<String>, _>("language")?,
-            "title": r.try_get::<Option<String>, _>("title")?,
-            "letter_head": r.try_get::<Option<String>, _>("letter_head")?,
-            "total_qty": r.try_get::<Decimal, _>("total_qty")?.to_string(),
-            "base_total": r.try_get::<Decimal, _>("base_total")?.to_string(),
-            "total": r.try_get::<Decimal, _>("total")?.to_string(),
-            "base_net_total": r.try_get::<Decimal, _>("base_net_total")?.to_string(),
-            "net_total": r.try_get::<Decimal, _>("net_total")?.to_string(),
-            "base_grand_total": r.try_get::<Decimal, _>("base_grand_total")?.to_string(),
-            "grand_total": r.try_get::<Decimal, _>("grand_total")?.to_string(),
-            "rounding_adjustment": r.try_get::<Decimal, _>("rounding_adjustment")?.to_string(),
-            "base_rounding_adjustment": r.try_get::<Decimal, _>("base_rounding_adjustment")?.to_string(),
-            "rounded_total": r.try_get::<Decimal, _>("rounded_total")?.to_string(),
-            "base_rounded_total": r.try_get::<Decimal, _>("base_rounded_total")?.to_string(),
-            "amount_eligible_for_commission": r.try_get::<Decimal, _>("amount_eligible_for_commission")?.to_string(),
-            "in_words": r.try_get::<Option<String>, _>("in_words")?,
-            "base_in_words": r.try_get::<Option<String>, _>("base_in_words")?,
-            "disable_rounded_total": r.try_get::<i8, _>("disable_rounded_total")?,
-            "paid_amount": r.try_get::<Decimal, _>("paid_amount")?.to_string(),
-            "base_paid_amount": r.try_get::<Decimal, _>("base_paid_amount")?.to_string(),
-            "outstanding_amount": r.try_get::<Decimal, _>("outstanding_amount")?.to_string(),
-            "change_amount": r.try_get::<Decimal, _>("change_amount")?.to_string(),
-            "base_change_amount": r.try_get::<Decimal, _>("base_change_amount")?.to_string(),
-            "discount_amount": r.try_get::<Decimal, _>("discount_amount")?.to_string(),
-            "total_taxes_and_charges": r.try_get::<Decimal, _>("total_taxes_and_charges")?.to_string(),
-            "status": r.try_get::<Option<String>, _>("status")?,
-            "debit_to": r.try_get::<Option<String>, _>("debit_to")?,
-            "is_return": r.try_get::<i8, _>("is_return")?,
-            "docstatus": r.try_get::<i8, _>("docstatus")?,
-        }),
+        Some(r) => {
+            let mut obj = serde_json::Map::new();
+            obj.insert("company".to_string(), json!(r.try_get::<Option<String>, _>("company")?));
+            obj.insert("customer".to_string(), json!(r.try_get::<Option<String>, _>("customer")?));
+            obj.insert("posting_date".to_string(), json!(r.try_get::<Option<NaiveDate>, _>("posting_date")?.map(|d| d.to_string())));
+            obj.insert("currency".to_string(), json!(r.try_get::<Option<String>, _>("currency")?));
+            obj.insert("conversion_rate".to_string(), json!(r.try_get::<Decimal, _>("conversion_rate")?.to_string()));
+            obj.insert("selling_price_list".to_string(), json!(r.try_get::<Option<String>, _>("selling_price_list")?));
+            obj.insert("price_list_currency".to_string(), json!(r.try_get::<Option<String>, _>("price_list_currency")?));
+            obj.insert("plc_conversion_rate".to_string(), json!(r.try_get::<Decimal, _>("plc_conversion_rate")?.to_string()));
+            obj.insert("is_pos".to_string(), json!(r.try_get::<i8, _>("is_pos")?));
+            obj.insert("update_stock".to_string(), json!(r.try_get::<i8, _>("update_stock")?));
+            obj.insert("set_warehouse".to_string(), json!(r.try_get::<Option<String>, _>("set_warehouse")?));
+            obj.insert("cost_center".to_string(), json!(r.try_get::<Option<String>, _>("cost_center")?));
+            obj.insert("tax_category".to_string(), json!(r.try_get::<Option<String>, _>("tax_category")?));
+            obj.insert("po_no".to_string(), json!(r.try_get::<Option<String>, _>("po_no")?));
+            obj.insert("language".to_string(), json!(r.try_get::<Option<String>, _>("language")?));
+            obj.insert("title".to_string(), json!(r.try_get::<Option<String>, _>("title")?));
+            obj.insert("letter_head".to_string(), json!(r.try_get::<Option<String>, _>("letter_head")?));
+            obj.insert("total_qty".to_string(), json!(r.try_get::<Decimal, _>("total_qty")?.to_string()));
+            obj.insert("base_total".to_string(), json!(r.try_get::<Decimal, _>("base_total")?.to_string()));
+            obj.insert("total".to_string(), json!(r.try_get::<Decimal, _>("total")?.to_string()));
+            obj.insert("base_net_total".to_string(), json!(r.try_get::<Decimal, _>("base_net_total")?.to_string()));
+            obj.insert("net_total".to_string(), json!(r.try_get::<Decimal, _>("net_total")?.to_string()));
+            obj.insert("base_grand_total".to_string(), json!(r.try_get::<Decimal, _>("base_grand_total")?.to_string()));
+            obj.insert("grand_total".to_string(), json!(r.try_get::<Decimal, _>("grand_total")?.to_string()));
+            obj.insert("rounding_adjustment".to_string(), json!(r.try_get::<Decimal, _>("rounding_adjustment")?.to_string()));
+            obj.insert("base_rounding_adjustment".to_string(), json!(r.try_get::<Decimal, _>("base_rounding_adjustment")?.to_string()));
+            obj.insert("rounded_total".to_string(), json!(r.try_get::<Decimal, _>("rounded_total")?.to_string()));
+            obj.insert("base_rounded_total".to_string(), json!(r.try_get::<Decimal, _>("base_rounded_total")?.to_string()));
+            obj.insert("amount_eligible_for_commission".to_string(), json!(r.try_get::<Decimal, _>("amount_eligible_for_commission")?.to_string()));
+            obj.insert("in_words".to_string(), json!(r.try_get::<Option<String>, _>("in_words")?));
+            obj.insert("base_in_words".to_string(), json!(r.try_get::<Option<String>, _>("base_in_words")?));
+            obj.insert("disable_rounded_total".to_string(), json!(r.try_get::<i8, _>("disable_rounded_total")?));
+            obj.insert("paid_amount".to_string(), json!(r.try_get::<Decimal, _>("paid_amount")?.to_string()));
+            obj.insert("base_paid_amount".to_string(), json!(r.try_get::<Decimal, _>("base_paid_amount")?.to_string()));
+            obj.insert("outstanding_amount".to_string(), json!(r.try_get::<Decimal, _>("outstanding_amount")?.to_string()));
+            obj.insert("change_amount".to_string(), json!(r.try_get::<Decimal, _>("change_amount")?.to_string()));
+            obj.insert("base_change_amount".to_string(), json!(r.try_get::<Decimal, _>("base_change_amount")?.to_string()));
+            obj.insert("discount_amount".to_string(), json!(r.try_get::<Decimal, _>("discount_amount")?.to_string()));
+            obj.insert("total_taxes_and_charges".to_string(), json!(r.try_get::<Decimal, _>("total_taxes_and_charges")?.to_string()));
+            obj.insert("status".to_string(), json!(r.try_get::<Option<String>, _>("status")?));
+            obj.insert("debit_to".to_string(), json!(r.try_get::<Option<String>, _>("debit_to")?));
+            obj.insert("is_return".to_string(), json!(r.try_get::<i8, _>("is_return")?));
+            obj.insert("docstatus".to_string(), json!(r.try_get::<i8, _>("docstatus")?));
+            Value::Object(obj)
+        },
         None => json!({}),
     };
 
