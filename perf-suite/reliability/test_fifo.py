@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 import fifo
 
-
 KM01026_ROWS = [
     [
         "Shop 1 - KMD",
@@ -44,9 +43,11 @@ def source(root, name="INV-1"):
 
 
 def replay_rows(rows):
-    with tempfile.TemporaryDirectory() as temporary:
-        with patch.object(fifo, "rows", return_value=rows):
-            return fifo.replay("edge", [source(Path(temporary))])
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        patch.object(fifo, "rows", return_value=rows),
+    ):
+        return fifo.replay("edge", [source(Path(temporary))])
 
 
 class FifoReplayTests(unittest.TestCase):
