@@ -767,7 +767,7 @@ export component FrappeFormView inherits Rectangle {
                         font-family: Theme.font-family;
                         font-size: Theme.font-size-16;
                         font-weight: Theme.font-weight-medium;
-                        color: #7c7c7c;
+                        color: Theme.breadcrumb-text;
                         vertical-alignment: center;
                     }
                 }
@@ -782,7 +782,7 @@ export component FrappeFormView inherits Rectangle {
                 if !root.single-doctype: Text {
                     width: 13px;
                     text: "/";
-                    color: #7c7c7c;
+                    color: Theme.breadcrumb-text;
                     font-family: Theme.font-family;
                     font-size: Theme.font-size-14;
                     horizontal-alignment: center;
@@ -1188,9 +1188,9 @@ export component FrappeFormView inherits Rectangle {
                                 status-text := Text {
                                     text: row.status; x: 6px; width: max(0px, parent.width - 12px); height: parent.height;
                                     overflow: elide; vertical-alignment: center;
-                                    color: row.status-theme == "green" ? (Theme.dark ? #9be3b8 : #226344) :
-                                        row.status-theme == "blue" ? (Theme.dark ? #a5d2ff : #0e578e) :
-                                        row.status-theme == "orange" ? (Theme.dark ? #ffd38a : #7e4c00) :
+                                    color: row.status-theme == "green" ? Theme.success-text :
+                                        row.status-theme == "blue" ? Theme.info-text :
+                                        row.status-theme == "orange" ? Theme.warning-text :
                                         row.status-theme == "red" ? Theme.danger-hover : Theme.text-muted;
                                 }
                             }

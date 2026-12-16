@@ -22,7 +22,7 @@ export component ReportChartDialog inherits Rectangle {
     callback apply(int, int, bool);
     callback add-to-dashboard();
     callback close();
-    background: #0006;
+    background: Theme.dialog-backdrop;
 
     TouchArea { clicked => { root.close(); } }
     Rectangle {
@@ -83,7 +83,7 @@ export component ReportDashboardDialog inherits Rectangle {
     callback search(string);
     callback save(string, string, int, string);
     callback close();
-    background: #0006;
+    background: Theme.dialog-backdrop;
     TouchArea { clicked => { root.close(); } }
     Rectangle {
         width: min(500px, parent.width - 48px); height: root.card ? 282px : 230px;
