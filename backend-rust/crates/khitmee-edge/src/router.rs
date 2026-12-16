@@ -1465,6 +1465,14 @@ fn has_non_session_auth_credentials(headers: &HeaderMap) -> bool {
         && parts.next().is_none()
 }
 
+fn is_bounded_fast_invoice_page(report_name: &str, filter_map: &Map<String, Value>) -> bool {
+    report_name == "Fast Gross Profit"
+        && filter_map.get("group_by").and_then(Value::as_str) == Some("Invoice")
+        && filter_map.get("invoice_page").is_some_and(|value| {
+            !value.is_null() && value.as_str() != Some("")
+        })
+}
+
 async fn gross_profit_fallback_capacity(
     state: &AppState,
     uri: &Uri,
@@ -1487,6 +1495,9 @@ async fn gross_profit_fallback_capacity(
     }
     let filters = parse_json_value(params.get("filters")).ok()?;
     let filter_map = normalize_filter_map(&filters).ok()?;
+    if is_bounded_fast_invoice_page(report_name, &filter_map) {
+        return None;
+    }
     match preflight_gross_profit_fallback(&state.pool, &filter_map).await {
         Ok(GrossProfitFallbackPreflight::ExceedsBudget { input_rows, .. }) => Some((
             gross_profit_capacity_response(
@@ -2133,6 +2144,30 @@ mod tests {
             HeaderValue::from_static("malformed"),
         );
         assert!(!has_non_session_auth_credentials(&headers));
+    }
+
+    #[test]
+    fn fast_invoice_pages_remain_bounded_when_fallback_is_needed() {
+        let filters = serde_json::json!({
+            "group_by": "Invoice",
+            "invoice_page": 1
+        });
+        assert!(is_bounded_fast_invoice_page(
+            "Fast Gross Profit",
+            filters.as_object().unwrap()
+        ));
+        assert!(!is_bounded_fast_invoice_page(
+            "Gross Profit",
+            filters.as_object().unwrap()
+        ));
+        for value in [Value::Null, Value::String(String::new())] {
+            let mut object = filters.as_object().unwrap().clone();
+            object.insert("invoice_page".to_string(), value);
+            assert!(!is_bounded_fast_invoice_page("Fast Gross Profit", &object));
+        }
+        let mut object = filters.as_object().unwrap().clone();
+        object.insert("group_by".to_string(), Value::String("Warehouse".to_string()));
+        assert!(!is_bounded_fast_invoice_page("Fast Gross Profit", &object));
     }
 
     #[test]
