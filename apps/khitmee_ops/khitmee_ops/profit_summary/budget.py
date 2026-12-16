@@ -126,6 +126,8 @@ def _tree_lft_rgt(doctype: str, name: str):
 
 
 def _parse_filter_value(value):
+	if not isinstance(value, str):
+		return value
 	parse_json = getattr(frappe, "parse_json", None) if frappe is not None else None
 	if callable(parse_json):
 		return parse_json(value)
