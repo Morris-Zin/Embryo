@@ -33,7 +33,8 @@ use sqlx::{MySql, MySqlConnection, Pool, Row};
 use crate::authz::{ProfitAuthOutcome, authorize_profit_request_for_report, collect_link_filters};
 use crate::invoice_detail::{
     InvoiceFilters, InvoiceLineOrder, InvoiceOutput, LinkedReturnMode,
-    detect_cross_voucher_sle_ties, fetch_all_day_invoice_keys, render_invoice_batch,
+    UnabsorbedPhase0LinkedReturnKey, detect_cross_voucher_sle_ties, fetch_all_day_invoice_keys,
+    fetch_unabsorbed_phase0_linked_return_keys, render_invoice_batch,
 };
 use crate::rounding::{
     SUMMARY_STORAGE_SCALE, SiteProfitFlags, flt, flt_decimal, is_rounding_ambiguous,
@@ -1302,6 +1303,14 @@ fn rendered_amounts_precision_safe(
         ) == buying_amount
 }
 
+fn standalone_linked_return_touches_live_day(
+    keys: &[UnabsorbedPhase0LinkedReturnKey],
+    live_days: &[NaiveDate],
+) -> bool {
+    keys.iter()
+        .any(|key| live_days.contains(&key.posting_date))
+}
+
 async fn collect_live_summary_contributions(
     conn: &mut MySqlConnection,
     filters: &SummaryFilters,
@@ -1331,6 +1340,12 @@ async fn collect_live_summary_contributions(
         currency: filters.currency.clone(),
         invoice_page: None,
     };
+    let standalone_linked_returns =
+        fetch_unabsorbed_phase0_linked_return_keys(conn, &invoice_filters, warehouse_scope).await?;
+    if standalone_linked_return_touches_live_day(&standalone_linked_returns, live_days) {
+        return Ok(Err(FallbackReason::ReturnOrDebitNote));
+    }
+
     let mut contributions = Vec::new();
 
     for day in live_days {
@@ -3373,6 +3388,26 @@ mod tests {
     fn rendered_float_decimal_conversion_accepts_python_scientific_shape() {
         assert_eq!(decimal_from_rendered_float(1e-7), Some(Decimal::new(1, 7)));
         assert_eq!(decimal_from_rendered_float(f64::NAN), None);
+    }
+
+    #[test]
+    fn standalone_linked_return_on_live_day_is_detected() {
+        let live_day = d(2026, 1, 3);
+        let original_before_range = "ACC-SINV-2025-00001";
+        let standalone_return = UnabsorbedPhase0LinkedReturnKey {
+            name: "ACC-SINV-RET-2026-00001".to_string(),
+            return_against: original_before_range.to_string(),
+            posting_date: live_day,
+        };
+
+        assert!(standalone_linked_return_touches_live_day(
+            &[standalone_return.clone()],
+            &[live_day]
+        ));
+        assert!(!standalone_linked_return_touches_live_day(
+            &[standalone_return],
+            &[d(2026, 1, 4)]
+        ));
     }
 
     #[test]
