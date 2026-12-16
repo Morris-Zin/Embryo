@@ -78,7 +78,7 @@ def backend_command():
     ]
 
 
-def start(pair):
+def start(pair, extra_services=None):
     lane, arm = pair
     name = f"reliability-{arm}-{lane}"
     port = 18100 + lane * 3
@@ -119,6 +119,9 @@ def start(pair):
         target = name + "-" + volume
         copy_volume(f"reliability-{arm}-template-{volume}", target)
         volumes[volume] = {"name": target, "external": True}
+    if extra_services:
+        for service, values in extra_services.items():
+            services.setdefault(service, {}).update(values)
     overlay = json.dumps({"services": services, "volumes": volumes})
     subprocess.run(
         [*compose(name, "4gb" if stock else "2gb-radical"), "-f", "-", "up", "-d"],

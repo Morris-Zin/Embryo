@@ -213,10 +213,10 @@ def wave(
     return names
 
 
-def observe(manager, stop):
+def observe(manager, stop, interval=20):
     today = datetime.datetime.now(ZoneInfo("Asia/Yangon")).date()
     index = 0
-    while not stop.wait(20):
+    while not stop.is_set():
         filters = {
             "company": COMPANY,
             "from_date": str(today - datetime.timedelta(days=30)),
@@ -244,6 +244,8 @@ def observe(manager, stop):
         except (KeyError, ValueError, RuntimeError, TypeError) as exc:
             manager.log.write({"step": kind, "failure": str(exc)[:400]})
         index += 1
+        if stop.wait(interval):
+            break
 
 
 def run(args, after_wave=None):
@@ -269,11 +271,11 @@ def run(args, after_wave=None):
     observer = None
     if args.reports:
         manager = Employee("edge", "manager0", Log(log.root / "manager"))
-        observer = threading.Thread(target=observe, args=(manager, stop))
+        observer = threading.Thread(target=observe, args=(manager, stop, args.report_interval))
     for i in range(args.users):
         if i >= (6 if observer else 7):
             time.sleep(2.6)
-        users.append(Employee("edge", f"cashier{i}", log))
+        users.append(Employee("edge", f"cashier{i % 24}", log))
     pool = [ThreadPoolExecutor(1) for user in users]
     names = []
     baseline = sample()
@@ -355,9 +357,10 @@ if __name__ == "__main__":
     parser.add_argument("seed", type=int)
     parser.add_argument("count", type=int)
     parser.add_argument("rates", type=int, nargs="+")
-    parser.add_argument("--users", type=int, choices=range(1, 25), default=20)
+    parser.add_argument("--users", type=int, choices=range(1, 31), default=20)
     parser.add_argument("--single", action="store_true")
     parser.add_argument("--reports", action="store_true")
+    parser.add_argument("--report-interval", type=float, default=20)
     args = parser.parse_args()
     if min(args.rates) < 0 or args.count < 1 or (not LANE and not min(args.rates)):
         parser.error("positive count, rate 0 only for unconstrained lanes")
