@@ -566,7 +566,7 @@ warmup_read_only_http() {
 sync_khitmee_ops
 
 if [[ "$PROFILE" == "2gb-radical" ]]; then
-  python_services=(backend)
+  python_services=(backend queue)
 else
   python_services=(backend scheduler)
   if [[ "$PROFILE" == "2gb-guest" ]]; then
@@ -595,6 +595,7 @@ fi
 wait_for_service_running backend 180
 if [[ "$PROFILE" == "2gb-radical" ]]; then
   wait_for_service_running khitmee-edge 120
+  wait_for_service_running queue 120
   compose exec -T frontend nginx -s reload >/dev/null 2>&1 || true
 fi
 if [[ "$PROFILE" == "2gb-guest" ]]; then
@@ -833,13 +834,13 @@ if [[ "$PROFILE" == "2gb-guest" ]]; then
   echo "Verifying whole-guest cgroup limits and container process membership..."
   EXPECT_SALE_POSTING="$WITH_SALE_POSTING" EXPECT_WRITE_ADMISSION="$WITH_WRITE_ADMISSION" EXPECT_EDGE_SEARCH="$WITH_EDGE_SEARCH" bash "$SCRIPT_DIR/verify_guest_cgroup.sh"
 elif [[ "$PROFILE" == "2gb-radical" ]]; then
-  echo "Verifying 7-service radical topology inside khitmeeperf.slice..."
+  echo "Verifying 8-service radical topology inside khitmeeperf.slice..."
   python3 - "$PROJECT_NAME" <<'PY_RADICAL_CHECK'
 import json, subprocess, sys
 project = sys.argv[1]
 ids = [x for x in subprocess.check_output(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}"], text=True).splitlines() if x]
 infos = json.loads(subprocess.check_output(["docker", "inspect", *ids], text=True)) if ids else []
-expected = {"db", "backend", "khitmee-edge", "khitmee-scheduler", "redis-cache", "redis-queue", "frontend"}
+expected = {"db", "backend", "queue", "khitmee-edge", "khitmee-scheduler", "redis-cache", "redis-queue", "frontend"}
 found = set()
 for info in infos:
     svc = ((info.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")

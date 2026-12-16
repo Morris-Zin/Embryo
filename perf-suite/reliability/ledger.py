@@ -10,28 +10,11 @@ SLE_COLS = oracle.SLE_COLS
 TABLES = {
     "Sales Invoice": (
         "name",
-        (
-            *oracle.SALES_INVOICE_COLS[:-1],
-            "cost_center",
-            "amount_eligible_for_commission",
-            "in_words",
-            "base_in_words",
-            "letter_head",
-            "language",
-            "title",
-            "tax_category",
-            "po_no",
-            "docstatus",
-        ),
+        oracle.SALES_INVOICE_COLS,
     ),
     "Sales Invoice Item": (
         "parent",
-        (
-            *oracle.SALES_INVOICE_ITEM_COLS,
-            "company_total_stock",
-            "margin_type",
-            "image",
-        ),
+        oracle.SALES_INVOICE_ITEM_COLS,
     ),
     "Sales Invoice Payment": ("parent", oracle.SALES_INVOICE_PAYMENT_COLS),
     "Sales Taxes and Charges": (
