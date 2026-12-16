@@ -518,6 +518,34 @@ mod tests {
     }
 
     #[test]
+    fn fifo_issue_503_nine_place_tie_matches_erpnext_python_float() {
+        let mut state = WarehouseValuationState::from_prev_sle(
+            dec("500"),
+            dec("15.9280046"),
+            dec("7964.0023"),
+            Some("[[14.0, 15.4565], [7.0, 15.735414], [479.0, 15.9446]]"),
+        )
+        .unwrap();
+
+        let out1 = process_outgoing(&mut state, dec("14"), fifo_ctx()).unwrap();
+        assert_eq!(out1.stock_value, dec("7747.61"));
+        let out2 = process_outgoing(&mut state, dec("3"), fifo_ctx()).unwrap();
+        assert_eq!(out2.stock_value, dec("7700.40"));
+        let out3 = process_outgoing(&mut state, dec("3"), fifo_ctx()).unwrap();
+
+        let python_float_rate = (7700.40_f64 - 3.0_f64 * 15.735414_f64) / 480.0_f64;
+        assert_eq!(
+            decimal_to_clean_f64(out3.valuation_rate).to_bits(),
+            python_float_rate.to_bits()
+        );
+        assert_eq!(out3.stock_value, dec("7653.19"));
+        assert_eq!(
+            flt(out3.valuation_rate, Some(9), RoundingMethod::BankersLegacy),
+            dec("15.944153662")
+        );
+    }
+
+    #[test]
     fn fifo_exact_depletion_emits_zero_sentinel_and_zero_stock_value() {
         let mut state = WarehouseValuationState::from_prev_sle(
             dec("2"),
