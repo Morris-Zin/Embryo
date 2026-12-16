@@ -1,5 +1,5 @@
 //! `DirectLedgerEngine`: Atomic single-transaction MariaDB implementation of `LedgerEngine`
-//! (Phase 4: Speed of Light — 4 pipelined `raw_sql` RTTs, clustered 7+3 PKs, zero `PREPARE`/`CLOSE`).
+//! (Phase 4: Speed of Light — 4 pipelined `raw_sql` RTTs, clustered 8+2 PKs, zero `PREPARE`/`CLOSE`).
 //!
 //! Executes Set A `submit_sale` and `submit_transfer` in 4 multi-statement `raw_sql` roundtrips
 //! (+ `BEGIN`/`COMMIT`) inside ONE `REPEATABLE READ` transaction (vs 5,024–6,147 SQL statements in
@@ -595,7 +595,7 @@ impl DirectLedgerEngine {
         // Compute SLE valuation sequentially per line in `idx` order
         let mut sle_outputs = Vec::with_capacity(validated_lines.len());
         let mut gl_lines = Vec::with_capacity(validated_lines.len());
-        // Phase 4: Clustered 7+3 PK hashes (`z` + 6 random + 3 seq) for 11x-15x faster InnoDB inserts!
+        // Phase 4: Clustered 8+2 PK hashes (`z` + 7 random + 2 seq) for InnoDB insert locality!
         let sii_names = generate_clustered_hashes(validated_lines.len());
         let sle_names = generate_clustered_hashes(validated_lines.len());
 
@@ -1188,7 +1188,7 @@ impl DirectLedgerEngine {
         )
         .expect("validated dst account");
 
-        // Phase 4: Clustered 7+3 PK hashes for SED & SLE!
+        // Phase 4: Clustered 8+2 PK hashes for SED & SLE!
         let sed_names = generate_clustered_hashes(validated_lines.len());
         let sle_names = generate_clustered_hashes(validated_lines.len() * 2);
         let mut sed_data = Vec::with_capacity(validated_lines.len());

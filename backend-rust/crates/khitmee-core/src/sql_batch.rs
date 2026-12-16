@@ -5,8 +5,8 @@
 //! multi-statement MariaDB roundtrip:
 //! - Exact Item-before-Bin canonical locking (`Legacy` & `Adr0003`) without filesorts
 //! - Single-RTT `tabSeries` allocation (zero gaps on rollback, `#53 #1` concurrency-safe)
-//! - Clustered 7+3 PK hashes (`'z'` + 6 random base36 + 3 sequential base36) for 11x-15x faster
-//!   InnoDB clustered B-tree inserts under 96 MiB buffer pool
+//! - Clustered 8+2 PK hashes (`'z'` + 7 random base36 + 2 sequential base36) for
+//!   InnoDB clustered B-tree insert locality under a small buffer pool
 //! - Multi-row batched INSERTs + `UPDATE tabBin JOIN (SELECT ... UNION ALL ...)`
 //! - Atomic `tabKhitmee Idempotency Log` reserve & bind
 //! - Mandatory in-transaction Profit Summary invalidation (`tabKhitmee Profit Day State` / `Dirty Range`)
@@ -77,7 +77,7 @@ pub fn raw_fetch_all_pool<'a>(
 }
 
 const HASH_ALPHABET: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-const CLUSTERED_SEQ_CAP: usize = 36 * 36 * 36; // 46,656 sequential rows per random prefix
+const CLUSTERED_SEQ_CAP: usize = 36 * 36; // 1,296 sequential rows per random prefix
 
 /// Generate a 10-character lowercase alphanumeric hash matching Frappe `^[a-z0-9]{10}$`.
 pub fn generate_frappe_hash() -> String {
@@ -91,29 +91,38 @@ pub fn generate_frappe_hash() -> String {
 }
 
 /// Generate `count` 10-char clustered InnoDB PK hashes (`^[a-z0-9]{10}$`):
-/// `'z'` + 6 random base36 chars (2.18B prefix space) + 3 sequential base36 chars (`000`..`zzz`).
+/// `'z'` + 7 random base36 chars (78.4B prefix space) + 2 sequential base36 chars (`00`..`zz`).
 ///
-/// All rows in a voucher batch land consecutively on 1-2 right-edge B-tree leaf pages instead of
-/// scattering across `N` cold random pages (11x-15x faster on 200-row inserts under 96 MiB BP).
+/// Rows in a voucher batch share one right-edge prefix and sort consecutively instead of
+/// scattering across `N` cold random pages. The 1,296-row sequence span covers the largest
+/// native write batch (400 stock-ledger rows for a 200-line transfer).
 pub fn generate_clustered_hashes(count: usize) -> Vec<String> {
+    let mut rng = rand::thread_rng();
+    generate_clustered_hashes_with_source(count, || rng.gen_range(0..36))
+}
+
+pub fn generate_clustered_hashes_with_source<F>(count: usize, mut next_base36: F) -> Vec<String>
+where
+    F: FnMut() -> usize,
+{
     if count == 0 {
         return Vec::new();
     }
-    let mut rng = rand::thread_rng();
     let mut out = Vec::with_capacity(count);
-    let mut prefix = [0u8; 7];
+    let mut prefix = [0u8; 8];
 
     for i in 0..count {
         let seq = i % CLUSTERED_SEQ_CAP;
         if seq == 0 {
             prefix[0] = b'z';
             for p in &mut prefix[1..] {
-                *p = HASH_ALPHABET[rng.gen_range(0..36)];
+                let digit = next_base36();
+                assert!(digit < 36, "base36 digit out of range");
+                *p = HASH_ALPHABET[digit];
             }
         }
         let mut buf = [0u8; 10];
-        buf[..7].copy_from_slice(&prefix);
-        buf[7] = HASH_ALPHABET[(seq / (36 * 36)) % 36];
+        buf[..8].copy_from_slice(&prefix);
         buf[8] = HASH_ALPHABET[(seq / 36) % 36];
         buf[9] = HASH_ALPHABET[seq % 36];
         // SAFETY: all bytes are ASCII `0-9` / `a-z`.
@@ -1477,25 +1486,56 @@ mod tests {
     fn clustered_hashes_match_frappe_regex_and_share_right_edge_prefix() {
         assert!(generate_clustered_hashes(0).is_empty());
 
-        let hashes = generate_clustered_hashes(250);
+        let mut digit = 10usize;
+        let hashes = generate_clustered_hashes_with_source(250, || {
+            let out = digit;
+            digit += 1;
+            out
+        });
         assert_eq!(hashes.len(), 250);
-        let prefix = &hashes[0][..7];
-        assert!(prefix.starts_with('z'));
+        assert_eq!(&hashes[0][..8], "zabcdefg");
 
         let mut uniq = BTreeSet::new();
         for (i, h) in hashes.iter().enumerate() {
             assert_eq!(h.len(), 10);
             assert!(h.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
-            assert_eq!(&h[..7], prefix, "all 250 rows must cluster on 1 leaf prefix");
+            assert_eq!(&h[..8], "zabcdefg", "all 250 rows must cluster on one prefix");
             if i > 0 {
                 assert!(hashes[i - 1] < *h, "must be strictly ascending for InnoDB B-tree locality");
             }
             assert!(uniq.insert(h.clone()));
         }
-        assert_eq!(&hashes[0][7..], "000");
-        assert_eq!(&hashes[1][7..], "001");
-        assert_eq!(&hashes[35][7..], "00z");
-        assert_eq!(&hashes[36][7..], "010");
+        assert_eq!(&hashes[0][8..], "00");
+        assert_eq!(&hashes[1][8..], "01");
+        assert_eq!(&hashes[35][8..], "0z");
+        assert_eq!(&hashes[36][8..], "10");
+    }
+
+    #[test]
+    fn clustered_hash_source_covers_base36_and_rotates_prefix_after_sequence_span() {
+        let mut digit = 0usize;
+        let mut seen = [false; 36];
+        for _ in 0..6 {
+            let hashes = generate_clustered_hashes_with_source(1, || {
+                let out = digit % 36;
+                digit += 1;
+                out
+            });
+            for b in hashes[0].as_bytes()[1..8].iter().copied() {
+                let idx = HASH_ALPHABET.iter().position(|c| *c == b).unwrap();
+                seen[idx] = true;
+            }
+        }
+        assert!(seen.into_iter().all(|v| v));
+
+        let mut digit = 0usize;
+        let hashes = generate_clustered_hashes_with_source(CLUSTERED_SEQ_CAP + 1, || {
+            let out = digit % 36;
+            digit += 1;
+            out
+        });
+        assert_ne!(&hashes[0][..8], &hashes[CLUSTERED_SEQ_CAP][..8]);
+        assert_eq!(&hashes[CLUSTERED_SEQ_CAP][8..], "00");
     }
 
     #[test]
