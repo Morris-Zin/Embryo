@@ -781,6 +781,24 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertIsNotNone(export_match)
         self.assertIn("proxy_buffering off;", export_match.group(0))
 
+    def test_radical_scheduler_hooks_use_configured_scheduler_token(self):
+        services = load_profile("2gb-radical")
+        backend_env = services["backend"]["environment"]
+        scheduler_env = services["khitmee-scheduler"]["environment"]
+        token = "${KHITMEE_SCHEDULER_TOKEN:-khitmee-local-parity}"
+
+        self.assertEqual(token, backend_env.get("KHITMEE_SCHEDULER_TOKEN"))
+        self.assertEqual(token, scheduler_env.get("KHITMEE_SCHEDULER_TOKEN"))
+        self.assertEqual(f"Bearer {token}", scheduler_env.get("KHITMEE_ORACLE_AUTH"))
+        self.assertEqual(
+            "http://backend:8000/api/method/khitmee_ops.api.internal_scheduler.trigger_repost_entries",
+            scheduler_env.get("KHITMEE_REPOST_HOOK_URL"),
+        )
+        self.assertEqual(
+            "http://backend:8000/api/method/khitmee_ops.api.internal_scheduler.trigger_dispatch_pending_sales",
+            scheduler_env.get("KHITMEE_SALE_POSTING_HOOK_URL"),
+        )
+
     def test_radical_topology_check_expects_every_long_running_compose_service(self):
         base = parse_compose_services(DOCKER_DIR / "compose.base.yaml")
         overlay = parse_compose_services(DOCKER_DIR / "profile-2gb-radical.yaml")
