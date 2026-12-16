@@ -37,7 +37,7 @@ use serde_json::{Map, Value, json};
 use sqlx::MySqlPool;
 use tokio_util::io::ReaderStream;
 
-use crate::auth::{AuthResolution, load_auth_context_for_user, resolve_auth_context};
+use crate::auth::{AuthResolution, extract_raw_sid, load_auth_context_for_user, resolve_auth_context};
 use crate::config::EdgeConfig;
 use crate::metrics::EdgeMetrics;
 use crate::oracle_admission::{
@@ -1352,9 +1352,8 @@ async fn proxy_fallback(
             .record_fallback(code, started.elapsed().as_micros() as u64);
         return (resp, "oracle-proxy", Some(code));
     }
-    if reason.code() != "unauthenticated_or_session_miss"
-        && let Some((response, reason)) =
-            gross_profit_fallback_capacity(state, uri, headers, &body_bytes).await
+    if let Some((response, reason)) =
+        gross_profit_fallback_capacity(state, uri, headers, &body_bytes, &reason).await
     {
         state
             .metrics
@@ -1444,16 +1443,29 @@ fn gross_profit_capacity_response(
         .unwrap()
 }
 
+fn gross_profit_preflight_applies(
+    fallback_reason: &FallbackReason,
+    has_session_credentials: bool,
+) -> bool {
+    fallback_reason != &FallbackReason::UnauthenticatedOrSessionMiss || has_session_credentials
+}
+
 async fn gross_profit_fallback_capacity(
     state: &AppState,
     uri: &Uri,
     headers: &HeaderMap,
     body_bytes: &Bytes,
+    fallback_reason: &FallbackReason,
 ) -> Option<(Response, &'static str)> {
     if uri.path() != "/api/method/frappe.desk.query_report.run" {
         return None;
     }
     let params = extract_frappe_params(uri, headers, body_bytes);
+    let has_session_credentials =
+        extract_raw_sid(headers, param_str(&params, "sid").as_deref()).is_some();
+    if !gross_profit_preflight_applies(fallback_reason, has_session_credentials) {
+        return None;
+    }
     let report_name = params.get("report_name").and_then(Value::as_str)?;
     if !matches!(report_name, "Gross Profit" | "Fast Gross Profit") {
         return None;
@@ -2071,6 +2083,22 @@ mod tests {
         assert_eq!(body["exc_type"], json!("ServiceUnavailable"));
         assert_eq!(body["input_rows"], json!(35_001));
         assert_eq!(body["input_row_budget"], json!(35_000));
+    }
+
+    #[test]
+    fn gross_profit_preflight_covers_session_miss_only_when_credentials_exist() {
+        assert!(!gross_profit_preflight_applies(
+            &FallbackReason::UnauthenticatedOrSessionMiss,
+            false
+        ));
+        assert!(gross_profit_preflight_applies(
+            &FallbackReason::UnauthenticatedOrSessionMiss,
+            true
+        ));
+        assert!(gross_profit_preflight_applies(
+            &FallbackReason::UnsupportedEndpoint,
+            false
+        ));
     }
 
     #[test]
