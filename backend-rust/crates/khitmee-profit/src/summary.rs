@@ -27,7 +27,9 @@ use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Map, Value, json};
 use sqlx::{MySql, MySqlConnection, Pool, Row};
 
-use crate::authz::{ProfitAuthOutcome, authorize_profit_request, collect_link_filters};
+use crate::authz::{
+    ProfitAuthOutcome, authorize_profit_request_for_report, collect_link_filters,
+};
 use crate::invoice_detail::detect_cross_voucher_sle_ties;
 use crate::rounding::{
     SUMMARY_STORAGE_SCALE, SiteProfitFlags, flt, flt_decimal, is_rounding_ambiguous,
@@ -1006,9 +1008,10 @@ pub async fn run_summary_report(
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
     let link_filters = collect_link_filters(filter_map);
-    match authorize_profit_request(
+    match authorize_profit_request_for_report(
         pool,
         auth,
+        &req.report_name,
         &filters.company,
         &from_str,
         &to_str,

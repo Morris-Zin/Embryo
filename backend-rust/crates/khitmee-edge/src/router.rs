@@ -1162,9 +1162,18 @@ async fn execute_hot_route(
             let fs_shape_supported = !is_fs
                 || (!param_sbool_truthy(&params, "custom_columns")
                     && !param_sbool_truthy(&params, "user"));
-            if (!matches!(report_name.as_str(), "Fast Gross Profit" | "Stock Balance") && !is_fs)
+            let is_profit = matches!(report_name.as_str(), "Fast Gross Profit" | "Gross Profit");
+            let profit_shape_supported = !is_profit
+                || (!param_sbool_truthy(&params, "custom_columns")
+                    && !param_sbool_truthy(&params, "user")
+                    && !param_sbool_truthy(&params, "js_filters"));
+            if (!matches!(
+                report_name.as_str(),
+                "Fast Gross Profit" | "Gross Profit" | "Stock Balance"
+            ) && !is_fs)
                 || !stock_shape_supported
                 || !fs_shape_supported
+                || !profit_shape_supported
             {
                 Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint))
             } else {

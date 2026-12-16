@@ -5,7 +5,10 @@ use std::io::BufWriter;
 use std::path::PathBuf;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
-use khitmee_profit::ProfitConfig;
+use khitmee_profit::{
+    ProfitConfig, desk_gross_profit_filter_map, desk_gross_profit_shape_supported,
+    is_native_profit_report,
+};
 use khitmee_profit::authz::{
     collect_link_filters, compute_unrestricted_permission_fingerprint_from_roles,
     is_strictly_single_company_permission,
@@ -423,6 +426,34 @@ fn negative_buying_amount_uses_erpnext_add_abs_formula() {
     assert_eq!(rows[1]["gross_profit_%"], json!(-40.0));
 }
 
+#[test]
+fn desk_gross_profit_routing_shape_is_fail_closed() {
+    assert!(is_native_profit_report("Gross Profit"));
+    assert!(is_native_profit_report("Fast Gross Profit"));
+    assert!(!is_native_profit_report("Stock Balance"));
+
+    let mut filters = serde_json::Map::new();
+    filters.insert("company".into(), json!("Khit Me Distribution"));
+    filters.insert("group_by".into(), json!("Warehouse"));
+    assert!(desk_gross_profit_shape_supported(&filters, "Warehouse"));
+    assert!(desk_gross_profit_shape_supported(&filters, "Invoice"));
+    assert!(!desk_gross_profit_shape_supported(&filters, "Monthly"));
+    assert!(!desk_gross_profit_shape_supported(&filters, "Item Code"));
+
+    for (key, value) in [
+        ("invoice_page", json!(1)),
+        ("customer", json!("KM-CUST-0001")),
+        ("brand", json!("Angkor Best")),
+    ] {
+        let mut scoped = filters.clone();
+        scoped.insert(key.into(), value);
+        let normalized = desk_gross_profit_filter_map(&scoped);
+        assert!(!normalized.contains_key(key));
+        assert!(desk_gross_profit_shape_supported(&normalized, "Invoice"));
+        assert!(desk_gross_profit_shape_supported(&normalized, "Warehouse"));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 4. Golden ERPNext Oracle Vector Parity Tests (`oracle_vectors.json`, #30)
 // ---------------------------------------------------------------------------
@@ -436,6 +467,28 @@ fn load_oracle_vectors() -> Value {
     let raw = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
     serde_json::from_str(&raw).expect("valid oracle_vectors.json")
+}
+
+fn frappe_normalize_result_rows(rows: &[Value], columns: &[Value]) -> Vec<Value> {
+    let fieldnames: Vec<&str> = columns
+        .iter()
+        .filter_map(|column| column.get("fieldname").and_then(Value::as_str))
+        .collect();
+    if rows.first().is_none_or(|row| !row.is_array()) {
+        return rows.to_vec();
+    }
+    rows.iter()
+        .map(|row| {
+            let mut object = serde_json::Map::new();
+            for (index, fieldname) in fieldnames.iter().enumerate() {
+                object.insert(
+                    (*fieldname).to_string(),
+                    row.get(index).cloned().unwrap_or(Value::Null),
+                );
+            }
+            Value::Object(object)
+        })
+        .collect()
 }
 
 #[test]
@@ -539,6 +592,15 @@ fn oracle_vectors_gp_1d_and_30d_warehouse_and_monthly_exact_parity() {
                 }
             }
         }
+        if case == "gp_1d_warehouse" {
+            let stock_rows = vector["stock_rows"].as_array().unwrap();
+            let stock_columns = vector["stock_columns"].as_array().unwrap();
+            let normalized_stock_rows = frappe_normalize_result_rows(stock_rows, stock_columns);
+            assert_eq!(
+                actual_rows, normalized_stock_rows,
+                "Desk Gross Profit HTTP-normalized rows mismatch for {case}"
+            );
+        }
         verified_cases += 1;
     }
 
@@ -575,6 +637,12 @@ fn oracle_vector_gp_1d_invoice_detail_50_exact_columns_and_row_shape() {
 
     // 2. Verify header + child row JSON shape matches the first invoice in oracle_vectors.json!
     let expected_rows = invoice_vec["fast_rows"].as_array().unwrap();
+    let stock_rows = invoice_vec["stock_rows"].as_array().unwrap();
+    assert_eq!(
+        &stock_rows[..expected_rows.len()],
+        expected_rows.as_slice(),
+        "captured Fast Gross Profit first page diverges from stock Gross Profit"
+    );
     let exp_header = &expected_rows[0];
     let exp_child = &expected_rows[1];
 
