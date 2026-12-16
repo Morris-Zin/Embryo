@@ -1167,6 +1167,43 @@ class TestClaimCursorEligibilityAndHooks(unittest.TestCase):
 		self.assertEqual(count, 0)
 		self.assertEqual(advanced, [("DR-DONE", "2026-01-31", True)])
 
+	def test_current_day_dirty_range_is_closed_by_dirtying_that_day(self):
+		dirty_range = {
+			"name": "DR-TODAY",
+			"company": "C",
+			"from_date": "2026-02-01",
+			"cursor_date": None,
+			"processed": 0,
+			"source_doctype": "Stock Entry",
+			"source_docname": "SE-1",
+		}
+		bumped = []
+		advanced = []
+		with patch.object(rebuilder, "_today", return_value="2026-02-01"), patch.object(
+			store, "get_unprocessed_dirty_ranges", return_value=[dirty_range]
+		), patch.object(store, "bump_dirty_days_ordered", side_effect=lambda keys: bumped.extend(keys)), patch.object(
+			store, "advance_dirty_range_cursor", side_effect=lambda name, cursor, processed: advanced.append((name, cursor, processed))
+		):
+			count = rebuilder.expand_dirty_ranges(batch_days=30)
+		self.assertEqual(count, 1)
+		self.assertEqual(bumped, [("C", "2026-02-01")])
+		self.assertEqual(advanced, [("DR-TODAY", "2026-02-01", True)])
+
+	def test_future_dirty_range_remains_open(self):
+		dirty_range = {
+			"name": "DR-FUTURE",
+			"company": "C",
+			"from_date": "2026-02-02",
+			"cursor_date": None,
+			"processed": 0,
+		}
+		with patch.object(rebuilder, "_today", return_value="2026-02-01"), patch.object(
+			store, "get_unprocessed_dirty_ranges", return_value=[dirty_range]
+		), patch.object(store, "bump_dirty_days_ordered", side_effect=AssertionError("future range expanded")), patch.object(
+			store, "advance_dirty_range_cursor", side_effect=AssertionError("future range closed")
+		):
+			self.assertEqual(rebuilder.expand_dirty_ranges(batch_days=30), 0)
+
 	def test_company_only_match_condition_proof_is_strict(self):
 		self.assertTrue(company_only_match_conditions("", "C"))
 		self.assertTrue(company_only_match_conditions("`tabSales Invoice`.`company` = 'C'", "C"))

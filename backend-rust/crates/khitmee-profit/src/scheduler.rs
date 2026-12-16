@@ -30,6 +30,7 @@ use crate::rounding::{
     SUMMARY_STORAGE_SCALE, SiteProfitFlags, flt, is_rounding_ambiguous, load_site_profit_flags,
     max_safe_abs_sum, site_now,
 };
+use crate::sql_batch::row_u64;
 use crate::summary::{RepostSignature, verify_repost_triggers_installed};
 
 pub const SINGLE_FLIGHT_LOCK_NAME: &str = "khitmee_profit_summary_rebuilder";
@@ -423,7 +424,47 @@ async fn expand_dirty_ranges_and_reset_claims_inner(
             None => from_date,
         };
         if start > yesterday {
-            if let Some(c) = cursor_date
+            if cursor_date.is_none() && from_date == site_today {
+                sqlx::query("START TRANSACTION").execute(&mut *conn).await?;
+                let tx_res = async {
+                    bump_dirty_days_ordered_on_conn(
+                        &mut conn,
+                        &[(company.clone(), site_today)],
+                        &flags,
+                    )
+                    .await?;
+                    sqlx::query(&format!(
+                        "UPDATE `{}` \
+                         SET `cursor_date` = ?, `processed` = 1, `modified` = NOW(6) \
+                         WHERE `name` = ? AND `processed` = 0 AND `cursor_date` IS NULL",
+                        schema_catalog::TAB_KHITMEE_PROFIT_DIRTY_RANGE
+                    ))
+                    .bind(site_today)
+                    .bind(&range_name)
+                    .execute(&mut *conn)
+                    .await?;
+                    Ok::<(), EngineError>(())
+                }
+                .await;
+                match tx_res {
+                    Ok(()) => {
+                        sqlx::query("COMMIT").execute(&mut *conn).await?;
+                        if let Some(cfg) = config {
+                            crate::stock_snapshot::invalidate_company_snapshots_from(
+                                cfg,
+                                &cfg.site_name,
+                                &company,
+                                site_today,
+                            );
+                        }
+                        expanded += 1;
+                    }
+                    Err(err) => {
+                        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                        return Err(err);
+                    }
+                }
+            } else if let Some(c) = cursor_date
                 && c >= yesterday
             {
                 sqlx::query(&format!(
@@ -880,11 +921,7 @@ async fn compute_day_snapshot_in_tx(
             .try_get::<Option<NaiveDateTime>, _>("watermark")
             .ok()
             .flatten(),
-        set_digest: sig_row
-            .try_get::<Option<u64>, _>("set_digest")
-            .ok()
-            .flatten()
-            .unwrap_or(0),
+        set_digest: row_u64(&sig_row, "set_digest"),
     };
 
     // Load all submitted non-opening invoice lines on `claim.posting_date`.
