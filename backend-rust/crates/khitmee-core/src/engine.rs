@@ -736,7 +736,7 @@ impl DirectLedgerEngine {
             due_date: posting_date,
             is_pos: i8::from(is_pos),
             set_warehouse: wh.name.clone(),
-            cost_center: cost_center.clone(),
+            cost_center: None,
             currency: g.company_currency.clone(),
             selling_price_list: req.price_list.trim().to_string(),
             ignore_pricing_rule: i8::from(req.override_rate),

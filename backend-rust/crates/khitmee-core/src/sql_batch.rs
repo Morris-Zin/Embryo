@@ -512,7 +512,7 @@ pub struct SalesInvoiceInsert {
     pub due_date: NaiveDate,
     pub is_pos: i8,
     pub set_warehouse: String,
-    pub cost_center: String,
+    pub cost_center: Option<String>,
     pub currency: String,
     pub selling_price_list: String,
     pub ignore_pricing_rule: i8,
@@ -591,7 +591,7 @@ pub fn append_sales_invoice_insert(sql: &mut String, si: &SalesInvoiceInsert) {
     sql.push_str(",0,1,");
     push_sql_str(sql, &si.set_warehouse);
     sql.push(',');
-    push_sql_str(sql, &si.cost_center);
+    push_sql_opt_str(sql, si.cost_center.as_deref());
     sql.push(',');
     push_sql_str(sql, &si.currency);
     sql.push_str(",1,");
