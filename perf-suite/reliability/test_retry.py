@@ -69,6 +69,45 @@ class RetryReplayTests(unittest.TestCase):
         self.assertEqual(result["errors"], [])
         self.assertEqual(employee.return_value.call.call_count, 2)
 
+    def test_existing_invoice_unbalanced_gl_is_reported(self):
+        log = Mock()
+        invoice = "INV-1"
+        failed = {
+            "customer-key": {
+                "employee": "cashier1",
+                "step": "lane2-s1-1-retry",
+                "request": {},
+            }
+        }
+        existing = {"customer-key": invoice}
+        docs = {
+            invoice: {
+                "Sales Invoice Item": [],
+                "GL Entry": [("Cash", None, None, 10, 0)],
+            }
+        }
+        employee = Mock()
+        with patch.multiple(
+            retry,
+            LANE=2,
+            Employee=employee,
+            snapshot=Mock(return_value=docs),
+            count=Mock(return_value=1),
+            balances=Mock(return_value={}),
+            failed_sales=Mock(return_value=(failed, existing)),
+        ), patch("ledger.balances", return_value={}):
+            employee.return_value.call.return_value = {"voucher_no": invoice}
+            columns = TABLES["Sales Invoice"][1]
+            docs[invoice]["Sales Invoice"] = [
+                [1 if column == "docstatus" else 0 for column in columns]
+            ]
+            status = retry.run(log, Path("."))
+            result = log.save.call_args.args[1]
+
+        self.assertEqual(status, 1)
+        self.assertIn([invoice, "unbalanced GL"], result["errors"])
+        self.assertEqual(result["added"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
