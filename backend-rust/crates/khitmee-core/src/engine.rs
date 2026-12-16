@@ -4063,6 +4063,57 @@ async fn sleep_deadlock_backoff(attempt: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sql_batch::generate_clustered_hashes_with_source;
+    use sqlx::error::{DatabaseError, ErrorKind};
+    use std::borrow::Cow;
+    use std::collections::BTreeSet;
+    use std::error::Error as StdError;
+    use std::fmt::{Display, Formatter};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug)]
+    struct FakeDatabaseError {
+        message: String,
+    }
+
+    impl Display for FakeDatabaseError {
+        fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.message)
+        }
+    }
+
+    impl StdError for FakeDatabaseError {}
+
+    impl DatabaseError for FakeDatabaseError {
+        fn message(&self) -> &str {
+            &self.message
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed("23000"))
+        }
+
+        fn as_error(&self) -> &(dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn StdError + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> ErrorKind {
+            ErrorKind::UniqueViolation
+        }
+    }
+
+    fn fake_duplicate(message: String) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(FakeDatabaseError { message }))
+    }
 
     fn transfer_line(idx: i32, qty: &str, uom: &str) -> StockEntryDetailInsert {
         let qty = Decimal::from_str_exact(qty).unwrap();
@@ -4106,6 +4157,141 @@ mod tests {
         assert_eq!(response.total_qty, 0.1_f64 + 0.2_f64);
         assert_eq!(response.total_qty.to_string(), "0.30000000000000004");
         assert_eq!(response.receipt_payload["total"], serde_json::json!(0.1_f64 + 0.2_f64));
+    }
+
+    #[tokio::test]
+    async fn generated_name_collision_retry_injects_new_prefix_and_commits_once() {
+        let existing_prefixes = Arc::new(BTreeSet::from(["zabcdefg"]));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let rollbacks = Arc::new(AtomicUsize::new(0));
+        let commits = Arc::new(AtomicUsize::new(0));
+        let confirmations = Arc::new(AtomicUsize::new(0));
+
+        let operation_existing = Arc::clone(&existing_prefixes);
+        let operation_attempts = Arc::clone(&attempts);
+        let operation_rollbacks = Arc::clone(&rollbacks);
+        let operation_commits = Arc::clone(&commits);
+        let confirm_attempts = Arc::clone(&confirmations);
+        let result = execute_with_transaction_retries(
+            move || {
+                let attempt = operation_attempts.fetch_add(1, Ordering::SeqCst);
+                let start_digit = if attempt == 0 { 10usize } else { 17usize };
+                let mut digit = start_digit;
+                let names = generate_clustered_hashes_with_source(2, || {
+                    let out = digit;
+                    digit += 1;
+                    out
+                });
+                let existing = Arc::clone(&operation_existing);
+                let rollbacks = Arc::clone(&operation_rollbacks);
+                let commits = Arc::clone(&operation_commits);
+                async move {
+                    let first = names[0].clone();
+                    if existing.contains(&first[..8]) {
+                        rollbacks.fetch_add(1, Ordering::SeqCst);
+                        Err(EngineError::Db(fake_duplicate(format!(
+                            "Duplicate entry '{first}' for key 'PRIMARY'"
+                        ))))
+                    } else {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                        Ok(names)
+                    }
+                }
+            },
+            move |err| {
+                let confirmations = Arc::clone(&confirm_attempts);
+                async move {
+                    confirmations.fetch_add(1, Ordering::SeqCst);
+                    (true, err)
+                }
+            },
+        )
+        .await
+        .expect("second generated prefix should commit");
+
+        assert_eq!(&result[0][..8], "zhijklmn");
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(rollbacks.load(Ordering::SeqCst), 1);
+        assert_eq!(commits.load(Ordering::SeqCst), 1);
+        assert_eq!(confirmations.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn generated_name_collision_retry_is_bounded() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let rollbacks = Arc::new(AtomicUsize::new(0));
+        let confirmations = Arc::new(AtomicUsize::new(0));
+        let operation_attempts = Arc::clone(&attempts);
+        let operation_rollbacks = Arc::clone(&rollbacks);
+        let confirm_attempts = Arc::clone(&confirmations);
+        let result: Result<Vec<String>, EngineError> = execute_with_transaction_retries(
+            move || {
+                operation_attempts.fetch_add(1, Ordering::SeqCst);
+                let rollbacks = Arc::clone(&operation_rollbacks);
+                async move {
+                    rollbacks.fetch_add(1, Ordering::SeqCst);
+                    Err(EngineError::Db(fake_duplicate(
+                        "Duplicate entry 'zabcdefg00' for key 'PRIMARY'".to_string(),
+                    )))
+                }
+            },
+            move |err| {
+                let confirmations = Arc::clone(&confirm_attempts);
+                async move {
+                    confirmations.fetch_add(1, Ordering::SeqCst);
+                    (true, err)
+                }
+            },
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1 + MAX_GENERATED_NAME_RETRIES as usize);
+        assert_eq!(rollbacks.load(Ordering::SeqCst), 3);
+        assert_eq!(confirmations.load(Ordering::SeqCst), MAX_GENERATED_NAME_RETRIES as usize);
+    }
+
+    #[tokio::test]
+    async fn series_and_unconfirmed_duplicates_are_not_retried() {
+        for message in [
+            "Duplicate entry 'ACC-SINV-2026-00001' for key 'PRIMARY'".to_string(),
+            "Duplicate entry 'sale:abc:cashier@example.com' for key 'idempotency_key'".to_string(),
+        ] {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let operation_attempts = Arc::clone(&attempts);
+            let result: Result<(), EngineError> = execute_with_transaction_retries(
+                move || {
+                    let attempts = Arc::clone(&operation_attempts);
+                    let message = message.clone();
+                    async move {
+                        attempts.fetch_add(1, Ordering::SeqCst);
+                        Err(EngineError::Db(fake_duplicate(message)))
+                    }
+                },
+                |err| async move { (true, err) },
+            )
+            .await;
+            assert!(result.is_err());
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        }
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let operation_attempts = Arc::clone(&attempts);
+        let result: Result<(), EngineError> = execute_with_transaction_retries(
+            move || {
+                let attempts = Arc::clone(&operation_attempts);
+                async move {
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                    Err(EngineError::Db(fake_duplicate(
+                        "Duplicate entry 'zabcdefg00' for key 'PRIMARY'".to_string(),
+                    )))
+                }
+            },
+            |err| async move { (false, err) },
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 
     #[test]

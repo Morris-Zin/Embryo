@@ -1527,7 +1527,59 @@ pub fn append_bind_idempotency(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlx::error::{DatabaseError, ErrorKind};
+    use std::borrow::Cow;
     use std::collections::BTreeSet;
+    use std::error::Error as StdError;
+    use std::fmt::{Display, Formatter};
+
+    #[derive(Debug)]
+    struct FakeDatabaseError {
+        message: String,
+        table: Option<&'static str>,
+    }
+
+    impl Display for FakeDatabaseError {
+        fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.message)
+        }
+    }
+
+    impl StdError for FakeDatabaseError {}
+
+    impl DatabaseError for FakeDatabaseError {
+        fn message(&self) -> &str {
+            &self.message
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed("23000"))
+        }
+
+        fn as_error(&self) -> &(dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn StdError + Send + Sync + 'static> {
+            self
+        }
+
+        fn table(&self) -> Option<&str> {
+            self.table
+        }
+
+        fn kind(&self) -> ErrorKind {
+            ErrorKind::UniqueViolation
+        }
+    }
+
+    fn fake_duplicate(message: String, table: Option<&'static str>) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(FakeDatabaseError { message, table }))
+    }
 
     #[test]
     fn series_formatting_pads_to_5_and_expands_naturally() {
@@ -1609,6 +1661,46 @@ mod tests {
         });
         assert_ne!(&hashes[0][..8], &hashes[CLUSTERED_SEQ_CAP][..8]);
         assert_eq!(&hashes[CLUSTERED_SEQ_CAP][8..], "00");
+    }
+
+    #[test]
+    fn generated_name_duplicate_classifier_scopes_to_generated_table_primary_keys() {
+        let err = fake_duplicate(
+            "Duplicate entry 'zabcdefg00' for key 'PRIMARY'".to_string(),
+            None,
+        );
+        assert!(is_generated_name_primary_duplicate(&err));
+        assert_eq!(generated_name_primary_duplicate_value(&err), Some("zabcdefg00"));
+
+        let table_key = fake_duplicate(
+            "Duplicate entry 'zabcdefg00' for key 'tabSales Invoice Item.PRIMARY'".to_string(),
+            None,
+        );
+        assert!(is_generated_name_primary_duplicate(&table_key));
+
+        let idempotency_key = fake_duplicate(
+            "Duplicate entry 'sale:abc:cashier@example.com' for key 'idempotency_key'".to_string(),
+            None,
+        );
+        assert!(!is_generated_name_primary_duplicate(&idempotency_key));
+
+        let idempotency_primary = fake_duplicate(
+            "Duplicate entry 'zabcdefg00' for key 'tabKhitmee Idempotency Log.PRIMARY'".to_string(),
+            None,
+        );
+        assert!(!is_generated_name_primary_duplicate(&idempotency_primary));
+
+        let series_primary = fake_duplicate(
+            "Duplicate entry 'ACC-SINV-2026-00001' for key 'PRIMARY'".to_string(),
+            None,
+        );
+        assert!(!is_generated_name_primary_duplicate(&series_primary));
+
+        let wrong_table_metadata = fake_duplicate(
+            "Duplicate entry 'zabcdefg00' for key 'PRIMARY'".to_string(),
+            Some(TAB_KHITMEE_IDEMPOTENCY_LOG),
+        );
+        assert!(!is_generated_name_primary_duplicate(&wrong_table_metadata));
     }
 
     #[test]
