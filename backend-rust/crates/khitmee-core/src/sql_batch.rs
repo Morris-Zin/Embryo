@@ -1527,6 +1527,7 @@ pub fn append_bind_idempotency(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::SeedableRng;
     use sqlx::error::{DatabaseError, ErrorKind};
     use std::borrow::Cow;
     use std::collections::BTreeSet;
@@ -1661,6 +1662,23 @@ mod tests {
         });
         assert_ne!(&hashes[0][..8], &hashes[CLUSTERED_SEQ_CAP][..8]);
         assert_eq!(&hashes[CLUSTERED_SEQ_CAP][8..], "00");
+    }
+
+    #[test]
+    fn clustered_hash_prefix_digits_have_no_positional_bias_with_fixed_seed() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(504);
+        let mut counts = [0usize; 36];
+        for _ in 0..720 {
+            let hashes = generate_clustered_hashes_with_source(1, || rng.gen_range(0..36));
+            for b in hashes[0].as_bytes()[1..8].iter().copied() {
+                let idx = HASH_ALPHABET.iter().position(|c| *c == b).unwrap();
+                counts[idx] += 1;
+            }
+        }
+        assert!(
+            counts.iter().all(|count| (100..=180).contains(count)),
+            "base36 digit counts diverged: {counts:?}"
+        );
     }
 
     #[test]

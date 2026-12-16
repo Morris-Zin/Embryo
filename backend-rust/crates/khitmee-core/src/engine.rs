@@ -4163,12 +4163,16 @@ mod tests {
         let attempts = Arc::new(AtomicUsize::new(0));
         let rollbacks = Arc::new(AtomicUsize::new(0));
         let commits = Arc::new(AtomicUsize::new(0));
+        let invoices = Arc::new(AtomicUsize::new(0));
+        let idempotency_rows = Arc::new(AtomicUsize::new(0));
         let confirmations = Arc::new(AtomicUsize::new(0));
 
         let operation_existing = Arc::clone(&existing_prefixes);
         let operation_attempts = Arc::clone(&attempts);
         let operation_rollbacks = Arc::clone(&rollbacks);
         let operation_commits = Arc::clone(&commits);
+        let operation_invoices = Arc::clone(&invoices);
+        let operation_idempotency_rows = Arc::clone(&idempotency_rows);
         let confirm_attempts = Arc::clone(&confirmations);
         let result = execute_with_transaction_retries(
             move || {
@@ -4183,6 +4187,8 @@ mod tests {
                 let existing = Arc::clone(&operation_existing);
                 let rollbacks = Arc::clone(&operation_rollbacks);
                 let commits = Arc::clone(&operation_commits);
+                let invoices = Arc::clone(&operation_invoices);
+                let idempotency_rows = Arc::clone(&operation_idempotency_rows);
                 async move {
                     let first = names[0].clone();
                     if existing.contains(&first[..8]) {
@@ -4192,6 +4198,8 @@ mod tests {
                         ))))
                     } else {
                         commits.fetch_add(1, Ordering::SeqCst);
+                        invoices.fetch_add(1, Ordering::SeqCst);
+                        idempotency_rows.fetch_add(1, Ordering::SeqCst);
                         Ok(names)
                     }
                 }
@@ -4211,6 +4219,8 @@ mod tests {
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         assert_eq!(rollbacks.load(Ordering::SeqCst), 1);
         assert_eq!(commits.load(Ordering::SeqCst), 1);
+        assert_eq!(invoices.load(Ordering::SeqCst), 1);
+        assert_eq!(idempotency_rows.load(Ordering::SeqCst), 1);
         assert_eq!(confirmations.load(Ordering::SeqCst), 1);
     }
 
