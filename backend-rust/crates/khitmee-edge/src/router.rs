@@ -340,6 +340,45 @@ async fn stream_csv_download(meta: ExportDownloadMeta) -> Response {
 // Dual-Format Frappe Parameter Parser (JSON + Form + Query)
 // ---------------------------------------------------------------------------
 
+fn is_multipart_form_data(headers: &HeaderMap) -> bool {
+    headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|content_type| {
+            content_type
+                .to_ascii_lowercase()
+                .contains("multipart/form-data")
+        })
+}
+
+fn report_body_is_uninspectable(headers: &HeaderMap, body: &Bytes) -> bool {
+    if body.is_empty() {
+        return false;
+    }
+    let mut content_types = headers.get_all(http::header::CONTENT_TYPE).iter();
+    let content_type = match (content_types.next(), content_types.next()) {
+        (Some(value), None) => match value.to_str() {
+            Ok(content_type) => content_type.to_ascii_lowercase(),
+            Err(_) => return true,
+        },
+        (None, None) => String::new(),
+        _ => return true,
+    };
+    if content_type.contains("multipart/form-data") {
+        return true;
+    }
+    if content_type.contains("application/json") {
+        return !matches!(
+            serde_json::from_slice::<Value>(body),
+            Ok(Value::Object(_))
+        );
+    }
+    if content_type.contains("application/x-www-form-urlencoded") || content_type.is_empty() {
+        return std::str::from_utf8(body).is_err();
+    }
+    true
+}
+
 pub fn extract_frappe_params(uri: &Uri, headers: &HeaderMap, body: &Bytes) -> Map<String, Value> {
     let mut params = Map::new();
 
@@ -957,13 +996,8 @@ async fn execute_hot_route(
         }
     }
 
-    // Fail closed on `multipart/form-data` (#32 §1) before parameter extraction so Frappe
-    // handles multipart fields/uploads natively without a false HTTP 417.
-    if headers
-        .get(http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.to_ascii_lowercase().contains("multipart/form-data"))
-    {
+    // Fail closed on `multipart/form-data` (#32 §1) before parameter extraction.
+    if is_multipart_form_data(headers) {
         return proxy_fallback(
             state,
             FallbackReason::UnknownEdgeCase("multipart_form_data".to_string()),
@@ -1416,7 +1450,6 @@ async fn proxy_fallback(
 const GROSS_PROFIT_INPUT_CAPACITY_REASON: &str =
     "gross_profit_input_rows_exceeds_sync_row_budget";
 const GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON: &str = "gross_profit_preflight_unavailable";
-
 fn gross_profit_capacity_response(
     retry_after_seconds: u64,
     preflight_unavailable: bool,
@@ -1653,6 +1686,12 @@ async fn gross_profit_fallback_capacity(
     {
         return None;
     }
+    if report_body_is_uninspectable(headers, body_bytes) {
+        return Some((
+            gross_profit_capacity_response(state.oracle_admission.retry_after_seconds(), true),
+            GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON,
+        ));
+    }
     let params = extract_frappe_params(uri, headers, body_bytes);
     let report_name = params.get("report_name").and_then(Value::as_str)?;
     if !matches!(report_name, "Gross Profit" | "Fast Gross Profit") {
@@ -1703,7 +1742,7 @@ async fn gross_profit_fallback_capacity(
         }
     }
 
-    match preflight_gross_profit_fallback(&state.pool, &filter_map).await {
+    match preflight_gross_profit_fallback(&state.pool, report_name, &filter_map).await {
         Ok(GrossProfitFallbackPreflight::ExceedsBudget { .. }) => Some((
             gross_profit_capacity_response(state.oracle_admission.retry_after_seconds(), false),
             GROSS_PROFIT_INPUT_CAPACITY_REASON,
@@ -2380,6 +2419,109 @@ mod tests {
         assert_eq!(body["exc_type"], json!("ServiceUnavailable"));
         assert!(body.get("input_rows").is_none());
         assert_eq!(body["input_row_budget"], json!(35_000));
+    }
+
+    #[tokio::test]
+    async fn multipart_report_requests_fail_closed_before_shape_extraction() {
+        let state = test_app_state("http://127.0.0.1:1".to_string());
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("multipart/form-data; boundary=----abc"),
+        );
+        headers.insert(
+            http::header::AUTHORIZATION,
+            HeaderValue::from_static("token key:secret"),
+        );
+        let uri: Uri = "/api/method/frappe.desk.query_report.run?report_name=Some%20Other%20Report"
+            .parse()
+            .unwrap();
+        let body = Bytes::from_static(b"------abc--");
+
+        let Some((response, reason)) =
+            gross_profit_fallback_capacity(&state, &uri, &headers, &body, None).await
+        else {
+            panic!("multipart report request must not reach the oracle uninspected");
+        };
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(reason, GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON);
+        assert_eq!(
+            response
+                .headers()
+                .get("x-khitmee-capacity-rejection")
+                .and_then(|value| value.to_str().ok()),
+            Some(GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON)
+        );
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let response_body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(response_body["exc_type"], json!("ServiceUnavailable"));
+        assert!(response_body.get("input_rows").is_none());
+
+        headers.insert(
+            http::header::AUTHORIZATION,
+            HeaderValue::from_static("token invalid:invalid"),
+        );
+        let Some((response, _)) =
+            gross_profit_fallback_capacity(&state, &uri, &headers, &body, None).await
+        else {
+            panic!("multipart report request must not depend on credential validity");
+        };
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[test]
+    fn uninspectable_report_body_classification_is_conservative() {
+        let mut headers = HeaderMap::new();
+        assert!(!report_body_is_uninspectable(&headers, &Bytes::new()));
+        assert!(!report_body_is_uninspectable(
+            &headers,
+            &Bytes::from_static(b"report_name=Gross%20Profit")
+        ));
+
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        assert!(!report_body_is_uninspectable(
+            &headers,
+            &Bytes::from_static(br#"{"report_name":"Gross Profit"}"#)
+        ));
+        assert!(report_body_is_uninspectable(
+            &headers,
+            &Bytes::from_static(br#"{"report_name":"Gross Profit""#)
+        ));
+        assert!(report_body_is_uninspectable(
+            &headers,
+            &Bytes::from_static(br#"["Gross Profit"]"#)
+        ));
+
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/x-www-form-urlencoded"),
+        );
+        assert!(!report_body_is_uninspectable(
+            &headers,
+            &Bytes::from_static(b"report_name=Gross%20Profit")
+        ));
+        assert!(report_body_is_uninspectable(
+            &headers,
+            &Bytes::from(vec![0xff, 0xfe])
+        ));
+
+        for content_type in [
+            "multipart/form-data; boundary=----abc",
+            "application/octet-stream",
+            "text/plain",
+        ] {
+            headers.insert(
+                http::header::CONTENT_TYPE,
+                HeaderValue::from_str(content_type).unwrap(),
+            );
+            assert!(report_body_is_uninspectable(
+                &headers,
+                &Bytes::from_static(b"report_name=Gross%20Profit")
+            ));
+        }
     }
 
     #[test]
