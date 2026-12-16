@@ -138,13 +138,14 @@ def _merge_rename_fixture(
     *,
     stacked: bool,
     renamed_to: str = "src/forbidden.py",
+    allowed_paths: list[str] | None = None,
 ) -> tuple[Path, str, str, dict]:
     root.mkdir(parents=True, exist_ok=True)
     repo = _create_temp_repo(root)
     initial_base = _template_main_sha()
     run_id = "stack-merge-rename" if stacked else "legacy-merge-rename"
     _git(repo, "switch", "-c", "candidate")
-    published = _contract_fixture(repo, run_id, ["src/a.py"], stacked=stacked, base_sha=initial_base)
+    published = _contract_fixture(repo, run_id, allowed_paths or ["src/a.py"], stacked=stacked, base_sha=initial_base)
     _write_lf(repo / "src/a.py", "def a():\n    return 3\n")
     _git(repo, "add", "src/a.py", f".autoloop/runs/{run_id}.json")
     _git(repo, "commit", "-m", "candidate edits the allowed file")
@@ -222,6 +223,21 @@ class MergeGateRegressionTests(unittest.TestCase):
                             "merge result modifies paths outside FrozenContractV1 allowed_paths: src/forbidden.py",
                         ):
                             _verify(repo, base, head, published, mode)
+
+    def test_stack_v1_merge_scope_mismatch_is_rejected_even_when_paths_are_allowed(self) -> None:
+        repo, base, head, published = _merge_rename_fixture(
+            self.root / "stack-allowed-rename",
+            stacked=True,
+            allowed_paths=["src/a.py", "src/forbidden.py"],
+        )
+
+        for mode in ("preflight", "finalize"):
+            with self.subTest(mode=mode):
+                with self.assertRaisesRegex(
+                    GuardError,
+                    "review.identity: merge result scope differs from the reviewed scoped change set: src/(a|forbidden)[.]py",
+                ):
+                    _verify(repo, base, head, published, mode)
 
     def test_merge_time_rename_into_policy_path_is_rejected_in_legacy_and_stack_v1(self) -> None:
         for stacked in (False, True):
