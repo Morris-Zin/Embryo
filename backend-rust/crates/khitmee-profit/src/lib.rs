@@ -9,6 +9,7 @@
 
 pub mod authz;
 pub mod export;
+pub mod fallback_budget;
 pub mod financial_statements;
 pub mod invoice_detail;
 mod python_json;

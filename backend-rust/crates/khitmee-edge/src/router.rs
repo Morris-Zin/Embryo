@@ -16,6 +16,11 @@ use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use khitmee_profit::fallback_budget::{
+    GROSS_PROFIT_FALLBACK_SYNC_ROW_BUDGET, GrossProfitFallbackPreflight,
+    preflight_gross_profit_fallback,
+};
+use khitmee_profit::summary::normalize_filter_map;
 use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, FallbackReason, FrappeEnvelope, FrappeErrorEnvelope,
     LedgerEngine, PrinterType, ProfitEngine, ReadEngine, TransferMode,
@@ -1347,6 +1352,15 @@ async fn proxy_fallback(
             .record_fallback(code, started.elapsed().as_micros() as u64);
         return (resp, "oracle-proxy", Some(code));
     }
+    if reason.code() != "unauthenticated_or_session_miss"
+        && let Some((response, reason)) =
+            gross_profit_fallback_capacity(state, uri, headers, &body_bytes).await
+    {
+        state
+            .metrics
+            .record_error(started.elapsed().as_micros() as u64);
+        return (response, "edge-capacity", Some(reason));
+    }
     let mut response_permit = None;
     if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
         && state.oracle_admission.is_enabled(class)
@@ -1390,6 +1404,80 @@ async fn proxy_fallback(
         .metrics
         .record_fallback(code, started.elapsed().as_micros() as u64);
     (resp, "oracle-proxy", Some(code))
+}
+
+const GROSS_PROFIT_INPUT_CAPACITY_REASON: &str =
+    "gross_profit_input_rows_exceeds_sync_row_budget";
+const GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON: &str = "gross_profit_preflight_unavailable";
+
+fn gross_profit_capacity_response(
+    input_rows: Option<i64>,
+    retry_after_seconds: u64,
+    preflight_unavailable: bool,
+) -> Response {
+    let rejection = if preflight_unavailable {
+        GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON
+    } else {
+        GROSS_PROFIT_INPUT_CAPACITY_REASON
+    };
+    let body = json!({
+        "exc_type": "ServiceUnavailable",
+        "exception": "Gross Profit fallback exceeds the synchronous input-row budget; narrow the report filters or retry later",
+        "retry_after_seconds": retry_after_seconds,
+        "input_rows": input_rows,
+        "input_row_budget": GROSS_PROFIT_FALLBACK_SYNC_ROW_BUDGET,
+    });
+    Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(http::header::CACHE_CONTROL, "private, no-store")
+        .header(http::header::RETRY_AFTER, retry_after_seconds.to_string())
+        .header("X-Khitmee-Capacity-Rejection", rejection)
+        .header("X-Khitmee-Handled-By", "khitmee-edge")
+        .header("X-Khitmee-Edge-Handler", "edge-capacity")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+async fn gross_profit_fallback_capacity(
+    state: &AppState,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body_bytes: &Bytes,
+) -> Option<(Response, &'static str)> {
+    if uri.path() != "/api/method/frappe.desk.query_report.run" {
+        return None;
+    }
+    let params = extract_frappe_params(uri, headers, body_bytes);
+    let report_name = params.get("report_name").and_then(Value::as_str)?;
+    if !matches!(report_name, "Gross Profit" | "Fast Gross Profit") {
+        return None;
+    }
+    let filters = parse_json_value(params.get("filters")).ok()?;
+    let filter_map = normalize_filter_map(&filters).ok()?;
+    match preflight_gross_profit_fallback(&state.pool, &filter_map).await {
+        Ok(GrossProfitFallbackPreflight::ExceedsBudget { input_rows, .. }) => Some((
+            gross_profit_capacity_response(
+                Some(input_rows),
+                state.oracle_admission.retry_after_seconds(),
+                false,
+            ),
+            GROSS_PROFIT_INPUT_CAPACITY_REASON,
+        )),
+        Ok(GrossProfitFallbackPreflight::WithinBudget { .. })
+        | Ok(GrossProfitFallbackPreflight::NotApplicable) => None,
+        Err(error) => {
+            tracing::warn!(error = %error, "gross-profit fallback preflight failed");
+            Some((
+                gross_profit_capacity_response(
+                    None,
+                    state.oracle_admission.retry_after_seconds(),
+                    true,
+                ),
+                GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON,
+            ))
+        }
+    }
 }
 
 fn rejection_as_static(rejection: &AdmissionRejection) -> &'static str {
@@ -1939,6 +2027,38 @@ mod tests {
         let snapshot = state.metrics.snapshot();
         assert_eq!(snapshot.direct_proxy_total, 1);
         assert_eq!(snapshot.errors_total, 1);
+    }
+
+    #[tokio::test]
+    async fn gross_profit_capacity_response_is_controlled_503() {
+        let response = gross_profit_capacity_response(Some(35_001), 7, false);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response
+                .headers()
+                .get(http::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()),
+            Some("7")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("x-khitmee-edge-handler")
+                .and_then(|value| value.to_str().ok()),
+            Some("edge-capacity")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("x-khitmee-capacity-rejection")
+                .and_then(|value| value.to_str().ok()),
+            Some(GROSS_PROFIT_INPUT_CAPACITY_REASON)
+        );
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["exc_type"], json!("ServiceUnavailable"));
+        assert_eq!(body["input_rows"], json!(35_001));
+        assert_eq!(body["input_row_budget"], json!(35_000));
     }
 
     #[test]
