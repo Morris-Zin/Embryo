@@ -1,6 +1,6 @@
 use chrono::NaiveDate;
 use serde_json::{Map, Value};
-use sqlx::{MySql, Pool};
+use sqlx::{MySql, Pool, Row};
 
 use khitmee_proto::{EngineError, schema_catalog};
 
@@ -31,39 +31,91 @@ struct FallbackPreflightFilters {
     sales_person: Option<String>,
     cost_center: Vec<String>,
     project: Vec<String>,
+    accounting_dimensions: Vec<AccountingDimensionFilter>,
 }
 
-fn string_list_filter(map: &Map<String, Value>, key: &str) -> Vec<String> {
+#[derive(Debug, Clone)]
+struct AccountingDimension {
+    fieldname: String,
+    document_type: String,
+    is_tree: bool,
+}
+
+#[derive(Debug, Clone)]
+struct AccountingDimensionFilter {
+    fieldname: String,
+    document_type: String,
+    is_tree: bool,
+    values: Vec<String>,
+}
+
+fn dedupe_strings(values: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(values.len());
+    for value in values {
+        if !out.iter().any(|existing| existing == &value) {
+            out.push(value);
+        }
+    }
+    out
+}
+
+fn scalar_filter_values(raw: &str, split_commas: bool) -> Vec<String> {
+    if split_commas {
+        raw.split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToString::to_string)
+            .collect()
+    } else if raw.is_empty() {
+        Vec::new()
+    } else {
+        vec![raw.to_string()]
+    }
+}
+
+fn string_list_filter(map: &Map<String, Value>, key: &str, split_commas: bool) -> Vec<String> {
     fn array_values(items: &[Value]) -> Vec<String> {
         items
             .iter()
             .filter_map(Value::as_str)
-            .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(ToString::to_string)
             .collect()
     }
 
-    match map.get(key) {
+    let values = match map.get(key) {
         Some(Value::Array(items)) => array_values(items),
-        Some(Value::String(raw)) => {
-            if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw) {
-                return array_values(&items);
-            }
-            raw.split(',')
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(ToString::to_string)
-                .collect()
-        }
+        Some(Value::String(raw)) => match serde_json::from_str::<Value>(raw) {
+            Ok(Value::Array(items)) => array_values(&items),
+            Ok(Value::String(parsed)) => scalar_filter_values(&parsed, split_commas),
+            Ok(_) => Vec::new(),
+            Err(_) => scalar_filter_values(raw, split_commas),
+        },
         _ => Vec::new(),
-    }
+    };
+    dedupe_strings(values)
 }
 
-fn parse_preflight_filters(map: &Map<String, Value>) -> Option<FallbackPreflightFilters> {
+fn parse_preflight_filters(
+    map: &Map<String, Value>,
+    dimensions: &[AccountingDimension],
+) -> Option<FallbackPreflightFilters> {
     let company = get_filter_str(map, "company")?;
     let from_date = parse_iso_date(&get_filter_str(map, "from_date")?).ok()?;
     let to_date = parse_iso_date(&get_filter_str(map, "to_date")?).ok()?;
+    let accounting_dimensions = dimensions
+        .iter()
+        .filter(|dimension| valid_column_name(&dimension.fieldname))
+        .filter_map(|dimension| {
+            let values = string_list_filter(map, &dimension.fieldname, false);
+            (!values.is_empty()).then(|| AccountingDimensionFilter {
+                fieldname: dimension.fieldname.clone(),
+                document_type: dimension.document_type.clone(),
+                is_tree: dimension.is_tree,
+                values,
+            })
+        })
+        .collect();
     Some(FallbackPreflightFilters {
         company,
         from_date,
@@ -74,8 +126,9 @@ fn parse_preflight_filters(map: &Map<String, Value>) -> Option<FallbackPreflight
         item_code: get_filter_str(map, "item_code"),
         item_group: get_filter_str(map, "item_group"),
         sales_person: get_filter_str(map, "sales_person"),
-        cost_center: string_list_filter(map, "cost_center"),
-        project: string_list_filter(map, "project"),
+        cost_center: string_list_filter(map, "cost_center", true),
+        project: string_list_filter(map, "project", false),
+        accounting_dimensions,
     })
 }
 
@@ -94,6 +147,36 @@ fn nested_set_condition(table: &str, column_sql: &str, values: &[String]) -> Str
         )",
         quoted_list(values)
     )
+}
+
+fn valid_column_name(fieldname: &str) -> bool {
+    let mut chars = fieldname.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn safe_doctype_table(doctype: &str) -> Option<String> {
+    if doctype.is_empty() || doctype.contains('`') || doctype.contains('\0') {
+        None
+    } else {
+        Some(format!("tab{doctype}"))
+    }
+}
+
+fn in_condition(column_sql: &str, values: &[String]) -> String {
+    const IN_CHUNK_SIZE: usize = 1000;
+    let mut clauses = Vec::new();
+    for chunk in values.chunks(IN_CHUNK_SIZE) {
+        clauses.push(format!("{column_sql} IN ({})", quoted_list(chunk)));
+    }
+    if clauses.len() == 1 {
+        clauses.pop().unwrap_or_default()
+    } else {
+        format!("({})", clauses.join(" OR "))
+    }
 }
 
 fn build_fallback_preflight_sql(filters: &FallbackPreflightFilters, cap: i64) -> String {
@@ -147,10 +230,17 @@ fn build_fallback_preflight_sql(filters: &FallbackPreflightFilters, cap: i64) ->
         ));
     }
     if !filters.project.is_empty() {
-        where_clauses.push(format!(
-            "`sii`.`project` IN ({})",
-            quoted_list(&filters.project)
-        ));
+        where_clauses.push(in_condition("`sii`.`project`", &filters.project));
+    }
+    for dimension in &filters.accounting_dimensions {
+        let column = format!("`sii`.`{}`", dimension.fieldname);
+        if dimension.is_tree
+            && let Some(table) = safe_doctype_table(&dimension.document_type)
+        {
+            where_clauses.push(nested_set_condition(&table, &column, &dimension.values));
+        } else {
+            where_clauses.push(in_condition(&column, &dimension.values));
+        }
     }
 
     let group_by = filters.group_by.to_ascii_lowercase();
@@ -213,11 +303,43 @@ fn build_fallback_preflight_sql(filters: &FallbackPreflightFilters, cap: i64) ->
     )
 }
 
+async fn load_accounting_dimensions(
+    pool: &Pool<MySql>,
+) -> Result<Vec<AccountingDimension>, EngineError> {
+    let rows = raw_fetch_all_pool(
+        pool,
+        "SELECT `ad`.`fieldname` AS `fieldname`, \
+                `ad`.`document_type` AS `document_type`, \
+                COALESCE(`dt`.`is_tree`, 0) AS `is_tree` \
+         FROM `tabAccounting Dimension` AS `ad` \
+         LEFT JOIN `tabDocType` AS `dt` ON `dt`.`name` = `ad`.`document_type` \
+         WHERE `ad`.`disabled` = 0",
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let fieldname = row
+                .try_get::<String, _>("fieldname")
+                .unwrap_or_default();
+            let document_type = row
+                .try_get::<String, _>("document_type")
+                .unwrap_or_default();
+            valid_column_name(&fieldname).then(|| AccountingDimension {
+                fieldname,
+                document_type,
+                is_tree: row_i64(&row, "is_tree") != 0,
+            })
+        })
+        .collect())
+}
+
 pub async fn preflight_gross_profit_fallback(
     pool: &Pool<MySql>,
     filter_map: &Map<String, Value>,
 ) -> Result<GrossProfitFallbackPreflight, EngineError> {
-    let Some(filters) = parse_preflight_filters(filter_map) else {
+    let dimensions = load_accounting_dimensions(pool).await?;
+    let Some(filters) = parse_preflight_filters(filter_map, &dimensions) else {
         return Ok(GrossProfitFallbackPreflight::NotApplicable);
     };
     let budget = GROSS_PROFIT_FALLBACK_SYNC_ROW_BUDGET;
@@ -254,7 +376,7 @@ mod tests {
         map.insert("warehouse".into(), json!("Shop 1 - KMD"));
         map.insert("customer".into(), json!("KM-CUST-0001"));
         map.insert("brand".into(), json!("Angkor Best"));
-        let filters = parse_preflight_filters(&map).unwrap();
+        let filters = parse_preflight_filters(&map, &[]).unwrap();
         let sql = build_fallback_preflight_sql(&filters, 35_001);
 
         assert!(sql.contains("LIMIT 35001"));
@@ -273,7 +395,7 @@ mod tests {
         ] {
             let mut map = base_filters();
             map.insert("group_by".into(), json!(group_by));
-            let filters = parse_preflight_filters(&map).unwrap();
+            let filters = parse_preflight_filters(&map, &[]).unwrap();
             let sql = build_fallback_preflight_sql(&filters, 35_001);
             assert_eq!(sql.matches(needle).count(), 2, "{group_by}: {sql}");
         }
@@ -286,12 +408,44 @@ mod tests {
         map.insert("cost_center".into(), json!(["Main - KMD"]));
         map.insert("project".into(), json!("[\"Project A\", \"Project B\"]"));
         map.insert("sales_person".into(), json!("Sales Person A"));
-        let filters = parse_preflight_filters(&map).unwrap();
+        let filters = parse_preflight_filters(&map, &[]).unwrap();
         let sql = build_fallback_preflight_sql(&filters, 35_001);
 
         assert!(sql.contains("FROM `tabItem Group` AS `parent`"));
         assert!(sql.contains("FROM `tabCost Center` AS `parent`"));
         assert!(sql.contains("`sii`.`project` IN ('Project A', 'Project B')"));
         assert!(sql.contains("EXISTS (SELECT 1 FROM `tabSales Team` AS `st_f`"));
+    }
+
+    #[test]
+    fn fallback_preflight_applies_accounting_dimensions() {
+        let dimensions = vec![
+            AccountingDimension {
+                fieldname: "branch".to_string(),
+                document_type: "Branch".to_string(),
+                is_tree: true,
+            },
+            AccountingDimension {
+                fieldname: "region".to_string(),
+                document_type: "Region".to_string(),
+                is_tree: false,
+            },
+            AccountingDimension {
+                fieldname: "bad-field".to_string(),
+                document_type: "Branch".to_string(),
+                is_tree: false,
+            },
+        ];
+        let mut map = base_filters();
+        map.insert("branch".into(), json!(["Branch Root"]));
+        map.insert("region".into(), json!("[\"North\", \"South\"]"));
+        map.insert("bad-field".into(), json!("invalid"));
+        let filters = parse_preflight_filters(&map, &dimensions).unwrap();
+        let sql = build_fallback_preflight_sql(&filters, 35_001);
+
+        assert!(sql.contains("`sii`.`branch` IN (" ));
+        assert!(sql.contains("FROM `tabBranch` AS `parent`"));
+        assert!(sql.contains("`sii`.`region` IN ('North', 'South')"));
+        assert!(!sql.contains("`sii`.`bad-field`"));
     }
 }
