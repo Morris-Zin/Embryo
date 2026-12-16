@@ -16,6 +16,7 @@ pub mod engine;
 pub mod fingerprint;
 pub mod gate;
 pub mod gl_ple;
+pub mod money_words;
 pub mod rounding;
 pub mod sql_batch;
 pub mod sql_literal;
