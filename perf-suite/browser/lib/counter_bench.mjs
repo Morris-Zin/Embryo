@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
+import { postWithAdmissionRetry } from "./admission.mjs";
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:18086";
 
@@ -68,14 +69,18 @@ export async function launchBrowser({ headless = true } = {}) {
   });
 }
 
-export async function loginContext(context, baseUrl, user, password) {
-  const response = await context.request.post(`${baseUrl}/api/method/login`, {
+export async function loginRequest(request, baseUrl, user, password) {
+  const response = await postWithAdmissionRetry(request, `${baseUrl}/api/method/login`, {
     form: { usr: user, pwd: password },
     timeout: 15_000,
   });
   if (!response.ok()) {
     throw new Error(`Login failed with HTTP ${response.status()}`);
   }
+}
+
+export async function loginContext(context, baseUrl, user, password) {
+  await loginRequest(context.request, baseUrl, user, password);
 }
 
 export async function openCounter(page, baseUrl, counterPath = "/khitmee_sales") {
