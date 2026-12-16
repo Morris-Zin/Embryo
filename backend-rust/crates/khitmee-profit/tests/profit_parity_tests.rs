@@ -195,6 +195,10 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
         verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, Some(d2)),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
+    assert_eq!(
+        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, Some(today)),
+        Ok(())
+    );
 
     // 5. Missing day in range -> MissingOrDirtyProfitDays
     let mut missing = states.clone();
