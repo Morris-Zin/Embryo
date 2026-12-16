@@ -53,6 +53,11 @@ def runner_rows(root):
             rows[path.stem] = {"exit": int(path.read_text().strip())}
         except ValueError:
             rows[path.stem] = {"exit": "unreadable"}
+    for row in read_json(Path(root) / "results.json", []) or []:
+        rows.setdefault(row.get("name"), {}).update(
+            {"exit": row.get("exit"), "wall_time": row.get("wall_time")}
+        )
+    rows.pop(None, None)
     for directory in sorted(x for x in Path(root).iterdir() if x.is_dir()):
         summary = read_json(directory / "summary.json")
         if summary is not None:
@@ -111,7 +116,11 @@ def collect(root):
                     f"{field}: {counts[field]}/{matched} invoices, example {review.get('examples', {}).get(field)}"
                     for field in metadata
                 ],
-                "Mirror ERPNext's server-side Sales Invoice field population in the candidate write path; treat cost_center and amount_eligible_for_commission as financial-impacting fields.",
+                (
+                    "Mirror ERPNext's server-side Sales Invoice field population in the candidate write path; treat cost_center and amount_eligible_for_commission as financial-impacting fields."
+                    if financial_metadata.intersection(metadata)
+                    else "Mirror ERPNext's server-side session/print metadata population in the candidate write path."
+                ),
             )
         unknown = sorted(set(review.get("mismatches", {})) - METADATA_FIELDS)
         for field in unknown:
@@ -168,13 +177,28 @@ def collect(root):
     overlap = read_json(root / "overlap" / "summary.json")
     if overlap:
         counts = {arm: len((overlap.get(arm) or {}).get("errors", [])) for arm in ("stock", "edge")}
+
+        def affected_items(errors):
+            affected = set()
+            for error in errors:
+                head = error[0] if error else None
+                if isinstance(head, list) and len(head) > 1:
+                    affected.add(head[1])
+                elif isinstance(head, str) and head.startswith("KM-"):
+                    affected.add(head)
+            return affected
+
+        affected = {arm: affected_items((overlap.get(arm) or {}).get("errors", [])) for arm in ("stock", "edge")}
         if any(counts.values()):
             add(
                 findings,
                 "high",
                 "stock invariant",
                 "overlapping receipts/transfers leave Bin three units above cumulative SLE in affected items",
-                [f"errors stock={counts.get('stock')} edge={counts.get('edge')}"],
+                [
+                    f"affected_items stock={len(affected.get('stock', ()))} edge={len(affected.get('edge', ()))}",
+                    f"error_entries stock={counts.get('stock')} edge={counts.get('edge')}",
+                ],
                 "Confirm against issue #512 and repair the upstream-style stock locking/repost ordering; this is an invariant violation in both arms rather than Embryo-only divergence.",
                 differential=False,
             )
@@ -314,6 +338,8 @@ def markdown(report):
         status = []
         if "exit" in row:
             status.append(f"exit {row['exit']}")
+        if row.get("wall_time") is not None:
+            status.append(f"wall={row['wall_time']:.1f}s")
         if row.get("exactly_once") is not None:
             status.append(f"exactly_once={row['exactly_once']}")
         if row.get("latency_ms"):
