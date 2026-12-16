@@ -129,14 +129,10 @@ def _parse_filter_value(value):
 	if not isinstance(value, str):
 		return value
 	parse_json = getattr(frappe, "parse_json", None) if frappe is not None else None
-	if callable(parse_json):
-		return parse_json(value)
-	if isinstance(value, str):
-		try:
-			return json.loads(value)
-		except (TypeError, ValueError):
-			return value
-	return value
+	try:
+		return parse_json(value) if callable(parse_json) else json.loads(value)
+	except (TypeError, ValueError):
+		return value
 
 
 def _filter_values(value, *, split_commas=False) -> list:

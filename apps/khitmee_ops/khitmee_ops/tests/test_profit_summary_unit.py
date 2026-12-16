@@ -440,6 +440,13 @@ class TestBudget(unittest.TestCase):
 		self.assertEqual(params.count(12), 3)
 		self.assertEqual(params[-1], 21)
 
+	def test_detail_preflight_keeps_plain_string_filters_when_frappe_parse_json_rejects_them(self):
+		import json
+
+		with patch.object(budget.frappe, "parse_json", json.loads, create=True):
+			self.assertEqual(budget._parse_filter_value("Branch Root"), "Branch Root")
+			self.assertEqual(budget._parse_filter_value('["A", "B"]'), ["A", "B"])
+
 	def test_detail_preflight_narrow_project_and_cost_center_passes_budget(self):
 		db = preflight_fixture_db()
 		self.addCleanup(db.close)
