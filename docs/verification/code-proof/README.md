@@ -45,7 +45,7 @@ The host still needs the base POSIX/build tools already normal on a cloud Linux 
 CODE_PROOF_HOME=/persistent/embryo-code-proof bash tools/code-proof/setup.sh
 ```
 
-Because all mutable toolchains and build products live there, the cache can survive cloud session restarts when the home directory or volume is retained. Lean dependency caches are content-addressed or commit-keyed; deleting them is safe but causes a cold rebuild. On this setup VM the completed cache was about 16 GiB, dominated by mathlib and FloatLib build products; a warm infrastructure smoke run took about 11 seconds.
+Because all mutable toolchains and build products live there, the cache can survive cloud session restarts when the home directory or volume is retained. Lean dependency caches are content-addressed or commit-keyed; deleting them is safe but causes a cold rebuild. The machine-readable [environment cache and warm-smoke receipt](../../benchmarks/code-proof/receipts/environment-cache-smoke.json) records the measurement commands, machine context, cache-state breakdown, and repeated warm-smoke timings.
 
 ## Commands
 
