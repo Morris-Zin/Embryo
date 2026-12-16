@@ -809,7 +809,7 @@ impl DirectLedgerEngine {
             debit_to: debit_to.clone(),
             against_income_account: distinct_income_accounts.join(", "),
             status: status.clone(),
-            letter_head: g.default_letter_head.clone(),
+            letter_head: rtt1.default_letter_head.clone().or_else(|| g.default_letter_head.clone()),
         };
 
         let mut sii_inserts = Vec::with_capacity(validated_lines.len());
@@ -840,7 +840,7 @@ impl DirectLedgerEngine {
                 description: line.description.clone(),
                 item_group: line.item_group.clone(),
                 brand: line.brand.clone(),
-                image: item_snap.image.clone().unwrap_or_default(),
+                image: item_snap.image.clone().unwrap_or_default().trim().to_string(),
                 qty: line.qty,
                 stock_uom: line.stock_uom.clone(),
                 uom: line.uom.clone(),
@@ -2158,6 +2158,7 @@ struct Rtt1Parsed {
     has_bg_req: bool,
     singles: SinglesSnapshot,
     session_language: String,
+    default_letter_head: Option<String>,
     money_in_million: bool,
     money_number_format_supported: bool,
     warehouses: BTreeMap<String, WarehouseSnapshot>,
@@ -2277,7 +2278,7 @@ fn build_rtt1_sql(
     // 5. `tabDefaultValue` defaults for Profit Day State flags
     sql.push_str(
         "SELECT 5 AS `__rs`, `defkey`, `defvalue` FROM `tabDefaultValue` \
-         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method', 'number_format');\n",
+         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method', 'number_format', 'letter_head');\n",
     );
 
     // 6. `tabWarehouse` lookup (resolves `company` before RTT #2!)
@@ -2542,6 +2543,7 @@ fn parse_rtt1_rows(
         has_bg_req,
         singles,
         session_language,
+        default_letter_head: def_map.get("letter_head").cloned().filter(|v| !v.is_empty()),
         money_in_million,
         money_number_format_supported,
         warehouses,
@@ -3425,7 +3427,7 @@ fn sale_margin_pricing(
     let calculated_rate = flt(price_list_rate, Some(currency_precision), rounding_method);
     if rate == calculated_rate {
         return SaleMarginPricing {
-            margin_type: None,
+            margin_type: Some(String::new()),
             margin_rate_or_amount: Decimal::ZERO,
             rate_with_margin: price_list_rate,
             discount_percentage: Decimal::ZERO,
@@ -4673,7 +4675,7 @@ mod tests {
             3,
             rm,
         );
-        assert_eq!(standard.margin_type, None);
+        assert_eq!(standard.margin_type.as_deref(), Some(""));
         assert_eq!(standard.margin_rate_or_amount, Decimal::ZERO);
         assert_eq!(standard.rate_with_margin, Decimal::new(3809, 2));
         assert_eq!(standard.discount_amount, Decimal::ZERO);
@@ -4709,7 +4711,7 @@ mod tests {
             3,
             rm,
         );
-        assert_eq!(rounded_equal.margin_type, None);
+        assert_eq!(rounded_equal.margin_type.as_deref(), Some(""));
         assert_eq!(rounded_equal.rate_with_margin, Decimal::new(10004, 3));
     }
 }
