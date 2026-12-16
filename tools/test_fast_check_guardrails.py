@@ -826,12 +826,13 @@ class TestParallelUnittestSelection(unittest.TestCase):
 		self.assertIn("KHITMEE_FAST_CHECK_WORK_TREE=/mnt/c/worktree", argv)
 		self.assertEqual(argv[argv.index("-j") + 1], str(fc.TOOLS_TEST_PARALLEL_WORKERS))
 
-	def test_financial_and_seeder_suites_keep_sequential_discovery(self):
+	def test_financial_and_perf_suites_keep_sequential_discovery(self):
 		self.assertEqual(fc.PYTHON_TEST_SERIAL_SUITES, (
 			"apps/khitmee_ops/khitmee_ops/tests",
 			"perf-suite/seeder",
 			"perf-suite/k6",
 			"perf-suite/offload",
+			"perf-suite/reliability",
 		))
 
 	def test_windows_offload_suite_uses_wsl_posix_python_when_fcntl_is_missing(self):
