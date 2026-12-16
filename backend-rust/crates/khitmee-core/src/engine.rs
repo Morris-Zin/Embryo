@@ -24,7 +24,7 @@ use crate::{
     },
     money_words::{CurrencyWordsSpec, money_in_words_en},
     rounding::{
-        clean_zero, decimal_to_clean_f64, flt, python_round_f64,
+        clean_zero, decimal_from_python_f64, decimal_to_clean_f64, flt, python_round_f64,
         round_based_on_smallest_currency_fraction,
     },
     sql_batch::{
@@ -1320,9 +1320,11 @@ impl DirectLedgerEngine {
                 }
             };
 
-            // ERPNext `get_incoming_rate_from_outward_leg`: exact inward unit rate is
-            // `abs(out_sle.stock_value_difference) / transfer_qty`!
-            let inward_rate = clean_zero((-out_sle.stock_value_difference) / line.transfer_qty);
+            // ERPNext `get_incoming_rate_from_outward_leg`: `abs(stock_value_difference) / transfer_qty`.
+            let inward_rate = decimal_from_python_f64(
+                decimal_to_clean_f64(-out_sle.stock_value_difference)
+                    / decimal_to_clean_f64(line.transfer_qty),
+            );
 
             // Incoming leg into target warehouse
             let dst_state = val_states
