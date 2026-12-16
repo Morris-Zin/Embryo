@@ -2150,21 +2150,25 @@ def refuse_local_enforcement(repo: Path, run_id: str) -> None:
         shadow_diagnostic("verification contract discovery", exc)
 
 
+def _tree_identity_from_entries(entries: Iterable[TreeEntry]) -> dict[str, tuple[str, str]]:
+    return {entry.path: (entry.mode, entry.sha) for entry in entries}
+
+
 def _tree_identity_by_path(repo: Path, tree_ish: str) -> dict[str, tuple[str, str]]:
-    return {entry.path: (entry.mode, entry.sha) for entry in git_ls_tree(repo, tree_ish)}
+    return _tree_identity_from_entries(git_ls_tree(repo, tree_ish))
 
 
 def _merge_entries_excluding_parent_state(
     repo: Path,
     merge_diff: list[Any] | tuple[Any, ...],
-    merge_tree_oid: str,
+    merge_entries: list[TreeEntry],
     trusted_target_sha: str,
     pinned_parent_sha: str | None,
 ) -> list[Any]:
     if pinned_parent_sha is None:
         return list(merge_diff)
     parent_state = _tree_identity_by_path(repo, pinned_parent_sha)
-    merge_state = _tree_identity_by_path(repo, merge_tree_oid)
+    merge_state = _tree_identity_from_entries(merge_entries)
     parent_base = git_merge_base(repo, trusted_target_sha, pinned_parent_sha)
     parent_base_state = _tree_identity_by_path(repo, parent_base)
     return [
@@ -2477,7 +2481,7 @@ def verify_pr_integrity(
 
     target_diff = git_diff_tree_entries(repo, mb_target, resolved_head)
     main_diff = target_diff if mb_main == mb_target else git_diff_tree_entries(repo, mb_main, resolved_head)
-    merge_diff = git_diff_tree_entries(repo, resolved_base, merge_tree_oid)
+    merge_diff = target_diff if is_fast_forward else git_diff_tree_entries(repo, resolved_base, merge_tree_oid)
     merge_entries = git_ls_tree(repo, merge_tree_oid)
 
     # Mode bans (120000 symlink, 160000 gitlink) across diffs and merge result
@@ -3009,7 +3013,7 @@ def verify_pr_integrity(
         merge_scope_entries = _merge_entries_excluding_parent_state(
             repo,
             merge_diff,
-            merge_tree_oid,
+            merge_entries,
             resolved_base,
             stack_contract.parent.reviewed_head_sha if stack_contract.parent is not None else None,
         )
