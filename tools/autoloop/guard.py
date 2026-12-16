@@ -2150,6 +2150,39 @@ def refuse_local_enforcement(repo: Path, run_id: str) -> None:
         shadow_diagnostic("verification contract discovery", exc)
 
 
+def _tree_identity_by_path(repo: Path, tree_ish: str) -> dict[str, tuple[str, str]]:
+    return {entry.path: (entry.mode, entry.sha) for entry in git_ls_tree(repo, tree_ish)}
+
+
+def _merge_entries_excluding_parent_state(
+    repo: Path,
+    merge_diff: list[Any] | tuple[Any, ...],
+    merge_tree_oid: str,
+    trusted_target_sha: str,
+    pinned_parent_sha: str | None,
+) -> list[Any]:
+    if pinned_parent_sha is None:
+        return list(merge_diff)
+    parent_state = _tree_identity_by_path(repo, pinned_parent_sha)
+    merge_state = _tree_identity_by_path(repo, merge_tree_oid)
+    parent_base = git_merge_base(repo, trusted_target_sha, pinned_parent_sha)
+    parent_base_state = _tree_identity_by_path(repo, parent_base)
+    return [
+        entry
+        for entry in merge_diff
+        if not (
+            merge_state.get(entry.path) == parent_state.get(entry.path)
+            and parent_state.get(entry.path) != parent_base_state.get(entry.path)
+        )
+    ]
+
+
+def _is_net_zero_scoped_change(entry: Any) -> bool:
+    old_oid = getattr(entry, "old_oid", getattr(entry, "old_sha", None))
+    new_oid = getattr(entry, "new_oid", getattr(entry, "new_sha", None))
+    return (entry.old_mode, old_oid) == (entry.new_mode, new_oid)
+
+
 def _dropped_scope_changes(diff, contract, run_id, *, shard_id=None):
     scopes = contract["shards"]
     former_scopes = [
@@ -2971,10 +3004,20 @@ def verify_pr_integrity(
         except (GuardError, StackProofError) as exc:
             raise GuardError(f"scope.paths: unable to attribute stacked changes: {exc}") from exc
 
+    merge_scope_entries = merge_diff
+    if stack_contract is not None:
+        merge_scope_entries = _merge_entries_excluding_parent_state(
+            repo,
+            merge_diff,
+            merge_tree_oid,
+            resolved_base,
+            stack_contract.parent.reviewed_head_sha if stack_contract.parent is not None else None,
+        )
+
     dropped = _dropped_scope_changes(scope_diff_entries, contract, run_id)
     if dropped:
         raise GuardError(f"PR modifies paths outside FrozenContractV1 allowed_paths (dropped shard scope): {', '.join(dropped[:10])}")
-    merge_dropped = _dropped_scope_changes(merge_diff, contract, run_id)
+    merge_dropped = _dropped_scope_changes(merge_scope_entries, contract, run_id)
     if merge_dropped:
         raise GuardError(f"merge result modifies paths outside FrozenContractV1 allowed_paths (dropped shard scope): {', '.join(merge_dropped[:10])}")
     all_allowed_paths = [*(contract.get("allowed_paths") or []), *active_paths]
@@ -2992,14 +3035,18 @@ def verify_pr_integrity(
         raise GuardError(
             f"PR modifies paths outside FrozenContractV1 allowed_paths: {', '.join(outside_scope[:10])}"
         )
-    merge_outside_scope = _outside_allowed(merge_diff)
+    merge_outside_scope = _outside_allowed(merge_scope_entries)
     if merge_outside_scope:
         raise GuardError(
             f"merge result modifies paths outside FrozenContractV1 allowed_paths: {', '.join(merge_outside_scope[:10])}"
         )
     if stack_contract is not None:
-        reviewed_scope = {entry.path for entry in scope_diff_entries if not entry.path.startswith(".autoloop/runs/")}
-        merge_scope = {entry.path for entry in merge_diff if not entry.path.startswith(".autoloop/runs/")}
+        reviewed_scope = {
+            entry.path
+            for entry in scope_diff_entries
+            if not entry.path.startswith(".autoloop/runs/") and not _is_net_zero_scoped_change(entry)
+        }
+        merge_scope = {entry.path for entry in merge_scope_entries if not entry.path.startswith(".autoloop/runs/")}
         if reviewed_scope != merge_scope:
             raise GuardError(
                 "review.identity: merge result scope differs from the reviewed scoped change set: "
