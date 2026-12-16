@@ -1420,9 +1420,14 @@ fn gross_profit_capacity_response(
     } else {
         GROSS_PROFIT_INPUT_CAPACITY_REASON
     };
+    let exception = if preflight_unavailable {
+        "Gross Profit fallback input rows could not be bounded safely; narrow the report filters or retry later"
+    } else {
+        "Gross Profit fallback exceeds the synchronous input-row budget; narrow the report filters or retry later"
+    };
     let body = json!({
         "exc_type": "ServiceUnavailable",
-        "exception": "Gross Profit fallback exceeds the synchronous input-row budget; narrow the report filters or retry later",
+        "exception": exception,
         "retry_after_seconds": retry_after_seconds,
         "input_rows": input_rows,
         "input_row_budget": GROSS_PROFIT_FALLBACK_SYNC_ROW_BUDGET,
@@ -1464,8 +1469,15 @@ async fn gross_profit_fallback_capacity(
             ),
             GROSS_PROFIT_INPUT_CAPACITY_REASON,
         )),
-        Ok(GrossProfitFallbackPreflight::WithinBudget { .. })
-        | Ok(GrossProfitFallbackPreflight::NotApplicable) => None,
+        Ok(GrossProfitFallbackPreflight::NotApplicable) => Some((
+            gross_profit_capacity_response(
+                None,
+                state.oracle_admission.retry_after_seconds(),
+                true,
+            ),
+            GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON,
+        )),
+        Ok(GrossProfitFallbackPreflight::WithinBudget { .. }) => None,
         Err(error) => {
             tracing::warn!(error = %error, "gross-profit fallback preflight failed");
             Some((

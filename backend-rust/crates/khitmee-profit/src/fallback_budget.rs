@@ -163,7 +163,7 @@ fn build_fallback_preflight_sql(filters: &FallbackPreflightFilters, cap: i64) ->
     if group_by == "payment term" {
         group_joins.push(
             "LEFT JOIN `tabPayment Schedule` AS `ps` ON `ps`.`parent` = `si`.`name` \
-             AND `ps`.`parenttype` = 'Sales Invoice' AND `si`.`is_return` = 0"
+             AND `si`.`is_return` = 0"
                 .to_string(),
         );
     }
