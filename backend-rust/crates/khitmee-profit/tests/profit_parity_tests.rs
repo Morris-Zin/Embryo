@@ -595,6 +595,11 @@ fn oracle_vectors_gp_1d_and_30d_warehouse_and_monthly_exact_parity() {
         if case == "gp_1d_warehouse" {
             let stock_rows = vector["stock_rows"].as_array().unwrap();
             let stock_columns = vector["stock_columns"].as_array().unwrap();
+            assert_eq!(
+                actual_cols.as_slice(),
+                stock_columns.as_slice(),
+                "Desk Gross Profit HTTP columns mismatch for {case}"
+            );
             let normalized_stock_rows = frappe_normalize_result_rows(stock_rows, stock_columns);
             assert_eq!(
                 actual_rows, normalized_stock_rows,
@@ -622,6 +627,10 @@ fn oracle_vector_gp_1d_invoice_detail_50_exact_columns_and_row_shape() {
     // 1. Exact 18-column HTTP wire schema: `oracle_vectors.json` captured raw `execute()` output
     //    where `Brand` omits `fieldname`, while `frappe.desk.query_report.run` auto-populates
     //    `"fieldname": "brand"` via `frappe.scrub(label)` on the HTTP wire.
+    assert_eq!(
+        invoice_vec["stock_columns"], invoice_vec["fast_columns"],
+        "captured stock and Fast Gross Profit invoice columns diverge"
+    );
     let mut expected_cols = invoice_vec["fast_columns"].as_array().unwrap().clone();
     for col in &mut expected_cols {
         if col.get("label").and_then(Value::as_str) == Some("Brand") {
