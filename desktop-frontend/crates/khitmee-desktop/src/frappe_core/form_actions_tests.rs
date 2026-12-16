@@ -2366,9 +2366,9 @@ fn mapping_picker_imports_a_product_bundle_into_a_saved_material_request() {
             let url = reqwest::Url::parse(&format!("http://localhost/{path}")).unwrap();
             let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
             let row: Value = serde_json::from_str(&args["row"]).unwrap();
-            assert_eq!(row, json!({"item_code": "BUNDLE-1", "quantity": 2.0, "parent": "MR-1", "name": "MR-1",
+            assert_eq!(row, json!({"item_code": "BUNDLE-1", "quantity": 2.0, "parent": "MR-1",
                 "parenttype": "Material Request", "doctype": "Material Request", "company": "Test Co",
-                "transaction_date": "2026-01-02", "material_request_type": "Purchase"}));
+                "transaction_date": "2026-01-02", "price_list": "Standard Buying"}));
             DeskReply::json(json!({"message": [{"item_code": "COMPONENT", "uom": "Nos", "qty": 6}]}))
         });
         let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: "Material Request".into(), name: "MR-1".into() });
@@ -2384,6 +2384,7 @@ fn mapping_picker_imports_a_product_bundle_into_a_saved_material_request() {
             ]}));
             state.frappe_current_document_payload = Some(json!({"doctype": "Material Request", "name": "MR-1",
                 "docstatus": 0, "company": "Test Co", "transaction_date": "2026-01-02", "material_request_type": "Purchase", "schedule_date": "2026-01-09",
+                "buying_price_list": "Standard Buying",
                 "items": [{"item_code": ""}, {"item_code": "EXISTING", "qty": 4, "idx": 2}]}));
         }
         let app = &fixture.app;
@@ -2897,7 +2898,7 @@ fn item_child_links_fetch_only_committed_values_and_keep_the_latest_commit() {
             let metadata = json!({"fields":[{"fieldname":field,"fieldtype":"Link","options":target}]});
             let child_doctype = doc[table][0]["doctype"].as_str().unwrap();
             assert!(fixture.desk.borrow_mut().write.open_child_row_modal(
-                &doc, table, table, child_doctype, 0, Some(&metadata), false,
+                &doc, table, table, child_doctype, 0, Some(&metadata), false, None,
             ));
             app.invoke_child_modal_field_edited(field.into(), "partial".into());
             assert!(!app.get_frappe_form_busy());
@@ -2916,5 +2917,65 @@ fn item_child_links_fetch_only_committed_values_and_keep_the_latest_commit() {
         let requests = server.requests.lock().unwrap();
         assert_eq!(requests.iter().filter(|request| request.route.starts_with(CUSTOMER)).count(), 2);
         assert_eq!(requests.iter().filter(|request| request.route == ATTRIBUTE).count(), 1);
+    });
+}
+
+#[test]
+fn quick_entry_attach_field_stays_editable_outside_stock_selector() {
+    run_ui(|events| {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let fixture = DeskFixture::signed_in(&server.url, Route::Home { workspace: "Home".into() });
+        let app = &fixture.app;
+        app.window().set_size(slint::LogicalSize::new(1024.0, 768.0));
+        {
+            let mut desk = fixture.desk.borrow_mut();
+            let meta = json!({
+                "name": "Asset File",
+                "quick_entry": 1,
+                "fields": [
+                    {"fieldname": "title", "label": "Title", "fieldtype": "Data", "reqd": 1},
+                    {"fieldname": "attachment", "label": "Attachment", "fieldtype": "Attach", "allow_in_quick_entry": 1}
+                ]
+            });
+            assert!(desk.write.try_open_quick_entry("Asset File", &meta));
+            sync_write_dialogs_to_ui(app, &desk);
+        }
+        app.show().unwrap();
+        events.until_with_timers("quick entry attachment editor", || {
+            ElementHandle::find_by_accessible_label(app, "Attachment").any(|element| {
+                element.accessible_role() == Some(AccessibleRole::TextInput)
+                    && element.computed_opacity() > 0.0
+                    && element.size().width > 0.0
+                    && element.size().height > 0.0
+            })
+        });
+        assert!(visible_element(app, "Attach Attachment").is_none());
+        let field_input = ElementHandle::find_by_accessible_label(app, "Attachment")
+            .find(|element| element.accessible_role() == Some(AccessibleRole::TextInput))
+            .expect("attachment text input");
+        let input = field_input
+            .visit_descendants(|element| {
+                if element.type_name().is_some_and(|type_name| type_name == "TextInput") {
+                    std::ops::ControlFlow::Break(element)
+                } else {
+                    std::ops::ControlFlow::Continue(())
+                }
+            })
+            .unwrap_or(field_input);
+        let origin = input.absolute_position();
+        let size = input.size();
+        let position = slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+        let button = slint::platform::PointerEventButton::Left;
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        let path = "/private/files/asset.csv";
+        app.window().dispatch_event(WindowEvent::KeyPressed { text: path.into() });
+        let desk = fixture.desk.borrow();
+        let quick_entry = &desk.write.state.quick_entry;
+        assert_eq!(quick_entry.fields.iter().find(|field| field.key == "attachment").unwrap().value, path);
+        assert_eq!(quick_entry.draft_doc["attachment"], path);
     });
 }

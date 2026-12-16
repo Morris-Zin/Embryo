@@ -1,4 +1,7 @@
 use super::*;
+use crate::format::{currency_display_precision, format_currency_display, CurrencyDisplay};
+use crate::frappe_core::list::{frappe_js_number as number, frappe_js_truthy as truthy};
+use crate::frappe_core::transaction_totals::{round_js, RoundingMethod};
 use serde_json::{json, Value};
 
 pub(in crate::frappe_core) const LABEL: &str = "UnReconcile";
@@ -24,9 +27,10 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControlle
     if !app.get_frappe_form_grouped_actions().iter().any(|action| action == LABEL) { return; }
     let Some(client) = state.erp_client.clone() else { return };
     let args = json!({"company": doc["company"], "doctype": doc["doctype"], "docname": doc["name"]});
-    spawn_form_operation(app, desk, move || client.post_method(LINKED, &args), |app, _, _, result| match result {
+    spawn_form_operation(app, desk, move || client.post_method(LINKED, &args), |app, state, _, result| match result {
         Ok(Value::Array(rows)) => {
-            app.set_unreconcile_rows(slint_model(rows.iter().map(allocation_row).collect()));
+            let parent = state.frappe_current_document_payload.as_ref();
+            app.set_unreconcile_rows(slint_model(rows.iter().map(|row| allocation_row(row, parent, state)).collect()));
             app.set_unreconcile_open(true);
         }
         Ok(_) => (),
@@ -34,16 +38,87 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControlle
     });
 }
 
-fn allocation_row(row: &Value) -> crate::UnreconcileRow {
-    let text = |key: &str| row[key].as_str().unwrap_or_default();
-    let currency = row["account_currency"].as_str().or_else(|| row["currency"].as_str());
+fn nonempty(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| !text.is_empty())
+}
+
+fn numeric_precision(value: &Value) -> Option<usize> {
+    value.as_u64().map(|value| value as usize)
+        .or_else(|| value.as_f64().map(|value| value.trunc() as usize))
+        .or_else(|| value.as_str()?.trim().parse().ok())
+}
+
+fn decimal_places(value: &Value) -> usize {
+    match value {
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => text.clone(),
+        _ => String::new(),
+    }.split_once('.').map_or(0, |(_, decimals)| decimals.len())
+}
+
+fn allocation_amount(row: &Value, parent: Option<&Value>, state: &PilotState) -> String {
+    if row["allocated_amount"].is_null() { return String::new(); }
     let amount = crate::frappe_report::format::value_as_f64(&row["allocated_amount"]).unwrap_or_default();
+    let boot = state.frappe_boot.as_ref();
+    let sys = boot.and_then(|boot| boot.get("sysdefaults"));
+    let user_defaults = boot.and_then(|boot| boot["user"].get("defaults")).or(sys);
+    let default_value = |key: &str| user_defaults.and_then(|defaults| defaults.get(key))
+        .or_else(|| sys.and_then(|defaults| defaults.get(key)));
+    let fallback_currency = state.sysdefaults.default_currency.as_str();
+    let default_currency = sys.and_then(|defaults| nonempty(&defaults["currency"]))
+        .unwrap_or(if fallback_currency.is_empty() { "USD" } else { fallback_currency });
+    let currency = nonempty(&row["account_currency"])
+        .or_else(|| parent.and_then(|doc| nonempty(&doc["account_currency"])))
+        .unwrap_or(default_currency);
+    let currency_doc = boot.and_then(|boot| boot["docs"].as_array())
+        .and_then(|docs| docs.iter().find(|doc| doc["doctype"] == ":Currency" && doc["name"] == currency));
+    let currency_format = sys.and_then(|defaults| defaults.get("use_number_format_from_currency"))
+        .is_some_and(|value| number(value) == 1.0)
+        .then(|| currency_doc.and_then(|doc| nonempty(&doc["number_format"]))).flatten();
+    let number_format = currency_format
+        .or_else(|| sys.and_then(|defaults| nonempty(&defaults["number_format"])))
+        .unwrap_or(&state.sysdefaults.number_format);
+    let explicit_precision = if boot.is_some() {
+        default_value("currency_precision").and_then(numeric_precision)
+    } else {
+        Some(state.sysdefaults.currency_precision)
+    };
+    let fraction_units = currency_doc
+        .and_then(|doc| doc.get("fraction_units"))
+        .and_then(numeric_precision);
+    let precision = currency_display_precision(
+        number_format,
+        explicit_precision,
+        decimal_places(&row["allocated_amount"]),
+        fraction_units,
+    );
+    let rounding_method = match sys.and_then(|defaults| defaults["rounding_method"].as_str()) {
+        Some("Banker's Rounding") => RoundingMethod::Bankers,
+        Some("Commercial Rounding") => RoundingMethod::Commercial,
+        _ => RoundingMethod::Legacy,
+    };
+    let rounded = round_js(amount, precision, rounding_method);
+    let symbol = currency_doc.and_then(|doc| nonempty(&doc["symbol"])).unwrap_or(currency);
+    format_currency_display(rounded, CurrencyDisplay {
+        number_format,
+        precision,
+        symbol,
+        symbol_on_right: currency_doc.is_some_and(|doc| truthy(&doc["symbol_on_right"])),
+        hide_symbol: matches!(sys.and_then(|defaults| defaults["hide_currency_symbol"].as_str()), Some("1" | "Yes")),
+    })
+}
+
+fn allocation_row(row: &Value, parent: Option<&Value>, state: &PilotState) -> crate::UnreconcileRow {
+    let text = |key: &str| row[key].as_str().unwrap_or_default();
+    let boot = state.frappe_boot.as_ref();
     crate::UnreconcileRow {
         company: text("company").into(),
         voucher_type: text("reference_doctype").into(),
         voucher_no: text("reference_name").into(),
-        amount: crate::format::format_currency(amount, currency, &crate::format::site_sysdefaults()).into(),
+        amount: allocation_amount(row, parent, state).into(),
         checked: false,
+        voucher_type_link: frappe_boot_user_can(boot, "can_read", "DocType"),
+        voucher_no_link: frappe_boot_user_can(boot, "can_read", text("reference_doctype")),
     }
 }
 
@@ -96,6 +171,19 @@ pub(super) fn close(app: &AppWindow) {
     app.set_unreconcile_open(false);
 }
 
+fn open_allocation_link(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, index: i32, voucher_type: bool) {
+    if index < 0 { return; }
+    let Some(row) = app.get_unreconcile_rows().row_data(index as usize) else { return; };
+    if !(if voucher_type { row.voucher_type_link } else { row.voucher_no_link }) { return; }
+    let (doctype, name) = if voucher_type {
+        ("DocType".to_owned(), row.voucher_type.to_string())
+    } else {
+        (row.voucher_type.to_string(), row.voucher_no.to_string())
+    };
+    if doctype.is_empty() || name.is_empty() { return; }
+    navigate_and_load(app, state, desk, Route::Form { doctype, name });
+}
+
 pub(super) fn bind(app: &AppWindow) {
     let weak = app.as_weak();
     app.on_unreconcile_event(move |action, index| {
@@ -103,6 +191,8 @@ pub(super) fn bind(app: &AppWindow) {
         with_desk_state(|state, desk| match action.as_str() {
             "close" => close(&app),
             "submit" => submit(&app, state, desk),
+            "open-type" => open_allocation_link(&app, state, desk, index, true),
+            "open-voucher" => open_allocation_link(&app, state, desk, index, false),
             "toggle" => {
                 let rows = app.get_unreconcile_rows();
                 if index == -1 {
@@ -129,6 +219,19 @@ mod tests {
     use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
     #[test]
+    fn unreconcile_amount_formatting_covers_frappe_number_styles() {
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "#,###.##"), "1,234,567.50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "#.###,##"), "1.234.567,50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "# ###.##"), "1 234 567.50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "# ###,##"), "1 234 567,50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "#'###.##"), "1'234'567.50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234_567.5, 2, "#, ###.##"), "1, 234, 567.50");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(12_345_678.0, 0, "#,##,###.##"), "1,23,45,678");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234.6, 0, "#,###"), "1,235");
+        assert_eq!(khitmee_erp::sysdefaults::format_number_with_format(1_234.56, 2, "#,###"), "1,234");
+    }
+
+    #[test]
     fn desktop_accounting_parity_unreconcile_checks_references_and_submits_only_selected_allocations() {
         run_ui(|events| {
             for (doctype, reference, voucher, against) in [
@@ -149,8 +252,8 @@ mod tests {
                     match method {
                         HAS_REFERENCES => DeskReply::json(json!({"message": if unlinked { 0 } else { 2 }})),
                         LINKED => DeskReply::json(json!({"message": [
-                            {"company": "Example", "reference_doctype": reference, "reference_name": "REF-1", "allocated_amount": 85, "account_currency": "USD"},
-                            {"company": "Example", "reference_doctype": reference, "reference_name": "REF-2", "allocated_amount": 15, "currency": "USD"}
+                            {"company": "Example", "reference_doctype": reference, "reference_name": "REF-1", "allocated_amount": 1234.5, "account_currency": "USD"},
+                            {"company": "Example", "reference_doctype": reference, "reference_name": "REF-2", "allocated_amount": 15, "currency": "EUR"}
                         ]})),
                         CREATE => {
                             written.store(true, Ordering::Relaxed);
@@ -166,6 +269,18 @@ mod tests {
                     let mut state = fixture.state.borrow_mut();
                     state.frappe_doctypes = vec![doctype.into()];
                     state.frappe_metadata.insert(doctype.into(), json!({"docs": [{"doctype":"DocType", "name":doctype, "fields":[]}]}));
+                    state.frappe_boot = Some(json!({
+                        "user": {"can_read": [doctype, reference, "DocType"],
+                            "defaults": {"use_number_format_from_currency":"0", "currency_precision":""}},
+                        "sysdefaults": {"currency":"MMK", "number_format":"#,###.##",
+                            "use_number_format_from_currency":"1", "currency_precision":""},
+                        "docs": [
+                            {"doctype":":Currency", "name":"USD", "symbol":"$", "symbol_on_right":0,
+                                "number_format":"#.###,##", "fraction_units":100},
+                            {"doctype":":Currency", "name":"MMK", "symbol":"MMK", "symbol_on_right":0,
+                                "number_format":"#,###.##", "fraction_units":100}
+                        ]
+                    }));
                     for (kind, status, subtype) in [("Sales Order", 1, ""), (doctype, 0, ""), ("Journal Entry", 1, "Credit Note")] {
                         let doc = json!({"doctype": kind, "name":"DOC-1", "docstatus": status, "voucher_type": subtype});
                         assert!(!has_references(state.erp_client.as_ref().unwrap(), &doc));
@@ -178,7 +293,9 @@ mod tests {
                 events.until("allocation dialog", || app.get_unreconcile_open());
                 let first = app.get_unreconcile_rows().row_data(0).unwrap();
                 assert_eq!((first.company.as_str(), first.voucher_type.as_str(), first.voucher_no.as_str()), ("Example", reference, "REF-1"));
-                assert!(first.amount.contains("85"));
+                assert_eq!(first.amount, "$ 1.234,50");
+                assert_eq!(app.get_unreconcile_rows().row_data(1).unwrap().amount, "MMK 15.00");
+                assert!(first.voucher_type_link && first.voucher_no_link);
                 app.invoke_unreconcile_event("submit".into(), -1);
                 assert_eq!(app.get_frappe_message_text(), "No Selection");
                 assert!(app.get_unreconcile_open());
@@ -205,6 +322,57 @@ mod tests {
                     (CREATE, json!({"selections": [{"company":"Example", "voucher_type":voucher, "voucher_no":voucher_no,
                         "against_voucher_type":against, "against_voucher_no":against_no}]})),
                 ]);
+            }
+        });
+    }
+
+    #[test]
+    fn desktop_accounting_parity_unreconcile_allocation_links_open_target_forms() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                if request.route.starts_with("GET /api/resource/") && request.route.ends_with("/DOC-1") {
+                    return DeskReply::json(json!({"data": {"name":"DOC-1", "doctype":"Sales Invoice",
+                        "docstatus":1, "company":"Example", "outstanding_amount":0}}));
+                }
+                if request.route.starts_with("GET /api/resource/") && request.route.ends_with("/REF-1") {
+                    return DeskReply::json(json!({"data": {"name":"REF-1", "doctype":"Payment Entry",
+                        "docstatus":1, "company":"Example"}}));
+                }
+                let method = request.route.strip_prefix("POST /api/method/").unwrap_or_default();
+                match method {
+                    HAS_REFERENCES => DeskReply::json(json!({"message": 1})),
+                    LINKED => DeskReply::json(json!({"message": [
+                        {"company":"Example", "reference_doctype":"Payment Entry", "reference_name":"REF-1",
+                            "allocated_amount":10, "account_currency":"USD"}
+                    ]})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                }
+            });
+            for (action, target_doctype, target_name) in [
+                ("open-voucher", "Payment Entry", "REF-1"),
+                ("open-type", "DocType", "Payment Entry"),
+            ] {
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: "Sales Invoice".into(), name: "DOC-1".into() });
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec!["Sales Invoice".into(), "Payment Entry".into(), "DocType".into()];
+                    for doctype in ["Sales Invoice", "Payment Entry", "DocType"] {
+                        state.frappe_metadata.insert(doctype.into(), json!({"docs": [{"doctype":"DocType", "name":doctype, "fields":[]}]}));
+                    }
+                    state.frappe_boot = Some(json!({
+                        "user": {"can_read": ["Sales Invoice", "Payment Entry", "DocType"]},
+                        "sysdefaults": {"currency":"USD", "number_format":"#,###.##"},
+                        "docs": []
+                    }));
+                    super::super::super::form::refresh_frappe_form(app, &mut state, "DOC-1");
+                }
+                events.until(LABEL, || app.get_frappe_form_grouped_actions().iter().any(|action| action == LABEL));
+                app.invoke_frappe_action_selected(LABEL.into());
+                events.until("allocation dialog", || app.get_unreconcile_open());
+                app.invoke_unreconcile_event(action.into(), 0);
+                assert!(matches!(fixture.desk.borrow().router.current(), Route::Form { doctype, name }
+                    if doctype == target_doctype && name == target_name));
             }
         });
     }

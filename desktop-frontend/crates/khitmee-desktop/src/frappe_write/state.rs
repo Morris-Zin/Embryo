@@ -107,7 +107,7 @@ pub fn json_value_to_display_string(value: Option<&Value>) -> String {
 
 pub fn coerce_field_json_value(fieldtype: &str, raw_value: &str) -> Value {
     match fieldtype {
-        "Check" => {
+        "Check" | "Pill Check" => {
             let checked = matches!(raw_value.trim(), "1" | "true" | "True" | "yes");
             json!(if checked { 1 } else { 0 })
         }
@@ -219,6 +219,7 @@ pub struct QuickEntryState {
     pub doctype: String,
     pub title: String,
     pub primary_action: String,
+    pub description: String,
     pub fields: Vec<DialogFieldSpec>,
     pub draft_doc: Value,
     pub error_message: String,
@@ -335,6 +336,7 @@ impl QuickEntryState {
         self.link_source = None;
         self.title.clear();
         self.primary_action.clear();
+        self.description.clear();
         self.doctype = doctype.to_owned();
         self.fields = fields;
         self.draft_doc = draft;
@@ -349,7 +351,7 @@ impl QuickEntryState {
             if field.key == key {
                 fieldtype = field.fieldtype.clone();
                 field.value = raw_value.to_owned();
-                if field.fieldtype == "Check" {
+                if matches!(field.fieldtype.as_str(), "Check" | "Pill Check") {
                     field.checked = matches!(raw_value.trim(), "1" | "true" | "True" | "yes");
                 }
                 break;
@@ -390,6 +392,7 @@ impl QuickEntryState {
         self.link_source = None;
         self.title.clear();
         self.primary_action.clear();
+        self.description.clear();
         self.busy = false;
         self.error_message.clear();
     }
@@ -405,6 +408,7 @@ pub struct ChildRowModalState {
     pub total_rows: usize,
     pub fields: Vec<DialogFieldSpec>,
     pub read_only: bool,
+    pub perpetual_inventory: Option<bool>,
 }
 
 impl ChildRowModalState {

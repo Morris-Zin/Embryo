@@ -58,6 +58,7 @@ TOOLS_DIR = VERIFY_DIR.parent
 REPO_ROOT = TOOLS_DIR.parent
 FIXTURES_DIR = VERIFY_DIR / "fixtures"
 DEFAULT_TIMEOUT_S = 120.0
+GIT_TIMEOUT_S = 60.0
 _ALWAYS_OFFLINE_PACKS = frozenset({"verify.packs.toyledger", "verify.packs.kernelself"})
 _ISOLATE_WORKER_STORAGE = ContextVar("verify_isolate_worker_storage", default=False)
 _PROJECT = ContextVar[Project | None]("verify_project", default=None)
@@ -401,7 +402,7 @@ def _git_bytes(
 			stdin=subprocess.DEVNULL if data is None else None,
 			input=data,
 			capture_output=True,
-			timeout=10,
+			timeout=GIT_TIMEOUT_S,
 			check=False,
 		)
 	except (OSError, subprocess.TimeoutExpired) as exc:
@@ -420,26 +421,54 @@ def _judge_commit() -> str:
 	return output.decode("ascii").strip()
 
 
-def _committed_fixture_files(commit: str) -> tuple[tuple[str, str], ...]:
-	project = _PROJECT.get()
-	directory = "tools/verify/fixtures" if project is None else project.fixtures
-	output = _git_bytes(["ls-tree", "-r", "-z", "--name-only", commit, "--", directory])
-	prefix = f"{directory}/"
-	files = []
-	for raw_path in output.split(b"\0"):
-		if not raw_path:
+def _read_committed_json_blobs(
+	commit: str,
+	directory: str,
+	*,
+	subject: str,
+	allow_empty: bool = False,
+) -> list[tuple[str, str, bytes]]:
+	prefix = directory.encode("utf-8") + b"/"
+	listing = _git_bytes(["ls-tree", "-rz", commit, "--", directory], subject=subject)
+	objects = []
+	for entry in listing.split(b"\0"):
+		if not entry:
+			continue
+		header, separator, path = entry.partition(b"\t")
+		if not separator or not path.startswith(prefix):
+			raise KernelError(f"malformed Git tree entry for {subject}")
+		leaf = path[len(prefix) :]
+		if b"/" in leaf or not leaf.endswith(b".json"):
 			continue
 		try:
-			git_path = raw_path.decode("utf-8")
+			git_path = path.decode("utf-8")
+			name = leaf.decode("utf-8")
 		except UnicodeDecodeError as exc:
-			raise KernelError("committed fixture path is not valid UTF-8") from exc
-		if not git_path.startswith(prefix):
-			continue
-		name = git_path[len(prefix) :]
-		if not name or "/" in name or not name.endswith(".json"):
-			continue
-		files.append((git_path, name))
-	return tuple(sorted(files))
+			raise KernelError(f"{subject} path is not valid UTF-8") from exc
+		mode, kind, oid = header.split()
+		if kind != b"blob" or mode not in (b"100644", b"100755"):
+			raise KernelError(f"{subject} entry must be a regular file: {git_path}")
+		objects.append((git_path, name, oid))
+	objects.sort(key=lambda item: item[0])
+	if not objects:
+		if allow_empty:
+			return []
+		raise KernelError(f"no {subject} entries found")
+	data = b"".join(oid + b"\n" for _, _, oid in objects)
+	archive = io.BytesIO(_git_bytes(["cat-file", "--batch"], data=data, subject=subject))
+	blobs: list[tuple[str, str, bytes]] = []
+	for git_path, name, oid in objects:
+		header = archive.readline().split()
+		if len(header) != 3 or header[:2] != [oid, b"blob"] or not header[2].isdigit():
+			raise KernelError(f"cannot read {subject} entry {git_path}")
+		size = int(header[2])
+		content = archive.read(size)
+		if len(content) != size or archive.read(1) != b"\n":
+			raise KernelError(f"truncated {subject} entry {git_path}")
+		blobs.append((git_path, name, content))
+	if archive.read(1):
+		raise KernelError(f"unexpected {subject} data")
+	return blobs
 
 
 def _materialize_committed_fixtures(directory: Path, *, commit: str | None = None) -> None:
@@ -448,8 +477,11 @@ def _materialize_committed_fixtures(directory: Path, *, commit: str | None = Non
 	except OSError as exc:
 		raise KernelError(f"cannot create committed fixture directory {directory}: {exc}") from exc
 	commit = commit or _judge_commit()
-	for git_path, name in _committed_fixture_files(commit):
-		blob = _git_bytes(["show", f"{commit}:{git_path}"])
+	project = _PROJECT.get()
+	fixture_dir = "tools/verify/fixtures" if project is None else project.fixtures
+	for git_path, name, blob in _read_committed_json_blobs(
+		commit, fixture_dir, subject="committed fixtures", allow_empty=True
+	):
 		try:
 			(directory / name).write_bytes(blob)
 		except OSError as exc:
@@ -843,42 +875,15 @@ def committed_canaries(project: Project, pack: str) -> CanaryCorpus:
 
 
 def _read_committed_canaries(pack: str, commit: str, directory: str) -> CanaryCorpus:
-	prefix = directory.encode("utf-8") + b"/"
-	listing = _git_bytes(["ls-tree", "-rz", commit, "--", directory], subject="committed canaries")
-	objects = []
-	for entry in listing.split(b"\0"):
-		if not entry:
-			continue
-		header, separator, path = entry.partition(b"\t")
-		if not separator or not path.startswith(prefix):
-			raise KernelError(f"malformed Git tree entry for {pack} canaries")
-		leaf = path[len(prefix) :]
-		if b"/" in leaf or not leaf.endswith(b".json"):
-			continue
-		mode, kind, oid = header.split()
-		if kind != b"blob" or mode not in (b"100644", b"100755"):
-			raise KernelError(f"canary descriptor must be a regular file: {path!r}")
-		objects.append((path, oid))
-	if not objects:
-		raise KernelError(f"no committed canary descriptors for {pack}")
-	data = b"".join(oid + b"\n" for _, oid in objects)
-	archive = io.BytesIO(_git_bytes(["cat-file", "--batch"], data=data, subject="committed canaries"))
 	corpus = CanaryCorpus()
-	for path, oid in objects:
-		header = archive.readline().split()
-		if len(header) != 3 or header[:2] != [oid, b"blob"] or not header[2].isdigit():
-			raise KernelError(f"cannot read committed canary descriptor {path!r}")
-		size = int(header[2])
-		content = archive.read(size)
-		if len(content) != size or archive.read(1) != b"\n":
-			raise KernelError(f"truncated committed canary descriptor {path!r}")
+	for git_path, _name, content in _read_committed_json_blobs(
+		commit, directory, subject=f"{pack} canaries"
+	):
 		try:
 			entry = json.loads(content, object_pairs_hook=reject_duplicate_matrix_keys)
-			corpus.add(_canary_from_mapping(entry, path.decode("utf-8")))
+			corpus.add(_canary_from_mapping(entry, git_path))
 		except (KernelError, UnicodeError, json.JSONDecodeError) as exc:
-			raise KernelError(f"invalid committed canary descriptor {path!r}: {exc}") from exc
-	if archive.read(1):
-		raise KernelError(f"unexpected committed canary data for {pack}")
+			raise KernelError(f"invalid committed canary descriptor {git_path!r}: {exc}") from exc
 	return corpus
 
 

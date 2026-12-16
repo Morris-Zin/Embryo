@@ -36,7 +36,7 @@ pub(super) struct PendingLink {
     field: String,
 }
 
-pub(super) fn flush_pending_links(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers) {
+pub(super) fn flush_pending_links(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
     while !desk.form_draft.pending.get() {
         let Some(PendingLink { cell, field }) = desk.form_draft.pending_item_links.borrow_mut().pop_front() else { break; };
         if state.frappe_current_document_payload.as_ref().and_then(|doc| cell.row(doc)).is_some() {
@@ -46,10 +46,10 @@ pub(super) fn flush_pending_links(app: &AppWindow, state: &PilotState, desk: &Fu
 }
 
 pub(super) fn child_edited(
-    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, table: &str, index: usize, field: &str,
+    app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, table: &str, index: usize, field: &str,
 ) -> bool {
     let Some(doc) = state.frappe_current_document_payload.as_ref().filter(|doc| handles_child(doc, table, field)) else { return false; };
-    let Some(row) = doc[table].get(index) else { return false; };
+    let Some(row) = doc[table].get(index).cloned() else { return false; };
     if table == "reorder_levels" && field == "warehouse_group" {
         if row[field].as_str().is_none_or(str::is_empty) {
             show_frappe_form_error(app, "Warehouse Group", "Please select the Warehouse first");
@@ -63,7 +63,25 @@ pub(super) fn child_edited(
         ("taxes", "tax_type") => ("Account", "tax_type", &["tax_rate"]),
         _ => return false,
     };
-    let Some(value) = row[name].as_str().filter(|value| !value.is_empty()).map(str::to_owned) else { return true; };
+    let Some(value) = row[name].as_str().filter(|value| !value.is_empty()).map(str::to_owned) else {
+        // frappe/form/controls/link.js validate_link_and_fetch
+        if let Some(doc) = state.frappe_current_document_payload.as_mut() {
+            let row = &mut doc[table][index];
+            for field in fields {
+                row[*field] = json!("");
+            }
+        }
+        let modal = &mut desk.write.state.child_row_modal;
+        if modal.open && modal.table_fieldname == table && modal.row_index == index {
+            for field in modal.fields.iter_mut().filter(|field| fields.contains(&field.key.as_str())) {
+                field.value = String::new();
+                field.checked = false;
+            }
+            sync_write_dialogs_to_ui(app, desk);
+        }
+        repaint_frappe_form(app, state);
+        return true;
+    };
     let Some(client) = state.erp_client.clone() else { return true; };
     let cell = GridLinkCell {
         table: table.to_owned(),

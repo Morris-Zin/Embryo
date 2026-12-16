@@ -2,6 +2,7 @@ pub mod boot;
 pub mod counter;
 pub(crate) mod sale_posting;
 pub mod form;
+pub(crate) mod grid_indicators;
 pub mod integration;
 pub mod list;
 pub(crate) mod route_cache;

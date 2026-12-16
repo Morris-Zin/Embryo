@@ -785,6 +785,87 @@
 			return "khitmee.counter.sale." + state.context.cashier_user;
 		}
 
+		function selectValue(select, value, meta) {
+			if (!select) return;
+			const target = value || "";
+			if (target && select.options) {
+				const existing = Array.from(select.options).find(function (choice) {
+					return choice.value === target;
+				});
+				if (!existing) {
+					const choice = option(meta?.label || target, target);
+					if (meta && Object.prototype.hasOwnProperty.call(meta, "default_currency")) {
+						choice.dataset.defaultCurrency = meta.default_currency || "";
+					}
+					select.appendChild(choice);
+				} else if (meta?.default_currency && !existing.dataset.defaultCurrency) {
+					existing.dataset.defaultCurrency = meta.default_currency;
+				}
+			}
+			select.value = target;
+		}
+
+		function captureRestoreSnapshot() {
+			const selectedCustomer = els.customer?.selectedOptions?.[0] ||
+				(els.customer?.value ? { value: els.customer.value, textContent: els.customer.value, dataset: {} } : null);
+			return {
+				lines: state.lines.map(function (line) {
+					return {
+						item_code: line.item_code,
+						item_name: line.item_name,
+						uom: line.uom,
+						qty: line.qty,
+						rate: line.rate,
+						packing_rates: line.packing_rates,
+						actual_qty: line.actual_qty,
+					};
+				}),
+				customer: selectedCustomer && selectedCustomer.value
+					? {
+						value: selectedCustomer.value,
+						label: selectedCustomer.textContent || selectedCustomer.value,
+						default_currency: selectedCustomer.dataset?.defaultCurrency || "",
+					}
+					: null,
+			};
+		}
+
+		function restorePendingSale(pendingRecord) {
+			const payload = pendingRecord?.payload;
+			if (!payload) {
+				renderLines();
+				return;
+			}
+			const snapshot = pendingRecord.snapshot;
+			if (payload.warehouse) selectValue(els.warehouse, payload.warehouse);
+			if (payload.customer) selectValue(els.customer, payload.customer, snapshot?.customer);
+			if (payload.price_list && els.priceList) els.priceList.value = payload.price_list;
+			if (els.paymentMode && Object.prototype.hasOwnProperty.call(payload, "payment_mode")) {
+				selectValue(els.paymentMode, payload.payment_mode || "");
+			}
+			if (payload.printer_type && document.querySelectorAll) {
+				document.querySelectorAll('input[name="printer_type"]').forEach(function (radio) {
+					radio.checked = radio.value === payload.printer_type;
+				});
+			}
+			state.correctsClientVoucherId = payload.corrects_client_voucher_id || null;
+			const sourceLines = Array.isArray(snapshot?.lines)
+				? snapshot.lines
+				: (Array.isArray(payload.items) ? payload.items : []);
+			state.lines = sourceLines.map(function (item) {
+				return {
+					item_code: item.item_code,
+					item_name: item.item_name || "",
+					uom: item.uom,
+					qty: Number(item.qty || 0),
+					rate: Number(item.rate || 0),
+					packing_rates: item.packing_rates,
+					actual_qty: Number(item.actual_qty || 0),
+				};
+			});
+			renderLines();
+		}
+
 		function rememberPosting(pending) {
 			try {
 				if (pending) sessionStorage.setItem(postingStorageKey(), JSON.stringify(pending));
@@ -943,7 +1024,7 @@
 						),
 					};
 					if (state.correctsClientVoucherId) payload.corrects_client_voucher_id = state.correctsClientVoucherId;
-					rememberPosting({ payload, accepted: false });
+					rememberPosting({ payload, accepted: false, snapshot: captureRestoreSnapshot() });
 				}
 				let result;
 				if (isResume) {
@@ -955,7 +1036,7 @@
 						// Only a definitive rejection of the original POST permits editing a new attempt.
 						forgetDefinitiveRejection(error);
 						if (!state.pending && mode === "sales" && error.status === 409 && error.code === "needs_review") {
-							rememberPosting({ payload, accepted: false });
+							rememberPosting({ payload, accepted: false, snapshot: captureRestoreSnapshot() });
 						}
 						throw error;
 					}
@@ -1105,16 +1186,18 @@
 
 		loadContext()
 			.then(function () {
-				renderLines();
 				if (mode === "sales") {
 					let pending;
 					try { pending = sessionStorage.getItem(postingStorageKey()); } catch (error) { pending = null; }
 					if (pending) {
-						rememberPosting(JSON.parse(pending));
+						const parsed = JSON.parse(pending);
+						restorePendingSale(parsed);
+						rememberPosting(parsed);
 						submit();
 						return;
 					}
 				}
+				renderLines();
 				els.search.focus();
 				setStatus("Ready. Scan a barcode or press F2 to search.", "success");
 			})

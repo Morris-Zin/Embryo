@@ -194,6 +194,7 @@ impl FrappeWriteController {
         row_index: usize,
         child_meta: Option<&Value>,
         read_only: bool,
+        perpetual_inventory: Option<bool>,
     ) -> bool {
         let total = child_row_count(doc, table_fieldname);
         let Some(row) = doc
@@ -203,11 +204,17 @@ impl FrappeWriteController {
         else {
             return false;
         };
-        let mut fields = extract_child_row_fields(doc, row, child_meta);
+        let mut fields = extract_child_row_fields(doc, row, child_meta, perpetual_inventory);
         if doc["doctype"] == "Stock Entry" && table_fieldname == "items"
             && !crate::frappe_core::integration::stock_production::inspection_field_visible(doc, row)
         {
             fields.retain(|field| field.key != "quality_inspection");
+        }
+        if doc["doctype"] == "Material Request" && table_fieldname == "items" {
+            let label = crate::frappe_core::integration::material_request::warehouse_label(doc);
+            for field in fields.iter_mut().filter(|field| field.key == "warehouse") {
+                field.label = label.into();
+            }
         }
         self.state.child_row_modal.open = true;
         self.state.child_row_modal.table_fieldname = table_fieldname.to_owned();
@@ -217,7 +224,31 @@ impl FrappeWriteController {
         self.state.child_row_modal.total_rows = total;
         self.state.child_row_modal.fields = fields;
         self.state.child_row_modal.read_only = read_only;
+        self.state.child_row_modal.perpetual_inventory = perpetual_inventory;
         true
+    }
+
+    fn reopen_child_row_modal(
+        &mut self,
+        doc: &Value,
+        table_fieldname: &str,
+        table_title: &str,
+        child_doctype: &str,
+        row_index: usize,
+        child_meta: Option<&Value>,
+        read_only: bool,
+    ) -> bool {
+        let perpetual_inventory = self.state.child_row_modal.perpetual_inventory;
+        self.open_child_row_modal(
+            doc,
+            table_fieldname,
+            table_title,
+            child_doctype,
+            row_index,
+            child_meta,
+            read_only,
+            perpetual_inventory,
+        )
     }
 
     pub fn edit_child_row_field(
@@ -234,7 +265,7 @@ impl FrappeWriteController {
             if field.key == fieldname {
                 fieldtype = field.fieldtype.clone();
                 field.value = raw_value.to_owned();
-                if field.fieldtype == "Check" {
+                if matches!(field.fieldtype.as_str(), "Check" | "Pill Check") {
                     field.checked = matches!(raw_value.trim(), "1" | "true" | "True" | "yes");
                 }
                 break;
@@ -268,7 +299,7 @@ impl FrappeWriteController {
         let child_dt = self.state.child_row_modal.child_doctype.clone();
         let new_index = add_child_row(doc, &table, &child_dt, child_meta);
         self.state.dirty = true;
-        self.open_child_row_modal(doc, &table, &title, &child_dt, new_index, child_meta, false);
+        self.reopen_child_row_modal(doc, &table, &title, &child_dt, new_index, child_meta, false);
         Some(new_index)
     }
 
@@ -286,7 +317,7 @@ impl FrappeWriteController {
         let idx = self.state.child_row_modal.row_index;
         let dup_idx = duplicate_child_row(doc, &table, idx, child_meta)?;
         self.state.dirty = true;
-        self.open_child_row_modal(doc, &table, &title, &child_dt, dup_idx, child_meta, false);
+        self.reopen_child_row_modal(doc, &table, &title, &child_dt, dup_idx, child_meta, false);
         Some(dup_idx)
     }
 
@@ -311,7 +342,7 @@ impl FrappeWriteController {
             self.state.child_row_modal.close();
         } else {
             let next_idx = idx.min(remaining - 1);
-            self.open_child_row_modal(doc, &table, &title, &child_dt, next_idx, child_meta, false);
+            self.reopen_child_row_modal(doc, &table, &title, &child_dt, next_idx, child_meta, false);
         }
         true
     }
@@ -338,7 +369,7 @@ impl FrappeWriteController {
             return false;
         }
         self.state.dirty = true;
-        self.open_child_row_modal(
+        self.reopen_child_row_modal(
             doc,
             &table,
             &title,
@@ -363,7 +394,7 @@ impl FrappeWriteController {
         let title = self.state.child_row_modal.table_title.clone();
         let child_dt = self.state.child_row_modal.child_doctype.clone();
         let read_only = self.state.child_row_modal.read_only;
-        self.open_child_row_modal(
+        self.reopen_child_row_modal(
             doc,
             &table,
             &title,
@@ -624,7 +655,8 @@ mod tests {
             "Task Item",
             0,
             Some(&child_meta),
-            false
+            false,
+            None
         ));
         assert!(ctrl.edit_child_row_field(&mut doc, "subject", "Updated"));
         assert_eq!(doc["rows"][0]["subject"], "Updated");

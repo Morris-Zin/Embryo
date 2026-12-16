@@ -35,6 +35,31 @@ pub(crate) fn active_frappe_doctype(state: &PilotState) -> &str {
         .unwrap_or("")
 }
 
+pub(crate) fn frappe_company_doc<'a>(
+    boot: Option<&'a serde_json::Value>,
+    company: Option<&serde_json::Value>,
+) -> Option<&'a serde_json::Value> {
+    let company = company?;
+    boot?.get("docs")?.as_array()?.iter().find(|doc| {
+        doc.get("doctype").and_then(|value| value.as_str()) == Some(":Company")
+            && doc.get("name") == Some(company)
+    })
+}
+
+pub(crate) fn frappe_perpetual_inventory_enabled(
+    boot: Option<&serde_json::Value>,
+    document: &serde_json::Value,
+) -> Option<bool> {
+    let company = frappe_company_doc(boot, document.get("company"))?;
+    let enabled = match company.get("enable_perpetual_inventory") {
+        Some(serde_json::Value::Bool(flag)) => *flag,
+        Some(serde_json::Value::Number(number)) => number.as_f64().unwrap_or_default() != 0.0,
+        Some(serde_json::Value::String(text)) => text.trim().parse::<f64>().unwrap_or_default() != 0.0,
+        _ => false,
+    };
+    Some(enabled)
+}
+
 pub(crate) fn frappe_extract_boot(html: &str) -> Option<serde_json::Value> {
     let start = html.find("frappe.boot = ")? + "frappe.boot = ".len();
     let mut depth = 0usize;
