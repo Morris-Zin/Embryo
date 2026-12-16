@@ -803,9 +803,9 @@ class ProfileBudgetTest(unittest.TestCase):
             "frontend",
         }
         steady_memory = sum(memory_mib(services[name].get("mem_limit")) or 0.0 for name in steady_services)
-        self.assertEqual(1136.0, steady_memory)
+        self.assertEqual(1232.0, steady_memory)
         self.assertLessEqual(steady_memory, STEADY_STATE_MEMORY_BUDGET_MIB)
-        self.assertEqual(432.0, STEADY_STATE_MEMORY_BUDGET_MIB - steady_memory)
+        self.assertEqual(336.0, STEADY_STATE_MEMORY_BUDGET_MIB - steady_memory)
 
         contents = (DOCKER_DIR / "profile-2gb-radical.yaml").read_text(encoding="utf-8")
         queue_block = contents.split("\n  queue:", 1)[1].split("\n  # Unified Rust Edge", 1)[0]

@@ -176,7 +176,7 @@ services:
     restart: ${RESTART_POLICY:-unless-stopped}
     platform: linux/amd64
     cgroup_parent: khitmeeperf.slice
-    mem_limit: 64m
+    mem_limit: 128m
     cpu_shares: 512
     user: "1000:1000"
     environment:

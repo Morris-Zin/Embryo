@@ -12,7 +12,7 @@ The scheduler is still required. Dirty ranges drive native profit summaries and 
 
 Run dirty-range scheduling in a dedicated scheduler-only Rust process with its own bounded MariaDB pool. The foreground Edge process serves HTTP traffic with `KHITMEE_DB_POOL_MAX` remaining at most two and its embedded scheduler disabled in the radical 2 GiB profile. The scheduler pool is capped at three because the existing scheduler design can hold its single-flight lock connection and an expansion connection while loading site profit flags on a third connection. The scheduler-only process uses the same `khitmee-edge` binary with `KHITMEE_SCHEDULER_ONLY=1`, does not bind the foreground HTTP/socket listeners, and retains the existing dirty-range scheduler semantics and SQL.
 
-The radical profile therefore has a small low-priority `khitmee-scheduler` service with a 32 MiB memory ceiling, at most three database connections, and reduced CPU shares. Foreground database admission and background scheduler admission are isolated by process and pool rather than by increasing either pool.
+The radical profile therefore has a low-priority `khitmee-scheduler` service with a 128 MiB memory ceiling, at most three database connections, and reduced CPU shares. The 32 MiB first estimate was sufficient for idle scheduling but not for a measured year-scale dirty day: rebuilding a 109,676-item-row day reached a 106 MiB process high-water mark. The 128 MiB ceiling covers that measured working set while the radical steady-state ceiling sum remains 336 MiB below the 2 GiB application budget. Foreground database admission and background scheduler admission are isolated by process and pool rather than by increasing either pool.
 
 ## Optional foreground reservation
 
