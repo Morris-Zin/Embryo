@@ -133,7 +133,12 @@ def _verify(repo: Path, base_sha: str, head_sha: str, published: dict, mode: str
     )
 
 
-def _merge_rename_fixture(root: Path, *, stacked: bool) -> tuple[Path, str, str, dict]:
+def _merge_rename_fixture(
+    root: Path,
+    *,
+    stacked: bool,
+    renamed_to: str = "src/forbidden.py",
+) -> tuple[Path, str, str, dict]:
     root.mkdir(parents=True, exist_ok=True)
     repo = _create_temp_repo(root)
     initial_base = _template_main_sha()
@@ -145,7 +150,7 @@ def _merge_rename_fixture(root: Path, *, stacked: bool) -> tuple[Path, str, str,
     _git(repo, "commit", "-m", "candidate edits the allowed file")
 
     _git(repo, "switch", "main")
-    _git(repo, "mv", "src/a.py", "src/forbidden.py")
+    _git(repo, "mv", "src/a.py", renamed_to)
     _git(repo, "commit", "-m", "main renames the file")
     moved_base = _git(repo, "rev-parse", "HEAD")
     _git(repo, "update-ref", "refs/remotes/origin/main", moved_base)
@@ -215,6 +220,26 @@ class MergeGateRegressionTests(unittest.TestCase):
                         with self.assertRaisesRegex(
                             GuardError,
                             "merge result modifies paths outside FrozenContractV1 allowed_paths: src/forbidden.py",
+                        ):
+                            _verify(repo, base, head, published, mode)
+
+    def test_merge_time_rename_into_policy_path_is_rejected_in_legacy_and_stack_v1(self) -> None:
+        for stacked in (False, True):
+            with self.subTest(tree_hash_algorithm="stack-v1" if stacked else "legacy"):
+                repo, base, head, published = _merge_rename_fixture(
+                    self.root / ("stack-policy-rename" if stacked else "legacy-policy-rename"),
+                    stacked=stacked,
+                    renamed_to="tools/autoloop/policy.py",
+                )
+                merge_tree = git_merge_tree(repo, base, head)
+                merge_paths = {entry.path for entry in git_diff_tree_entries(repo, base, merge_tree)}
+                self.assertIn("tools/autoloop/policy.py", merge_paths)
+
+                for mode in ("preflight", "finalize"):
+                    with self.subTest(mode=mode):
+                        with self.assertRaisesRegex(
+                            GuardError,
+                            "critical policy paths modified without owner approval: tools/autoloop/policy.py",
                         ):
                             _verify(repo, base, head, published, mode)
 

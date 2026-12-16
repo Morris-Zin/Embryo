@@ -2641,7 +2641,7 @@ def verify_pr_integrity(
     if ever_owner_autoloop_labeled and not has_autoloop_label:
         raise GuardError("enrollment stickiness violation: owner-applied 'autoloop' label was removed")
 
-    # Critical Policy Path Guard (checked over mb_main..head_sha to block stacked-PR smuggling)
+    # Critical Policy Path Guard (checked over head and merge-result deltas to block stacked-PR smuggling)
     touched_policy_paths = sorted(
         {e.path for e in [*main_diff, *merge_diff] if matches_any_glob(e.path, policy_globs)}
     )
@@ -2976,9 +2976,9 @@ def verify_pr_integrity(
             **({"runs_on": runner} if "runs_on" in cshard else {}),
         })
 
-    # Check PR-introduced scope against allowed_paths + strict metadata. Stacked
-    # contracts use the independently attributed B delta; legacy contracts keep
-    # the historical mb_target..head diff byte-for-byte.
+    # Check PR-introduced and merge-result scope against allowed_paths + strict metadata.
+    # Stacked contracts use the independently attributed B delta; legacy contracts
+    # keep the historical mb_target..head diff byte-for-byte.
     scope_diff_entries: list[Any] | tuple[Any, ...] = target_diff
     if stack_contract is not None:
         live_base_ref = base_branch or str(contract.get("base_branch") or "")
