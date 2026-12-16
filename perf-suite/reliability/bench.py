@@ -119,6 +119,7 @@ class Employee:
     def __init__(self, arm, name, log):
         check(arm)
         self.arm, self.name, self.log = arm, name, log
+        self.last_event = None
         self.client = oracle.FrappeHttpClient(
             f"http://127.0.0.1:{PROJECTS[arm][1]}", SITE, timeout=120
         )
@@ -166,6 +167,7 @@ class Employee:
             ms=round((end - start) / 1e6, 3),
             expected=status in expected,
         )
+        self.last_event = event
         self.log.write(event)
         if status not in expected:
             raise RuntimeError(event)

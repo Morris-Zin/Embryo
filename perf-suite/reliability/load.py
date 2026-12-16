@@ -327,12 +327,25 @@ def run(args, after_wave=None):
             ),
         },
     )
+    successful_reports = (
+        [e for e in manager.log.events if e.get("status") == 200]
+        if observer
+        else []
+    )
+    gross_profit_reports = [
+        e for e in successful_reports if e.get("step") == "Gross Profit"
+    ]
+    gross_profit_native = bool(gross_profit_reports) and all(
+        e.get("handler") == "rust" and not e.get("fallback")
+        for e in gross_profit_reports
+    )
     report_failure = bool(
         observer
         and (
             any("failure" in e for e in manager.log.events)
             or not {"Stock Balance", "Gross Profit"}
-            <= {e["step"] for e in manager.log.events if e.get("status") == 200}
+            <= {e["step"] for e in successful_reports}
+            or not gross_profit_native
         )
     )
     if not LANE:
