@@ -789,7 +789,16 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertEqual(256.0, memory_mib(queue.get("mem_limit")))
         self.assertEqual(416, int(str(queue.get("cpu_shares"))))
         self.assertEqual(50, runc_132_cgroup_v2_weight(416))
-        self.assertEqual(["bench", "worker", "--queue", "long,default"], command_list(queue))
+        self.assertEqual(
+            [
+                "/home/frappe/frappe-bench/env/bin/python",
+                "-m",
+                "khitmee_ops.rq_worker",
+                "--queue",
+                "long,default",
+            ],
+            command_list(queue),
+        )
         self.assertEqual("/home/frappe/frappe-bench/apps/khitmee_ops", queue["environment"].get("PYTHONPATH"))
 
         steady_services = {

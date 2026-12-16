@@ -107,8 +107,9 @@ services:
       PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
       MALLOC_ARENA_MAX: "2"
     command:
-      - bench
-      - worker
+      - /home/frappe/frappe-bench/env/bin/python
+      - -m
+      - khitmee_ops.rq_worker
       - --queue
       - long,default
     volumes:
