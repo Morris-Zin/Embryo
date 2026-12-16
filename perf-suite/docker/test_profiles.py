@@ -781,6 +781,21 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertIsNotNone(export_match)
         self.assertIn("proxy_buffering off;", export_match.group(0))
 
+    def test_radical_topology_check_expects_every_long_running_compose_service(self):
+        base = parse_compose_services(DOCKER_DIR / "compose.base.yaml")
+        overlay = parse_compose_services(DOCKER_DIR / "profile-2gb-radical.yaml")
+        services = {name: merge_service(base.get(name, {}), overlay.get(name, {})) for name in base.keys() | overlay.keys()}
+        long_running = {
+            name for name, service in services.items()
+            if name != "configurator" and "legacy-disabled" not in str(service.get("profiles", ""))
+        }
+        up_sh = (DOCKER_DIR.parent / "scripts" / "up.sh").read_text(encoding="utf-8")
+        match = re.search(r'PY_RADICAL_CHECK.*?expected = \{(?P<names>[^}]*)\}', up_sh, re.DOTALL)
+        self.assertIsNotNone(match)
+        expected = set(re.findall(r'"([^"]+)"', match.group("names")))
+        self.assertIn("khitmee-scheduler", long_running)
+        self.assertEqual(long_running, expected)
+
     def test_mariadb_image_is_opt_in_overridable(self):
         db = parse_compose_services(DOCKER_DIR / "compose.base.yaml")["db"]
         self.assertEqual("${MARIADB_IMAGE:-mariadb:11.8}", db.get("image"))

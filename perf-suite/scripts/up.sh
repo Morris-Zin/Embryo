@@ -833,13 +833,13 @@ if [[ "$PROFILE" == "2gb-guest" ]]; then
   echo "Verifying whole-guest cgroup limits and container process membership..."
   EXPECT_SALE_POSTING="$WITH_SALE_POSTING" EXPECT_WRITE_ADMISSION="$WITH_WRITE_ADMISSION" EXPECT_EDGE_SEARCH="$WITH_EDGE_SEARCH" bash "$SCRIPT_DIR/verify_guest_cgroup.sh"
 elif [[ "$PROFILE" == "2gb-radical" ]]; then
-  echo "Verifying 6-service radical topology inside khitmeeperf.slice..."
+  echo "Verifying 7-service radical topology inside khitmeeperf.slice..."
   python3 - "$PROJECT_NAME" <<'PY_RADICAL_CHECK'
 import json, subprocess, sys
 project = sys.argv[1]
 ids = [x for x in subprocess.check_output(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}"], text=True).splitlines() if x]
 infos = json.loads(subprocess.check_output(["docker", "inspect", *ids], text=True)) if ids else []
-expected = {"db", "backend", "khitmee-edge", "redis-cache", "redis-queue", "frontend"}
+expected = {"db", "backend", "khitmee-edge", "khitmee-scheduler", "redis-cache", "redis-queue", "frontend"}
 found = set()
 for info in infos:
     svc = ((info.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
@@ -848,8 +848,8 @@ for info in infos:
         raise SystemExit(f"service {svc} has cgroup_parent={parent!r}, expected khitmeeperf.slice")
     found.add(svc)
 if found != expected:
-    raise SystemExit(f"expected 6 radical services {sorted(expected)}, got {sorted(found)}")
-print(f"Verified 6 radical services in khitmeeperf.slice: {', '.join(sorted(found))}")
+    raise SystemExit(f"expected {len(expected)} radical services {sorted(expected)}, got {sorted(found)}")
+print(f"Verified {len(found)} radical services in khitmeeperf.slice: {', '.join(sorted(found))}")
 PY_RADICAL_CHECK
 fi
 
