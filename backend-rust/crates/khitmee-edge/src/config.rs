@@ -24,6 +24,7 @@ pub struct EdgeConfig {
     pub oracle_url: String,
     pub sites_dir: PathBuf,
     pub db_pool_max: u32,
+    pub db_scan_pool_max: u32,
     pub stock_lock_protocol: StockLockProtocol,
     pub fastpath_bin_first: bool,
     pub ignore_csrf: bool,
@@ -102,6 +103,11 @@ impl EdgeConfig {
             .and_then(|v| v.parse().ok())
             .unwrap_or(16u32)
             .clamp(2, 64);
+        let db_scan_pool_max = std::env::var("KHITMEE_DB_SCAN_POOL_MAX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1u32)
+            .clamp(1, 8);
 
         let lock_proto_str = std::env::var("KHITMEE_STOCK_LOCK_PROTOCOL")
             .ok()
@@ -189,6 +195,7 @@ impl EdgeConfig {
             oracle_url,
             sites_dir,
             db_pool_max,
+            db_scan_pool_max,
             stock_lock_protocol,
             fastpath_bin_first,
             ignore_csrf,

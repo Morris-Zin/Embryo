@@ -107,6 +107,7 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Arc::new(EdgeConfig::from_env()?);
     let (connect_opts, db_transport) = build_mysql_connect_options(&config).await?;
+    let scan_pool = db_pool(connect_opts.clone(), config.db_scan_pool_max, false);
     let (pool, counter_pool) = db_pools(
         &config,
         connect_opts,
@@ -140,7 +141,7 @@ async fn main() -> anyhow::Result<()> {
         counter_pool.clone(),
         read_cfg,
     ));
-    let profit: Arc<dyn ProfitEngine> = Arc::new(DirectProfitEngine::new(pool));
+    let profit: Arc<dyn ProfitEngine> = Arc::new(DirectProfitEngine::new(scan_pool.clone()));
     let metrics = Arc::new(EdgeMetrics::default());
 
     if config.scheduler_only {
@@ -187,6 +188,7 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         config: Arc::clone(&config),
         pool: counter_pool,
+        scan_pool,
         ledger,
         read,
         profit,
@@ -246,6 +248,7 @@ async fn main() -> anyhow::Result<()> {
         oracle_url = %config.oracle_url,
         db_pool_max = config.db_pool_max,
         counter_pool_max,
+        scan_pool_max = config.db_scan_pool_max,
         "khitmee-edge starting"
     );
 
@@ -309,6 +312,7 @@ mod tests {
             db_url: "mysql://user:pass@127.0.0.1:3306/test_db".to_string(),
             db_name: "test_db".to_string(),
             db_pool_max: 8,
+            db_scan_pool_max: 1,
             oracle_url: "http://127.0.0.1:8000".to_string(),
             redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
             stock_lock_protocol: StockLockProtocol::Legacy,

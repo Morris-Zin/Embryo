@@ -52,6 +52,7 @@ use crate::proxy::forward_to_oracle;
 pub struct AppState {
     pub config: Arc<EdgeConfig>,
     pub pool: MySqlPool,
+    pub scan_pool: MySqlPool,
     pub ledger: Arc<dyn LedgerEngine>,
     pub read: Arc<dyn ReadEngine>,
     pub profit: Arc<dyn ProfitEngine>,
@@ -1741,7 +1742,7 @@ async fn gross_profit_fallback_capacity(
         }
     }
 
-    match preflight_gross_profit_fallback(&state.pool, report_name, &filter_map).await {
+    match preflight_gross_profit_fallback(&state.scan_pool, report_name, &filter_map).await {
         Ok(GrossProfitFallbackPreflight::ExceedsBudget { .. }) => Some((
             gross_profit_capacity_response(state.oracle_admission.retry_after_seconds(), false),
             GROSS_PROFIT_INPUT_CAPACITY_REASON,
@@ -2103,6 +2104,7 @@ mod tests {
             oracle_url,
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
+            db_scan_pool_max: 1,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
             ignore_csrf: false,
@@ -2126,6 +2128,7 @@ mod tests {
             oracle_admission: Arc::new(OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
+            scan_pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
                 pool.clone(),
                 StockLockProtocol::Legacy,
@@ -2306,6 +2309,7 @@ mod tests {
             oracle_url: format!("http://{addr}"),
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
+            db_scan_pool_max: 1,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
             ignore_csrf: false,
@@ -2329,6 +2333,7 @@ mod tests {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
+            scan_pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
                 pool.clone(),
                 StockLockProtocol::Legacy,
@@ -2930,6 +2935,7 @@ mod tests {
             oracle_url: format!("http://{addr}"),
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
+            db_scan_pool_max: 1,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
             ignore_csrf: false,
@@ -2953,6 +2959,7 @@ mod tests {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
+            scan_pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
                 pool.clone(),
                 StockLockProtocol::Legacy,
@@ -3105,6 +3112,7 @@ mod tests {
             oracle_url: "http://127.0.0.1:1".to_string(),
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
+            db_scan_pool_max: 1,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
             ignore_csrf: false,
@@ -3128,6 +3136,7 @@ mod tests {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
+            scan_pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
                 pool.clone(),
                 StockLockProtocol::Legacy,
@@ -3183,6 +3192,7 @@ mod tests {
             oracle_url: "http://127.0.0.1:1".to_string(),
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
+            db_scan_pool_max: 1,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
             ignore_csrf: false,
@@ -3206,6 +3216,7 @@ mod tests {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
+            scan_pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
                 pool.clone(),
                 StockLockProtocol::Legacy,
@@ -3311,6 +3322,7 @@ mod tests {
             oracle_url: format!("http://{addr}"),
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
+            db_scan_pool_max: 1,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
             ignore_csrf: false,
@@ -3334,6 +3346,7 @@ mod tests {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
+            scan_pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
                 pool.clone(),
                 StockLockProtocol::Legacy,
@@ -3461,6 +3474,7 @@ mod tests {
             oracle_url: format!("http://{addr}"),
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
+            db_scan_pool_max: 1,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
             ignore_csrf: false,
@@ -3484,6 +3498,7 @@ mod tests {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
+            scan_pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
                 pool.clone(),
                 StockLockProtocol::Legacy,
@@ -3594,6 +3609,7 @@ mod tests {
             oracle_url: format!("http://{addr}"),
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
+            db_scan_pool_max: 1,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
             ignore_csrf: false,
@@ -3617,6 +3633,7 @@ mod tests {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
+            scan_pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
                 pool.clone(),
                 StockLockProtocol::Legacy,
