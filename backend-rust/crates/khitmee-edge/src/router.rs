@@ -996,7 +996,6 @@ async fn execute_hot_route(
         }
     }
 
-    // Fail closed on `multipart/form-data` (#32 §1) before parameter extraction.
     if is_multipart_form_data(headers) {
         return proxy_fallback(
             state,
