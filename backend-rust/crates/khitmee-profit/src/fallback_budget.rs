@@ -4,9 +4,7 @@ use sqlx::{MySql, Pool, Row};
 
 use khitmee_proto::{EngineError, schema_catalog};
 
-use crate::sql_batch::{
-    raw_fetch_all_pool, row_i64, sql_in_str_list, sql_quote, sql_quote_date,
-};
+use crate::sql_batch::{raw_fetch_all_pool, row_i64, sql_in_str_list, sql_quote, sql_quote_date};
 use crate::summary::{get_filter_str, parse_iso_date};
 
 pub const GROSS_PROFIT_FALLBACK_SYNC_ROW_BUDGET: i64 = 35_000;
@@ -189,7 +187,16 @@ fn in_condition(column_sql: &str, values: &[String]) -> String {
     }
 }
 
-fn build_fallback_preflight_sql(filters: &FallbackPreflightFilters, cap: i64) -> String {
+#[derive(Debug)]
+struct FallbackPreflightBranchSql {
+    base: String,
+    packed: String,
+    returns: String,
+}
+
+fn build_fallback_preflight_branch_sql(
+    filters: &FallbackPreflightFilters,
+) -> FallbackPreflightBranchSql {
     let co_q = sql_quote(&filters.company);
     let from_q = sql_quote_date(filters.from_date);
     let to_q = sql_quote_date(filters.to_date);
@@ -262,9 +269,8 @@ fn build_fallback_preflight_sql(filters: &FallbackPreflightFilters, cap: i64) ->
     let group_by = filters.group_by.to_ascii_lowercase();
     let mut group_joins = Vec::new();
     if group_by == "sales person" {
-        group_joins.push(
-            "LEFT JOIN `tabSales Team` AS `st` ON `st`.`parent` = `si`.`name`".to_string(),
-        );
+        group_joins
+            .push("LEFT JOIN `tabSales Team` AS `st` ON `st`.`parent` = `si`.`name`".to_string());
     }
     if group_by == "payment term" {
         group_joins.push(
@@ -290,48 +296,81 @@ fn build_fallback_preflight_sql(filters: &FallbackPreflightFilters, cap: i64) ->
         ""
     };
     let where_sql = where_clauses.join(" AND ");
+    let tab_si = schema_catalog::TAB_SALES_INVOICE;
+    let tab_sii = schema_catalog::TAB_SALES_INVOICE_ITEM;
+    let tab_item = schema_catalog::TAB_ITEM;
 
+    let base = format!(
+        "SELECT `sii`.`name` AS `input_row` \
+         FROM `{tab_si}` AS `si`{si_hint} \
+         STRAIGHT_JOIN `{tab_sii}` AS `sii`{sii_hint} ON `sii`.`parent` = `si`.`name` \
+         STRAIGHT_JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code`{group_join_sql} \
+         WHERE {where_sql}"
+    );
+    let packed = format!(
+        "SELECT `pi`.`name` AS `input_row` \
+         FROM `{tab_si}` AS `si`{si_hint} \
+         STRAIGHT_JOIN `{tab_sii}` AS `sii`{sii_hint} ON `sii`.`parent` = `si`.`name` \
+         STRAIGHT_JOIN `tabPacked Item` AS `pi` ON `pi`.`parent` = `si`.`name` \
+           AND `pi`.`parenttype` = 'Sales Invoice' \
+           AND `pi`.`parent_item` = `sii`.`item_code` \
+           AND `pi`.`docstatus` = 1 \
+         STRAIGHT_JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
+         WHERE {where_sql}"
+    );
+    let returns = format!(
+        "SELECT `rii`.`name` AS `input_row` \
+         FROM `{tab_si}` AS `ri`{si_hint} \
+         STRAIGHT_JOIN `{tab_sii}` AS `rii` ON `rii`.`parent` = `ri`.`name` \
+         WHERE `ri`.`company` = {co_q} \
+           AND `ri`.`docstatus` = 1 \
+           AND `ri`.`is_return` = 1 \
+           AND `ri`.`posting_date` BETWEEN {from_q} AND {to_q} \
+           AND `ri`.`return_against` IS NOT NULL \
+           AND EXISTS ( \
+             SELECT 1 \
+             FROM `{tab_si}` AS `si` \
+             STRAIGHT_JOIN `{tab_sii}` AS `sii`{sii_hint} ON `sii`.`parent` = `si`.`name` \
+             STRAIGHT_JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
+             WHERE `si`.`name` = `ri`.`return_against` AND {where_sql} \
+           )"
+    );
+
+    FallbackPreflightBranchSql {
+        base,
+        packed,
+        returns,
+    }
+}
+
+fn bounded_input_count_sql(branch_sql: &str, cap: i64) -> String {
     format!(
         "SELECT COUNT(*) AS `input_rows` \
          FROM ( \
            SELECT `input_row` FROM ( \
-             SELECT `sii`.`name` AS `input_row` \
-             FROM `{tab_si}` AS `si`{si_hint} \
-             STRAIGHT_JOIN `{tab_sii}` AS `sii`{sii_hint} ON `sii`.`parent` = `si`.`name` \
-             STRAIGHT_JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code`{group_join_sql} \
-             WHERE {where_sql} \
+             {branch_sql} \
+           ) AS `khitmee_detail_input` \
+           LIMIT {cap} \
+         ) AS `khitmee_bounded_detail_input`"
+    )
+}
+
+#[cfg(test)]
+fn build_fallback_preflight_sql(filters: &FallbackPreflightFilters, cap: i64) -> String {
+    let branches = build_fallback_preflight_branch_sql(filters);
+    format!(
+        "SELECT COUNT(*) AS `input_rows` \
+         FROM ( \
+           SELECT `input_row` FROM ( \
+             {} \
              UNION ALL \
-             SELECT `pi`.`name` AS `input_row` \
-             FROM `{tab_si}` AS `si`{si_hint} \
-             STRAIGHT_JOIN `{tab_sii}` AS `sii`{sii_hint} ON `sii`.`parent` = `si`.`name` \
-             STRAIGHT_JOIN `tabPacked Item` AS `pi` ON `pi`.`parent` = `si`.`name` \
-               AND `pi`.`parenttype` = 'Sales Invoice' \
-               AND `pi`.`parent_item` = `sii`.`item_code` \
-               AND `pi`.`docstatus` = 1 \
-             STRAIGHT_JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
-             WHERE {where_sql} \
+             {} \
              UNION ALL \
-             SELECT `rii`.`name` AS `input_row` \
-             FROM `{tab_si}` AS `ri`{si_hint} \
-             STRAIGHT_JOIN `{tab_sii}` AS `rii` ON `rii`.`parent` = `ri`.`name` \
-             WHERE `ri`.`company` = {co_q} \
-               AND `ri`.`docstatus` = 1 \
-               AND `ri`.`is_return` = 1 \
-               AND `ri`.`posting_date` BETWEEN {from_q} AND {to_q} \
-               AND `ri`.`return_against` IS NOT NULL \
-               AND EXISTS ( \
-                 SELECT 1 \
-                 FROM `{tab_si}` AS `si` \
-                 STRAIGHT_JOIN `{tab_sii}` AS `sii`{sii_hint} ON `sii`.`parent` = `si`.`name` \
-                 STRAIGHT_JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
-                 WHERE `si`.`name` = `ri`.`return_against` AND {where_sql} \
-               ) \
+             {} \
            ) AS `khitmee_detail_input` \
            LIMIT {cap} \
          ) AS `khitmee_bounded_detail_input`",
-        tab_si = schema_catalog::TAB_SALES_INVOICE,
-        tab_sii = schema_catalog::TAB_SALES_INVOICE_ITEM,
-        tab_item = schema_catalog::TAB_ITEM,
+        branches.base, branches.packed, branches.returns
     )
 }
 
@@ -351,9 +390,7 @@ async fn load_accounting_dimensions(
     Ok(rows
         .into_iter()
         .filter_map(|row| {
-            let fieldname = row
-                .try_get::<String, _>("fieldname")
-                .unwrap_or_default();
+            let fieldname = row.try_get::<String, _>("fieldname").unwrap_or_default();
             let document_type = row
                 .try_get::<String, _>("document_type")
                 .unwrap_or_default();
@@ -366,6 +403,28 @@ async fn load_accounting_dimensions(
         .collect())
 }
 
+async fn count_bounded_input_rows(
+    pool: &Pool<MySql>,
+    branch_sql: &str,
+    cap: i64,
+) -> Result<i64, EngineError> {
+    let rows = raw_fetch_all_pool(pool, &bounded_input_count_sql(branch_sql, cap)).await?;
+    Ok(rows
+        .first()
+        .map(|row| row_i64(row, "input_rows"))
+        .unwrap_or(0))
+}
+
+async fn has_active_packed_items(pool: &Pool<MySql>) -> Result<bool, EngineError> {
+    let rows = raw_fetch_all_pool(
+        pool,
+        "SELECT 1 AS `packed_item` FROM `tabPacked Item` \
+         WHERE `parenttype` = 'Sales Invoice' AND `docstatus` = 1 LIMIT 1",
+    )
+    .await?;
+    Ok(!rows.is_empty())
+}
+
 pub async fn preflight_gross_profit_fallback(
     pool: &Pool<MySql>,
     report_name: &str,
@@ -376,12 +435,25 @@ pub async fn preflight_gross_profit_fallback(
         return Ok(GrossProfitFallbackPreflight::NotApplicable);
     };
     let budget = GROSS_PROFIT_FALLBACK_SYNC_ROW_BUDGET;
-    let sql = build_fallback_preflight_sql(&filters, budget + 1);
-    let rows = raw_fetch_all_pool(pool, &sql).await?;
-    let input_rows = rows
-        .first()
-        .map(|row| row_i64(row, "input_rows"))
-        .unwrap_or(0);
+    let cap = budget + 1;
+    let branches = build_fallback_preflight_branch_sql(&filters);
+
+    let mut input_rows = count_bounded_input_rows(pool, &branches.base, cap).await?;
+    if input_rows > budget {
+        return Ok(GrossProfitFallbackPreflight::ExceedsBudget { input_rows, budget });
+    }
+    if input_rows == 0 {
+        return Ok(GrossProfitFallbackPreflight::WithinBudget { input_rows });
+    }
+
+    if has_active_packed_items(pool).await? {
+        input_rows += count_bounded_input_rows(pool, &branches.packed, cap - input_rows).await?;
+        if input_rows > budget {
+            return Ok(GrossProfitFallbackPreflight::ExceedsBudget { input_rows, budget });
+        }
+    }
+
+    input_rows += count_bounded_input_rows(pool, &branches.returns, cap - input_rows).await?;
     if input_rows > budget {
         Ok(GrossProfitFallbackPreflight::ExceedsBudget { input_rows, budget })
     } else {
@@ -409,12 +481,9 @@ mod tests {
         map.insert("warehouse".into(), json!("Shop 1 - KMD"));
         map.insert("customer".into(), json!("KM-CUST-0001"));
         map.insert("brand".into(), json!("Angkor Best"));
-        let filters = parse_preflight_filters(
-            &map,
-            &[],
-            crate::authz::STOCK_GROSS_PROFIT_REPORT_NAME,
-        )
-        .unwrap();
+        let filters =
+            parse_preflight_filters(&map, &[], crate::authz::STOCK_GROSS_PROFIT_REPORT_NAME)
+                .unwrap();
         let sql = build_fallback_preflight_sql(&filters, 35_001);
 
         assert!(sql.contains("LIMIT 35001"));
@@ -429,16 +498,44 @@ mod tests {
     }
 
     #[test]
+    fn fallback_preflight_branches_are_independently_bounded() {
+        let mut map = base_filters();
+        map.insert("group_by".into(), json!("Sales Person"));
+        let filters =
+            parse_preflight_filters(&map, &[], crate::authz::STOCK_GROSS_PROFIT_REPORT_NAME)
+                .unwrap();
+        let branches = build_fallback_preflight_branch_sql(&filters);
+
+        assert!(branches.base.contains("LEFT JOIN `tabSales Team` AS `st`"));
+        assert!(!branches.base.contains("tabPacked Item"));
+        assert!(
+            branches
+                .packed
+                .contains("STRAIGHT_JOIN `tabPacked Item` AS `pi`")
+        );
+        assert!(
+            !branches
+                .packed
+                .contains("LEFT JOIN `tabSales Team` AS `st`")
+        );
+        assert!(
+            branches
+                .returns
+                .contains("`ri`.`return_against` IS NOT NULL")
+        );
+        assert!(!branches.returns.contains("tabPacked Item"));
+
+        let bounded = bounded_input_count_sql(&branches.base, 101);
+        assert!(bounded.contains("LIMIT 101"));
+        assert!(bounded.contains("SELECT COUNT(*) AS `input_rows`"));
+    }
+
+    #[test]
     fn fallback_preflight_applies_fast_customer_and_brand_filters() {
         let mut map = base_filters();
         map.insert("customer".into(), json!("CUST-1"));
         map.insert("brand".into(), json!("BRAND-1"));
-        let filters = parse_preflight_filters(
-            &map,
-            &[],
-            crate::authz::PROFIT_REPORT_NAME,
-        )
-        .unwrap();
+        let filters = parse_preflight_filters(&map, &[], crate::authz::PROFIT_REPORT_NAME).unwrap();
         let sql = build_fallback_preflight_sql(&filters, 35_001);
 
         assert!(sql.contains("`si`.`customer` = 'CUST-1'"));
@@ -454,12 +551,9 @@ mod tests {
         ] {
             let mut map = base_filters();
             map.insert("group_by".into(), json!(group_by));
-            let filters = parse_preflight_filters(
-                &map,
-                &[],
-                crate::authz::STOCK_GROSS_PROFIT_REPORT_NAME,
-            )
-            .unwrap();
+            let filters =
+                parse_preflight_filters(&map, &[], crate::authz::STOCK_GROSS_PROFIT_REPORT_NAME)
+                    .unwrap();
             let sql = build_fallback_preflight_sql(&filters, 35_001);
             assert_eq!(sql.matches(needle).count(), 1, "{group_by}: {sql}");
             let join_pos = sql.find(needle).unwrap();
@@ -475,12 +569,9 @@ mod tests {
         map.insert("cost_center".into(), json!(["Main - KMD"]));
         map.insert("project".into(), json!("[\"Project A\", \"Project B\"]"));
         map.insert("sales_person".into(), json!("Sales Person A"));
-        let filters = parse_preflight_filters(
-            &map,
-            &[],
-            crate::authz::STOCK_GROSS_PROFIT_REPORT_NAME,
-        )
-        .unwrap();
+        let filters =
+            parse_preflight_filters(&map, &[], crate::authz::STOCK_GROSS_PROFIT_REPORT_NAME)
+                .unwrap();
         let sql = build_fallback_preflight_sql(&filters, 35_001);
 
         assert!(sql.contains("FROM `tabItem Group` AS `parent`"));

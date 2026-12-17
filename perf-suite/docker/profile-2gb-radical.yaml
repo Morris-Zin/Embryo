@@ -107,8 +107,9 @@ services:
       PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
       MALLOC_ARENA_MAX: "2"
     command:
-      - bench
-      - worker
+      - /home/frappe/frappe-bench/env/bin/python
+      - -m
+      - khitmee_ops.rq_worker
       - --queue
       - long,default
     volumes:
@@ -140,6 +141,7 @@ services:
       KHITMEE_ORACLE_URL: http://backend:8000
       KHITMEE_REDIS_URL: redis://redis-cache:6379/0
       KHITMEE_DB_POOL_MAX: ${KHITMEE_DB_POOL_MAX:-2}
+      KHITMEE_DB_SCAN_POOL_MAX: ${KHITMEE_DB_SCAN_POOL_MAX:-1}
       KHITMEE_DB_COUNTER_RESERVE: ${KHITMEE_DB_COUNTER_RESERVE:-0}
       KHITMEE_STOCK_LOCK_PROTOCOL: ${KHITMEE_STOCK_LOCK_PROTOCOL:-legacy}
       KHITMEE_EDGE_FASTPATH_BIN_FIRST: ${KHITMEE_EDGE_FASTPATH_BIN_FIRST:-0}
@@ -175,7 +177,7 @@ services:
     restart: ${RESTART_POLICY:-unless-stopped}
     platform: linux/amd64
     cgroup_parent: khitmeeperf.slice
-    mem_limit: 32m
+    mem_limit: 128m
     cpu_shares: 512
     user: "1000:1000"
     environment:
@@ -186,6 +188,7 @@ services:
       KHITMEE_ORACLE_URL: http://backend:8000
       KHITMEE_REDIS_URL: redis://redis-cache:6379/0
       KHITMEE_DB_POOL_MAX: "3"
+      KHITMEE_DB_MAINTENANCE_POOL_MAX: ${KHITMEE_DB_MAINTENANCE_POOL_MAX:-3}
       KHITMEE_SCHEDULER_ONLY: "1"
       KHITMEE_SCHEDULER_ENABLED: "1"
       KHITMEE_SCHEDULER_SERVICE_ENABLED: ${KHITMEE_SCHEDULER_SERVICE_ENABLED:-1}

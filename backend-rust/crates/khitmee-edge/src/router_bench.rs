@@ -214,6 +214,8 @@ fn bench_state(oracle_url: String) -> AppState {
         oracle_url,
         sites_dir: std::path::PathBuf::from("."),
         db_pool_max: 4,
+        db_scan_pool_max: 1,
+        db_maintenance_pool_max: 3,
         stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
         ignore_csrf: false,
@@ -237,6 +239,7 @@ fn bench_state(oracle_url: String) -> AppState {
         oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
         config: cfg,
         pool: pool.clone(),
+        scan_pool: pool.clone(),
         ledger: Arc::new(DirectLedgerEngine::new(
             pool.clone(),
             StockLockProtocol::Legacy,
