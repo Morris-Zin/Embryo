@@ -1,15 +1,7 @@
 // Khitmee Desktop native Frappe rendering engine.
-#![allow(unused_imports, dead_code)]
 use crate::*;
-#[cfg(feature = "encrypted-catalog")]
-use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
-use khitmee_catalog::{CatalogIndex, CatalogItem};
-use khitmee_erp::{ErpClient, SaleItem};
-use slint::{ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
+use khitmee_erp::ErpClient;
 use std::collections::HashMap;
-use std::env;
-use std::rc::Rc;
 
 pub(crate) fn live_erp_client(state: &mut PilotState) -> Option<ErpClient> {
     if state.erp_client.is_none() {
@@ -88,16 +80,6 @@ pub(crate) fn frappe_extract_boot(html: &str) -> Option<serde_json::Value> {
         }
     }
     None
-}
-
-pub(crate) fn frappe_boot_for(state: &mut PilotState, client: &ErpClient) -> Option<serde_json::Value> {
-    if state.frappe_boot.is_none() {
-        state.frappe_boot = client
-            .app_html()
-            .ok()
-            .and_then(|html| frappe_extract_boot(&html));
-    }
-    state.frappe_boot.clone()
 }
 
 pub(crate) fn frappe_shell_for_doctype(boot: Option<&serde_json::Value>, doctype: &str, fallback: &str) -> String {
@@ -546,18 +528,6 @@ where
         ));
     }
     rows
-}
-
-pub(crate) fn frappe_metadata_for(
-    state: &mut PilotState,
-    client: &ErpClient,
-    doctype: &str,
-) -> Option<serde_json::Value> {
-    if !state.frappe_metadata.contains_key(doctype) {
-        let payload = crate::frappe_fetch_doctype_metadata(client, doctype).ok()?;
-        state.frappe_metadata.insert(doctype.to_owned(), payload);
-    }
-    state.frappe_metadata.get(doctype).cloned()
 }
 
 pub(crate) fn frappe_root_meta(payload: &serde_json::Value, doctype: &str) -> Option<serde_json::Value> {

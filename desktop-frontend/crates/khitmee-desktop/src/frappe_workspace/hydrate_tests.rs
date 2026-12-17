@@ -6,9 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-#[path = "../frappe_core/slow_desk_test_support.rs"]
-mod slow_desk;
-use slow_desk::SlowDesk;
+use crate::frappe_core::slow_desk_test_support::SlowDesk;
 
 fn reply(route: &str) -> (&'static str, String) {
     let path = route.split_once(' ').map_or(route, |(_, path)| path);

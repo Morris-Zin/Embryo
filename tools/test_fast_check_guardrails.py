@@ -614,6 +614,76 @@ class TestDesktopStarterRowBoundary(unittest.TestCase):
 		self.assertEqual(fc.scan_desktop_starter_row_boundary(TOOLS_DIR.parent), [])
 
 
+class TestDesktopLintBlanket(unittest.TestCase):
+	def scan(self, source):
+		return fc.scan_desktop_lint_blanket_source(source, "example.rs")
+
+	def test_inner_blanket_is_rejected(self):
+		violations = self.scan("#![allow(unused_imports, dead_code)]\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-lint-blanket")
+		self.assertEqual(violations[0].line, 1)
+		self.assertIn("#[cfg(test)]", violations[0].message)
+
+	def test_item_level_allow_is_rejected(self):
+		violations = self.scan("#[allow(dead_code)]\nfn helper() {}\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-lint-blanket")
+
+	def test_cfg_attr_allow_is_rejected(self):
+		violations = self.scan("#![cfg_attr(not(windows), allow(dead_code))]\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-lint-blanket")
+
+	def test_inner_expect_is_rejected(self):
+		violations = self.scan("#![expect(unused_imports, reason = \"pending cleanup\")]\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-lint-blanket")
+
+	def test_item_level_expect_is_rejected(self):
+		violations = self.scan("#[expect(dead_code, reason = \"pending cleanup\")]\nfn helper() {}\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-lint-blanket")
+
+	def test_cfg_attr_expect_is_rejected(self):
+		violations = self.scan("#![cfg_attr(not(windows), expect(dead_code, reason = \"platform helper\"))]\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-lint-blanket")
+
+	def test_multiline_cfg_attr_expect_is_rejected(self):
+		violations = self.scan("#![cfg_attr(\n    not(windows),\n    expect(unused_imports, reason = \"platform helper\"),\n)]\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].line, 1)
+
+	def test_unrelated_allow_is_accepted(self):
+		self.assertEqual(self.scan("#[allow(clippy::too_many_arguments)]\nfn helper() {}\n"), [])
+
+	def test_clean_file_and_string_literal_are_accepted(self):
+		source = (
+			"fn helper() {\n"
+			"    let text = \"#[allow(dead_code)]\";\n"
+			"}\n"
+		)
+
+		self.assertEqual(self.scan(source), [])
+
+	def test_multiline_blanket_is_rejected(self):
+		violations = self.scan("#![allow(\n    unused_imports,\n    dead_code,\n)]\n")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].line, 1)
+
+	def test_current_desktop_tree_is_clean(self):
+		self.assertEqual(fc.scan_desktop_lint_blankets(TOOLS_DIR.parent), [])
+
+
 class TestDevToolGate(unittest.TestCase):
 	def test_missing_dev_tools_are_reported_together(self):
 		def failing_runner(*args, **kwargs):

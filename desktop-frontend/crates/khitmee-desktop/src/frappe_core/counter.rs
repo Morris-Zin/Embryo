@@ -1,15 +1,14 @@
 // Khitmee Desktop native Frappe rendering engine.
-#![allow(unused_imports, dead_code)]
 use crate::*;
 #[cfg(feature = "encrypted-catalog")]
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::counter_sale::{SaleTermSettings, SaleTerms};
 use khitmee_erp::sysdefaults::SysDefaults;
-use khitmee_erp::{ErpClient, SaleItem};
+use khitmee_erp::ErpClient;
 use slint::{ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
 use std::collections::HashMap;
+#[cfg(feature = "encrypted-catalog")]
 use std::env;
 use std::rc::Rc;
 
@@ -583,6 +582,7 @@ pub(crate) fn detail_check(doc: &serde_json::Value, key: &str) -> String {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn fixture_invoice_detail_doc(invoices: &[crate::frappe_core::state::InvoiceSeed], invoice_name: &str) -> serde_json::Value {
     let seed = invoices
         .iter()

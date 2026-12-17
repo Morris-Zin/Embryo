@@ -1,15 +1,8 @@
 // Khitmee Desktop native Frappe rendering engine.
-#![allow(unused_imports, dead_code)]
 use crate::*;
-#[cfg(feature = "encrypted-catalog")]
-use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
-use khitmee_catalog::{CatalogIndex, CatalogItem};
-use khitmee_erp::{ErpClient, SaleItem};
-use slint::{ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
+use khitmee_erp::ErpClient;
+use slint::Model;
 use std::collections::HashMap;
-use std::env;
-use std::rc::Rc;
 
 pub(crate) fn frappe_meta_is_tree(meta: &serde_json::Value) -> bool {
     meta.get("default_view").and_then(|value| value.as_str()) == Some("Tree")
@@ -86,18 +79,6 @@ fn frappe_tree_title(js: &str, doctype: &str) -> String {
         .unwrap_or_else(|| format!("{doctype} Tree"))
 }
 
-pub(crate) fn frappe_state_is_tree(state: &PilotState) -> bool {
-    let doctype = active_frappe_doctype(state);
-    state
-        .frappe_metadata
-        .get(doctype)
-        .and_then(|payload| {
-            frappe_root_meta(payload, doctype)
-                .map(|meta| frappe_meta_is_tree_view(payload, &meta))
-        })
-        .unwrap_or(false)
-}
-
 pub(crate) fn frappe_tree_children(
     client: &ErpClient,
     method: &str,
@@ -156,7 +137,7 @@ fn tree_node(raw: &serde_json::Value, depth: i32, expanded: bool) -> Option<Tree
     Some(TreeNode { value, title, depth, expandable, expanded: expandable && expanded })
 }
 
-fn project_tree_node(node: TreeNode) -> FrappeTreeNode {
+pub(crate) fn project_tree_node(node: TreeNode) -> FrappeTreeNode {
     FrappeTreeNode {
         value: node.value.into(),
         title: node.title.into(),
