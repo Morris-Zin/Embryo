@@ -1238,6 +1238,33 @@ def scan_desktop_starter_row_source(text, display_path):
 	return violations
 
 
+def scan_rust_lf_line_endings_file(path, display_path):
+	data = path.read_bytes()
+	cr_index = data.find(b"\r")
+	if cr_index < 0:
+		return []
+	line = data.count(b"\n", 0, cr_index) + 1
+	return [GuardrailViolation(
+		display_path,
+		line,
+		"rust-lf-line-endings",
+		"CR byte found in Rust source; convert the file to LF (*.rs is pinned to LF in .gitattributes)",
+	)]
+
+
+def scan_rust_lf_line_endings(root, tracked_files=None):
+	if tracked_files is None:
+		tracked_files = _git_names(root, ["ls-files", "-z", "--", "*.rs"])
+	violations = []
+	for name in sorted(tracked_files):
+		if not name.endswith(".rs"):
+			continue
+		path = root / name
+		if path.is_file():
+			violations.extend(scan_rust_lf_line_endings_file(path, name))
+	return violations
+
+
 def scan_desktop_starter_row_boundary(root):
 	base = root / "desktop-frontend/crates/khitmee-desktop/src"
 	if not base.exists():
@@ -1322,6 +1349,7 @@ def run_guardrails(root):
 	violations.extend(scan_verify_kernel_import_boundaries(root))
 	violations.extend(scan_desktop_starter_row_boundary(root))
 	violations.extend(scan_desktop_lint_blankets(root))
+	violations.extend(scan_rust_lf_line_endings(root))
 	if violations:
 		formatted = [violation.format() for violation in violations]
 		bounded = formatted[:30]

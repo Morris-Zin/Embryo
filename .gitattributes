@@ -14,6 +14,7 @@ AGENTS.md text eol=lf
 *.js text eol=lf
 *.mjs text eol=lf
 *.ts text eol=lf
+*.rs text eol=lf
 
 # Machine-generated migration fixtures and the Rust lockfile are inputs to
 # reproducible verification, not hand-reviewed source. Marking them generated keeps
