@@ -81,6 +81,12 @@ SALES_INVOICE_COLS = (
 	"is_pos",
 	"update_stock",
 	"set_warehouse",
+	"cost_center",
+	"tax_category",
+	"po_no",
+	"language",
+	"title",
+	"letter_head",
 	"total_qty",
 	"base_total",
 	"total",
@@ -92,6 +98,9 @@ SALES_INVOICE_COLS = (
 	"base_rounding_adjustment",
 	"rounded_total",
 	"base_rounded_total",
+	"amount_eligible_for_commission",
+	"in_words",
+	"base_in_words",
 	"disable_rounded_total",
 	"paid_amount",
 	"base_paid_amount",
@@ -120,6 +129,7 @@ SALES_INVOICE_EXACT_DECIMAL_COLS = frozenset(
 		"base_rounding_adjustment",
 		"rounded_total",
 		"base_rounded_total",
+		"amount_eligible_for_commission",
 		"paid_amount",
 		"base_paid_amount",
 		"outstanding_amount",
@@ -140,6 +150,12 @@ SALES_INVOICE_ITEM_COLS = (
 	"stock_uom",
 	"conversion_factor",
 	"price_list_rate",
+	"margin_type",
+	"margin_rate_or_amount",
+	"rate_with_margin",
+	"discount_percentage",
+	"discount_amount",
+	"base_rate_with_margin",
 	"rate",
 	"amount",
 	"net_rate",
@@ -149,18 +165,23 @@ SALES_INVOICE_ITEM_COLS = (
 	"base_net_rate",
 	"base_net_amount",
 	"incoming_rate",
+	"company_total_stock",
+	"image",
 	"warehouse",
 	"income_account",
 	"expense_account",
 	"cost_center",
 )
-SALES_INVOICE_ITEM_FLOAT_COLS = frozenset(("incoming_rate",))
+SALES_INVOICE_ITEM_FLOAT_COLS = frozenset(("incoming_rate", "margin_rate_or_amount", "discount_percentage", "company_total_stock"))
 SALES_INVOICE_ITEM_EXACT_DECIMAL_COLS = frozenset(
 	(
 		"qty",
 		"stock_qty",
 		"conversion_factor",
 		"price_list_rate",
+		"rate_with_margin",
+		"discount_amount",
+		"base_rate_with_margin",
 		"rate",
 		"amount",
 		"net_rate",
@@ -2156,7 +2177,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 					}
 				)
 
-		# 3. FAST GROSS PROFIT DIFFERENTIAL (Warehouse, Monthly, Invoice detail; ret0 + ret1)
+		# 3. GROSS PROFIT DIFFERENTIAL (Warehouse, Monthly, Invoice detail; ret0 + ret1)
 		if "gp" in sections:
 			gp_from = perf_parity.DATE_30D_FROM if args.gp_window == "30d" else perf_parity.DATE_1D_FROM
 			gp_prefix = "30d" if args.gp_window == "30d" else "1d"
@@ -2301,10 +2322,15 @@ def run_inside_container(args: argparse.Namespace) -> int:
 				oracle_filters = {k: v for k, v in filters.items() if k != "invoice_page"} if is_paginated else filters
 				# Compare Oracle values in the same Frappe JSON wire form as the HTTP report response.
 				upstream_cols, upstream_data, oracle_cache_hit = oracle_report_wire("Gross Profit", oracle_filters)
+				candidate_report_name = (
+					"Gross Profit"
+					if filters.get("group_by") in {"Warehouse", "Invoice"} and "invoice_page" not in filters
+					else "Fast Gross Profit"
+				)
 				rust_http = report_client().post_json(
 					"/api/method/frappe.desk.query_report.run",
 					{
-						"report_name": "Fast Gross Profit",
+						"report_name": candidate_report_name,
 						"filters": filters,
 						"ignore_prepared_report": 1,
 						"are_default_filters": False,

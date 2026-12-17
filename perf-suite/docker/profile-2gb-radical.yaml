@@ -1,7 +1,8 @@
 # Khitmee-Edge Radical 2 GiB / 2 vCPU Consolidated Profile (ADR-0004 cgroup-v2 envelope).
-# Consolidates 9-11 Python/Node/Redis containers down to 7 lean services inside
-# khitmeeperf.slice (steady-state ceilings sum to 880 MiB vs 1,728-1,984 MiB baseline;
-# wave-2 mixed-workload sampled slice peak median ~830 MiB, well inside 2 GiB) while preserving unmodified
+# Consolidates 9-11 Python/Node/Redis containers down to 8 lean services inside
+# khitmeeperf.slice (steady-state ceilings sum to 1,136 MiB vs 1,728-1,984 MiB baseline;
+# wave-2 mixed-workload sampled slice peak median ~830 MiB before the prepared-report worker,
+# leaving 432 MiB application-ceiling headroom) while preserving unmodified
 # ERPNext Oracle (`backend`), Unix domain socket transport (db <-> khitmee-edge <-> frontend),
 # and ADR-0004 `noeviction` queue guarantees (`redis-queue`).
 #
@@ -71,6 +72,8 @@ services:
     cpu_shares: 1024
     environment:
       PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
+      KHITMEE_SCHEDULER_TOKEN: ${KHITMEE_SCHEDULER_TOKEN:-khitmee-local-parity}
+      KHITMEE_ORACLE_AUTH: ${KHITMEE_SCHEDULER_TOKEN:-khitmee-local-parity}
       MALLOC_ARENA_MAX: "2"
       MALLOC_MMAP_THRESHOLD_: "131072"
       MALLOC_TRIM_THRESHOLD_: "131072"
@@ -90,6 +93,31 @@ services:
     volumes:
       - perf-sites:/home/frappe/frappe-bench/sites
       - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:rw
+
+  # ADR-0004 RQ worker.
+  queue:
+    image: ${CUSTOM_IMAGE:-frappe/erpnext}:${CUSTOM_TAG:-v16.60.0}
+    pull_policy: ${PULL_POLICY:-missing}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    platform: linux/amd64
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 256m
+    cpu_shares: 416
+    environment:
+      PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
+      MALLOC_ARENA_MAX: "2"
+    command:
+      - /home/frappe/frappe-bench/env/bin/python
+      - -m
+      - khitmee_ops.rq_worker
+      - --queue
+      - long,default
+    volumes:
+      - perf-sites:/home/frappe/frappe-bench/sites
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:rw
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
 
   # Unified Rust Edge Gateway + Direct-MariaDB Ledger/Read/Profit/Export/Scheduler.
   # Uses python:3.12-slim (cached locally, exact Debian 13 GLIBC 2.41 matching khitmee-rust-builder:local;
@@ -113,6 +141,7 @@ services:
       KHITMEE_ORACLE_URL: http://backend:8000
       KHITMEE_REDIS_URL: redis://redis-cache:6379/0
       KHITMEE_DB_POOL_MAX: ${KHITMEE_DB_POOL_MAX:-2}
+      KHITMEE_DB_SCAN_POOL_MAX: ${KHITMEE_DB_SCAN_POOL_MAX:-1}
       KHITMEE_DB_COUNTER_RESERVE: ${KHITMEE_DB_COUNTER_RESERVE:-0}
       KHITMEE_STOCK_LOCK_PROTOCOL: ${KHITMEE_STOCK_LOCK_PROTOCOL:-legacy}
       KHITMEE_EDGE_FASTPATH_BIN_FIRST: ${KHITMEE_EDGE_FASTPATH_BIN_FIRST:-0}
@@ -148,7 +177,7 @@ services:
     restart: ${RESTART_POLICY:-unless-stopped}
     platform: linux/amd64
     cgroup_parent: khitmeeperf.slice
-    mem_limit: 32m
+    mem_limit: 128m
     cpu_shares: 512
     user: "1000:1000"
     environment:
@@ -159,9 +188,13 @@ services:
       KHITMEE_ORACLE_URL: http://backend:8000
       KHITMEE_REDIS_URL: redis://redis-cache:6379/0
       KHITMEE_DB_POOL_MAX: "3"
+      KHITMEE_DB_MAINTENANCE_POOL_MAX: ${KHITMEE_DB_MAINTENANCE_POOL_MAX:-3}
       KHITMEE_SCHEDULER_ONLY: "1"
       KHITMEE_SCHEDULER_ENABLED: "1"
       KHITMEE_SCHEDULER_SERVICE_ENABLED: ${KHITMEE_SCHEDULER_SERVICE_ENABLED:-1}
+      KHITMEE_SCHEDULER_TOKEN: ${KHITMEE_SCHEDULER_TOKEN:-khitmee-local-parity}
+      KHITMEE_ORACLE_AUTH: ${KHITMEE_SCHEDULER_TOKEN:-khitmee-local-parity}
+      KHITMEE_REPOST_HOOK_URL: http://backend:8000/api/method/khitmee_ops.api.internal_scheduler.trigger_repost_entries
       RUST_LOG: ${KHITMEE_EDGE_LOG:-info}
     command:
       - /bin/sh

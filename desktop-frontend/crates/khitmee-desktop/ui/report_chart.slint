@@ -37,11 +37,11 @@ export component QueryReportChart inherits Rectangle {
     property <bool> percentage: root.plot.kind == "Percentage";
     property <bool> circular: root.plot.kind == "Pie" || root.plot.kind == "Donut";
     property <[color]> palette: Theme.dark
-        ? [#9bc7ff, #f3ac84, #79d8bc, #d3b4fd, #ffe182]
-        : [#1864ab, #a4441b, #1a7865, #7642a3, #866200];
+        ? Theme.report-chart-palette-dark
+        : Theme.report-chart-palette-light;
     property <bool> line: root.plot.kind == "Line" || root.plot.kind == "Area";
     property <bool> horizontal: root.plot.kind == "Horizontal Bar";
-    property <[color]> desk-palette: Theme.dark ? [#137ab9, #7bbbef, #189557, #7aca98] : [#2283c3, #84c5f9, #289e60, #84d4a1];
+    property <[color]> desk-palette: Theme.dark ? Theme.report-chart-desk-palette-dark : Theme.report-chart-desk-palette-light;
     pure function ink(index: int) -> color {
         if index < root.plot.categorical.length {
             return root.desk-palette[root.plot.categorical[index] - 1];

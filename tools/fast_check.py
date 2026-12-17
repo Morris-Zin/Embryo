@@ -70,6 +70,7 @@ PYTHON_TEST_SERIAL_SUITES = (
 	"perf-suite/seeder",
 	"perf-suite/k6",
 	"perf-suite/offload",
+	"perf-suite/reliability",
 )
 TOOLS_TEST_PARALLEL_WORKERS = 12
 TOOLS_VERIFY_TEST_TIMEOUT = 60

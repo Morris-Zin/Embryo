@@ -460,7 +460,7 @@ pub fn append_lock_and_load_items(
                     `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, \
                     `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, \
                     `allow_negative_stock`, `enable_deferred_revenue`, `valuation_method`, \
-                    `grant_commission` \
+                    `grant_commission`, `image` \
              FROM `{TAB_ITEM}` WHERE `name` IN ("
         );
         push_sql_str_list(sql, chunk.iter().map(String::as_str));
@@ -504,7 +504,7 @@ pub struct SalesInvoiceInsert {
     pub naming_series: String,
     pub customer: String,
     pub customer_name: String,
-    pub title: String,
+    pub title: Option<String>,
     pub customer_group: Option<String>,
     pub territory: Option<String>,
     pub posting_date: NaiveDate,
@@ -512,7 +512,10 @@ pub struct SalesInvoiceInsert {
     pub due_date: NaiveDate,
     pub is_pos: i8,
     pub set_warehouse: String,
-    pub cost_center: String,
+    pub cost_center: Option<String>,
+    pub tax_category: String,
+    pub po_no: String,
+    pub language: Option<String>,
     pub currency: String,
     pub selling_price_list: String,
     pub ignore_pricing_rule: i8,
@@ -528,6 +531,9 @@ pub struct SalesInvoiceInsert {
     pub base_grand_total: Decimal,
     pub base_rounded_total: Decimal,
     pub base_rounding_adjustment: Decimal,
+    pub amount_eligible_for_commission: Decimal,
+    pub in_words: String,
+    pub base_in_words: String,
     pub paid_amount: Decimal,
     pub base_paid_amount: Decimal,
     pub outstanding_amount: Decimal,
@@ -544,14 +550,14 @@ pub fn append_sales_invoice_insert(sql: &mut String, si: &SalesInvoiceInsert) {
             `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
             `company`, `naming_series`, `customer`, `customer_name`, `title`, \
             `customer_group`, `territory`, `posting_date`, `posting_time`, `set_posting_time`, \
-            `due_date`, `is_pos`, `is_return`, `update_stock`, `set_warehouse`, `cost_center`, \
+            `due_date`, `is_pos`, `is_return`, `update_stock`, `set_warehouse`, `cost_center`, `tax_category`, `po_no`, `language`, \
             `currency`, `conversion_rate`, `selling_price_list`, `price_list_currency`, \
             `plc_conversion_rate`, `ignore_pricing_rule`, `disable_rounded_total`, \
             `total_qty`, `base_total`, `base_net_total`, `total`, `net_total`, \
             `total_taxes_and_charges`, `base_total_taxes_and_charges`, \
             `discount_amount`, `base_discount_amount`, `write_off_amount`, `base_write_off_amount`, \
             `grand_total`, `rounded_total`, `rounding_adjustment`, \
-            `base_grand_total`, `base_rounded_total`, `base_rounding_adjustment`, \
+            `base_grand_total`, `base_rounded_total`, `base_rounding_adjustment`, `amount_eligible_for_commission`, `in_words`, `base_in_words`, \
             `paid_amount`, `base_paid_amount`, `change_amount`, `base_change_amount`, \
             `outstanding_amount`, `debit_to`, `party_account_currency`, \
             `against_income_account`, `is_opening`, `status`, `letter_head` \
@@ -575,7 +581,7 @@ pub fn append_sales_invoice_insert(sql: &mut String, si: &SalesInvoiceInsert) {
     sql.push(',');
     push_sql_str(sql, &si.customer_name);
     sql.push(',');
-    push_sql_str(sql, &si.title);
+    push_sql_opt_str(sql, si.title.as_deref());
     sql.push(',');
     push_sql_opt_str(sql, si.customer_group.as_deref());
     sql.push(',');
@@ -591,7 +597,13 @@ pub fn append_sales_invoice_insert(sql: &mut String, si: &SalesInvoiceInsert) {
     sql.push_str(",0,1,");
     push_sql_str(sql, &si.set_warehouse);
     sql.push(',');
-    push_sql_str(sql, &si.cost_center);
+    push_sql_opt_str(sql, si.cost_center.as_deref());
+    sql.push(',');
+    push_sql_str(sql, &si.tax_category);
+    sql.push(',');
+    push_sql_str(sql, &si.po_no);
+    sql.push(',');
+    push_sql_opt_str(sql, si.language.as_deref());
     sql.push(',');
     push_sql_str(sql, &si.currency);
     sql.push_str(",1,");
@@ -625,6 +637,12 @@ pub fn append_sales_invoice_insert(sql: &mut String, si: &SalesInvoiceInsert) {
     sql.push(',');
     push_sql_dec(sql, si.base_rounding_adjustment);
     sql.push(',');
+    push_sql_dec(sql, si.amount_eligible_for_commission);
+    sql.push(',');
+    push_sql_str(sql, &si.in_words);
+    sql.push(',');
+    push_sql_str(sql, &si.base_in_words);
+    sql.push(',');
     push_sql_dec(sql, si.paid_amount);
     sql.push(',');
     push_sql_dec(sql, si.base_paid_amount);
@@ -654,12 +672,18 @@ pub struct SalesInvoiceItemInsert {
     pub description: String,
     pub item_group: Option<String>,
     pub brand: Option<String>,
+    pub image: String,
     pub qty: Decimal,
     pub stock_uom: String,
     pub uom: String,
     pub conversion_factor: Decimal,
     pub stock_qty: Decimal,
     pub price_list_rate: Decimal,
+    pub margin_type: Option<String>,
+    pub margin_rate_or_amount: Decimal,
+    pub rate_with_margin: Decimal,
+    pub discount_percentage: Decimal,
+    pub discount_amount: Decimal,
     pub rate: Decimal,
     pub amount: Decimal,
     pub stock_uom_rate: Decimal,
@@ -668,6 +692,7 @@ pub struct SalesInvoiceItemInsert {
     pub warehouse: String,
     pub incoming_rate: Decimal,
     pub actual_qty: Decimal,
+    pub company_total_stock: Decimal,
     pub cost_center: String,
     pub grant_commission: i8,
 }
@@ -685,6 +710,7 @@ pub fn append_sales_invoice_items_batch(
     let mut price_list_rate_lit = String::with_capacity(32);
     let mut rate_lit = String::with_capacity(32);
     let mut amount_lit = String::with_capacity(32);
+    let mut rate_with_margin_lit = String::with_capacity(32);
 
     for chunk in rows.chunks(BATCH_INSERT_CHUNK) {
         let _ = write!(
@@ -692,12 +718,12 @@ pub fn append_sales_invoice_items_batch(
             "INSERT INTO `{TAB_SALES_INVOICE_ITEM}` ( \
                 `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
                 `parent`, `parentfield`, `parenttype`, \
-                `barcode`, `item_code`, `item_name`, `description`, `item_group`, `brand`, \
+                `barcode`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `image`, \
                 `qty`, `stock_uom`, `uom`, `conversion_factor`, `stock_qty`, \
-                `price_list_rate`, `base_price_list_rate`, `rate_with_margin`, `base_rate_with_margin`, \
+                `price_list_rate`, `base_price_list_rate`, `margin_type`, `margin_rate_or_amount`, `rate_with_margin`, `discount_percentage`, `discount_amount`, `base_rate_with_margin`, \
                 `rate`, `amount`, `base_rate`, `base_amount`, `stock_uom_rate`, \
                 `net_rate`, `net_amount`, `base_net_rate`, `base_net_amount`, \
-                `income_account`, `expense_account`, `warehouse`, `incoming_rate`, `actual_qty`, \
+                `income_account`, `expense_account`, `warehouse`, `incoming_rate`, `actual_qty`, `company_total_stock`, \
                 `cost_center`, `grant_commission`, `apply_tds`, `item_tax_rate` \
             ) VALUES "
         );
@@ -711,6 +737,8 @@ pub fn append_sales_invoice_items_batch(
             push_sql_dec(&mut rate_lit, r.rate);
             amount_lit.clear();
             push_sql_dec(&mut amount_lit, r.amount);
+            rate_with_margin_lit.clear();
+            push_sql_dec(&mut rate_with_margin_lit, r.rate_with_margin);
             sql.push('(');
             push_sql_str(sql, &r.name);
             sql.push(',');
@@ -738,6 +766,8 @@ pub fn append_sales_invoice_items_batch(
             sql.push(',');
             push_sql_opt_str(sql, r.brand.as_deref());
             sql.push(',');
+            push_sql_str(sql, &r.image);
+            sql.push(',');
             push_sql_dec(sql, r.qty);
             sql.push(',');
             push_sql_str(sql, &r.stock_uom);
@@ -752,9 +782,17 @@ pub fn append_sales_invoice_items_batch(
             sql.push(',');
             sql.push_str(&price_list_rate_lit);
             sql.push(',');
-            sql.push_str(&rate_lit);
+            push_sql_opt_str(sql, r.margin_type.as_deref());
             sql.push(',');
-            sql.push_str(&rate_lit);
+            push_sql_dec(sql, r.margin_rate_or_amount);
+            sql.push(',');
+            sql.push_str(&rate_with_margin_lit);
+            sql.push(',');
+            push_sql_dec(sql, r.discount_percentage);
+            sql.push(',');
+            push_sql_dec(sql, r.discount_amount);
+            sql.push(',');
+            sql.push_str(&rate_with_margin_lit);
             sql.push(',');
             sql.push_str(&rate_lit);
             sql.push(',');
@@ -783,6 +821,8 @@ pub fn append_sales_invoice_items_batch(
             push_sql_dec(sql, r.incoming_rate);
             sql.push(',');
             push_sql_dec(sql, r.actual_qty);
+            sql.push(',');
+            push_sql_dec(sql, r.company_total_stock);
             sql.push(',');
             push_sql_str(sql, &r.cost_center);
             sql.push(',');
@@ -1785,12 +1825,18 @@ mod tests {
             description: "Scaled Item".to_string(),
             item_group: None,
             brand: None,
+            image: String::new(),
             qty: Decimal::new(2, 0),
             stock_uom: "Nos".to_string(),
             uom: "Nos".to_string(),
             conversion_factor: Decimal::ONE,
             stock_qty: Decimal::new(2, 0),
             price_list_rate: Decimal::new(98_765, 4),
+            margin_type: None,
+            margin_rate_or_amount: Decimal::ZERO,
+            rate_with_margin: rate,
+            discount_percentage: Decimal::ZERO,
+            discount_amount: Decimal::ZERO,
             rate,
             amount,
             stock_uom_rate: Decimal::new(55_555, 4),
@@ -1799,6 +1845,7 @@ mod tests {
             warehouse: "Shop 1 - KMD".to_string(),
             incoming_rate: Decimal::new(44_444, 4),
             actual_qty: Decimal::new(10, 0),
+            company_total_stock: Decimal::new(10, 0),
             cost_center: "Main - KMD".to_string(),
             grant_commission: 1,
         };
@@ -1815,6 +1862,77 @@ mod tests {
         assert_eq!(sql.matches("12.3400").count(), 6);
         assert_eq!(sql.matches("24.6800").count(), 4);
         assert_eq!(sql.matches("9.8765").count(), 2);
+        assert!(sql.contains("`image`"));
+        assert!(sql.contains("`margin_type`"));
+        assert!(sql.contains("`margin_rate_or_amount`"));
+        assert!(sql.contains("`discount_percentage`"));
+        assert!(sql.contains("`discount_amount`"));
+        assert!(sql.contains("`company_total_stock`"));
+        assert!(sql.contains(",10,10,'Main - KMD'"));
+    }
+
+    #[test]
+    fn sales_invoice_header_print_fields_match_stock_null_and_empty_values() {
+        let now = NaiveDate::from_ymd_opt(2026, 12, 5)
+            .unwrap()
+            .and_hms_micro_opt(18, 51, 16, 156393)
+            .unwrap();
+        let si = SalesInvoiceInsert {
+            name: "ACC-SINV-2026-00001".to_string(),
+            now,
+            user: "cashier@example.com".to_string(),
+            company: "Khit Me Distribution".to_string(),
+            naming_series: "ACC-SINV-.YYYY.-".to_string(),
+            customer: "KM-CUST-0030".to_string(),
+            customer_name: "Customer 30".to_string(),
+            title: None,
+            customer_group: Some("Commercial".to_string()),
+            territory: Some("All Territories".to_string()),
+            posting_date: now.date(),
+            posting_time: now.time(),
+            due_date: now.date(),
+            is_pos: 1,
+            set_warehouse: "Shop 1 - KMD".to_string(),
+            cost_center: None,
+            tax_category: String::new(),
+            po_no: String::new(),
+            language: Some("en".to_string()),
+            currency: "USD".to_string(),
+            selling_price_list: "Standard Selling".to_string(),
+            ignore_pricing_rule: 0,
+            disable_rounded_total: 0,
+            total_qty: Decimal::new(2, 0),
+            base_total: Decimal::new(11506, 2),
+            base_net_total: Decimal::new(11506, 2),
+            total: Decimal::new(11506, 2),
+            net_total: Decimal::new(11506, 2),
+            grand_total: Decimal::new(11506, 2),
+            rounded_total: Decimal::new(11506, 2),
+            rounding_adjustment: Decimal::ZERO,
+            base_grand_total: Decimal::new(11506, 2),
+            base_rounded_total: Decimal::new(11506, 2),
+            base_rounding_adjustment: Decimal::ZERO,
+            amount_eligible_for_commission: Decimal::new(11506, 2),
+            in_words: "USD One Hundred And Fifteen and Six Cent only.".to_string(),
+            base_in_words: "USD One Hundred And Fifteen and Six Cent only.".to_string(),
+            paid_amount: Decimal::new(11506, 2),
+            base_paid_amount: Decimal::new(11506, 2),
+            outstanding_amount: Decimal::ZERO,
+            debit_to: "Debtors - KMD".to_string(),
+            against_income_account: "Sales - KMD".to_string(),
+            status: "Paid".to_string(),
+            letter_head: Some("Company Letterhead - Grey".to_string()),
+        };
+        let mut sql = String::new();
+        append_sales_invoice_insert(&mut sql, &si);
+
+        assert!(sql.contains("`tax_category`, `po_no`, `language`"));
+        assert!(sql.contains("`amount_eligible_for_commission`, `in_words`, `base_in_words`"));
+        assert!(sql.contains("'Customer 30',NULL,"));
+        assert!(sql.contains("'Shop 1 - KMD',NULL,'','','en','USD'"));
+        assert!(sql.contains(",115.06,'USD One Hundred And Fifteen and Six Cent only.','USD One Hundred And Fifteen and Six Cent only.',"));
+        assert!(sql.ends_with("'Company Letterhead - Grey');
+"));
     }
 
     #[test]

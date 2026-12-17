@@ -2080,7 +2080,7 @@ export component FrappePrintPreviewView inherits Rectangle {
                         border-color: ViewTokens.print-paper-border;
                         background: white;
                         drop-shadow-blur: 8px;
-                        drop-shadow-color: #0000001a;
+                        drop-shadow-color: Theme.print-page-shadow;
                         accessible-role: groupbox;
                         accessible-label: "Print preview page " + (root.page-index + 1);
                         Image {
@@ -2102,7 +2102,7 @@ export component FrappePrintPreviewView inherits Rectangle {
                     background: Theme.surface;
                     drop-shadow-blur: 5px;
                     drop-shadow-offset-y: 2px;
-                    drop-shadow-color: #00000020;
+                    drop-shadow-color: Theme.print-toolbar-shadow;
                     zoom-row := HorizontalLayout {
                         padding: Theme.spacing-1;
                         spacing: Theme.spacing-1;

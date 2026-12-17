@@ -9,6 +9,7 @@
 
 pub mod authz;
 pub mod export;
+pub mod fallback_budget;
 pub mod financial_statements;
 pub mod invoice_detail;
 mod python_json;
@@ -105,6 +106,30 @@ impl ProfitConfig {
     }
 }
 
+pub fn is_native_profit_report(report_name: &str) -> bool {
+    matches!(
+        report_name,
+        authz::PROFIT_REPORT_NAME | authz::STOCK_GROSS_PROFIT_REPORT_NAME
+    )
+}
+
+pub fn desk_gross_profit_filter_map(
+    filter_map: &serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut normalized = filter_map.clone();
+    for key in ["invoice_page", "customer", "brand"] {
+        normalized.remove(key);
+    }
+    normalized
+}
+
+pub fn desk_gross_profit_shape_supported(
+    _filter_map: &serde_json::Map<String, serde_json::Value>,
+    group_by: &str,
+) -> bool {
+    matches!(group_by, "Warehouse" | "Invoice")
+}
+
 /// Production `ProfitEngine` backed directly by MariaDB + Tokio streaming export & scheduler.
 #[derive(Clone)]
 pub struct DirectProfitEngine {
@@ -152,12 +177,22 @@ impl ProfitEngine for DirectProfitEngine {
         if financial_statements::is_financial_statement_report(&req.report_name) {
             return financial_statements::run_financial_statement_report(&self.pool, auth, req).await;
         }
-        if req.report_name != authz::PROFIT_REPORT_NAME {
+        if !is_native_profit_report(&req.report_name) {
             return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
         }
 
         let filter_map = normalize_filter_map(&req.filters)?;
+        let filter_map = if req.report_name == authz::STOCK_GROSS_PROFIT_REPORT_NAME {
+            desk_gross_profit_filter_map(&filter_map)
+        } else {
+            filter_map
+        };
         let group_by = get_filter_str(&filter_map, "group_by").unwrap_or_default();
+        if req.report_name == authz::STOCK_GROSS_PROFIT_REPORT_NAME
+            && !desk_gross_profit_shape_supported(&filter_map, &group_by)
+        {
+            return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+        }
 
         match group_by.as_str() {
             "Warehouse" | "Monthly" => {
@@ -189,17 +224,33 @@ impl ProfitEngine for DirectProfitEngine {
                     EngineOutcome::Fallback(reason) => EngineOutcome::fallback(reason),
                 });
         }
-        if req.report_name != authz::PROFIT_REPORT_NAME {
+        if !is_native_profit_report(&req.report_name) {
             return Ok(EngineOutcome::handled(None));
         }
         let filter_map = normalize_filter_map(&req.filters)?;
-        if get_filter_str(&filter_map, "group_by").as_deref() != Some("Invoice") {
+        let filter_map = if req.report_name == authz::STOCK_GROSS_PROFIT_REPORT_NAME {
+            desk_gross_profit_filter_map(&filter_map)
+        } else {
+            filter_map
+        };
+        let group_by = get_filter_str(&filter_map, "group_by").unwrap_or_default();
+        if group_by != "Invoice" {
+            return Ok(EngineOutcome::handled(None));
+        }
+        if req.report_name == authz::STOCK_GROSS_PROFIT_REPORT_NAME
+            && !desk_gross_profit_shape_supported(&filter_map, &group_by)
+        {
             return Ok(EngineOutcome::handled(None));
         }
         if invoice_detail::parse_invoice_page(filter_map.get("invoice_page"))?.is_some() {
             return Ok(EngineOutcome::handled(None));
         }
-        invoice_detail::run_invoice_detail_full_spooled(&self.pool, auth, &filter_map)
+        invoice_detail::run_invoice_detail_full_spooled(
+            &self.pool,
+            auth,
+            &req.report_name,
+            &filter_map,
+        )
             .await
             .map(|outcome| match outcome {
                 EngineOutcome::Handled(spool) => EngineOutcome::handled(Some(spool)),

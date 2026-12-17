@@ -11,6 +11,12 @@ from journeys import COMPANY, GET, SHOP, TODAY, datetime
 from paired import catalog, submit
 
 
+def report_label(kind):
+    if kind in {"Gross Profit", "Fast Gross Profit"}:
+        return "Gross Profit"
+    return kind
+
+
 def run(log, key):
     if not LANE:
         raise RuntimeError("requires a lane")
@@ -45,7 +51,15 @@ def run(log, key):
                 rows = data["result"]
                 if not rows:
                     raise ValueError("empty report")
-                results[kind, stage] = rows
+                label = report_label(kind)
+                event = manager.last_event or {}
+                if (
+                    arm == "edge"
+                    and label == "Gross Profit"
+                    and (event.get("handler") != "rust" or event.get("fallback"))
+                ):
+                    raise ValueError("candidate Gross Profit was not native")
+                results[label, stage] = rows
                 log.save(f"{arm}-{i}-{stage}", rows)
 
             read("before")

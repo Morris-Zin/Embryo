@@ -18,7 +18,9 @@ use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Map, Value, json};
 use sqlx::{MySql, MySqlConnection, Pool, Row};
 
-use crate::authz::{ProfitAuthOutcome, authorize_profit_request, collect_link_filters};
+use crate::authz::{
+    ProfitAuthOutcome, authorize_profit_request_for_report, collect_link_filters,
+};
 use crate::rounding::{
     SiteProfitFlags, flt, is_rounding_ambiguous, parse_site_profit_flags_from_pairs,
 };
@@ -814,7 +816,7 @@ fn build_detail_input_count_sql(rs_tag: i64, filters: &InvoiceFilters) -> String
 pub async fn run_invoice_detail_page(
     pool: &Pool<MySql>,
     auth: &AuthContext,
-    _req: &QueryReportRequest,
+    req: &QueryReportRequest,
     filter_map: &Map<String, Value>,
 ) -> EngineResult<QueryReportResponse> {
     let started = Instant::now();
@@ -838,9 +840,10 @@ pub async fn run_invoice_detail_page(
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
     let link_filters = collect_link_filters(filter_map);
-    match authorize_profit_request(
+    match authorize_profit_request_for_report(
         pool,
         auth,
+        &req.report_name,
         &filters.company,
         &from_str,
         &to_str,
@@ -888,9 +891,10 @@ pub async fn run_invoice_detail_full(
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
     let link_filters = collect_link_filters(filter_map);
-    match authorize_profit_request(
+    match authorize_profit_request_for_report(
         pool,
         auth,
+        &req.report_name,
         &filters.company,
         &from_str,
         &to_str,
@@ -912,6 +916,7 @@ pub async fn run_invoice_detail_full(
 pub async fn run_invoice_detail_full_spooled(
     pool: &Pool<MySql>,
     auth: &AuthContext,
+    report_name: &str,
     filter_map: &Map<String, Value>,
 ) -> EngineResult<QueryReportSpool> {
     let started = Instant::now();
@@ -937,9 +942,10 @@ pub async fn run_invoice_detail_full_spooled(
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
     let link_filters = collect_link_filters(filter_map);
-    match authorize_profit_request(
+    match authorize_profit_request_for_report(
         pool,
         auth,
+        report_name,
         &filters.company,
         &from_str,
         &to_str,
@@ -1703,12 +1709,12 @@ pub async fn fetch_day_invoice_names_keyset(
 
 /// Fetch ALL ordered Phase-1 invoice names for a single day in ONE single query (~25 KiB for 1,000
 /// invoices), eliminating multi-batch cursor roundtrips and preventing any cursor-boundary drops!
-pub async fn fetch_all_day_invoice_names(
+pub async fn fetch_all_day_invoice_keys(
     conn: &mut MySqlConnection,
     filters: &InvoiceFilters,
     warehouse_scope: Option<&[String]>,
     day: NaiveDate,
-) -> Result<Vec<String>, EngineError> {
+) -> Result<Vec<(String, NaiveTime)>, EngineError> {
     if let Some(scope) = warehouse_scope
         && scope.is_empty()
     {
@@ -1775,19 +1781,44 @@ pub async fn fetch_all_day_invoice_names(
     let rows = raw_fetch_all_conn(conn, &sql).await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        out.push(row.try_get::<String, _>("name")?);
+        out.push((
+            row.try_get::<String, _>("name")?,
+            row_naive_time(&row, "time_key"),
+        ));
     }
     Ok(out)
 }
 
-/// Fetch ordered Phase-0 standalone linked-return invoice names in `[from_date..=to_date]`
-/// whose `return_against` original invoice is NOT present in Phase 1 (matching
-/// `invoice_batches.py:178-183`), in exact descending `(posting_date, posting_time)` + ASC binary `name` order.
-pub async fn fetch_unabsorbed_phase0_linked_returns(
+pub async fn fetch_all_day_invoice_names(
     conn: &mut MySqlConnection,
     filters: &InvoiceFilters,
     warehouse_scope: Option<&[String]>,
+    day: NaiveDate,
 ) -> Result<Vec<String>, EngineError> {
+    Ok(
+        fetch_all_day_invoice_keys(conn, filters, warehouse_scope, day)
+            .await?
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect(),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnabsorbedPhase0LinkedReturnKey {
+    pub(crate) name: String,
+    pub(crate) return_against: String,
+    pub(crate) posting_date: NaiveDate,
+}
+
+/// Fetch ordered Phase-0 standalone linked-return keys in `[from_date..=to_date]`
+/// whose `return_against` original invoice is NOT present in Phase 1 (matching
+/// `invoice_batches.py:178-183`), in exact descending `(posting_date, posting_time)` + ASC binary `name` order.
+pub(crate) async fn fetch_unabsorbed_phase0_linked_return_keys(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    warehouse_scope: Option<&[String]>,
+) -> Result<Vec<UnabsorbedPhase0LinkedReturnKey>, EngineError> {
     if let Some(scope) = warehouse_scope
         && scope.is_empty()
     {
@@ -1852,7 +1883,7 @@ pub async fn fetch_unabsorbed_phase0_linked_returns(
         return Ok(Vec::new());
     }
 
-    let mut candidates: Vec<(String, String)> = Vec::with_capacity(rows.len());
+    let mut candidates: Vec<UnabsorbedPhase0LinkedReturnKey> = Vec::with_capacity(rows.len());
     let mut originals_set: HashSet<String> = HashSet::new();
     for row in rows {
         let name: String = row.try_get("name")?;
@@ -1864,7 +1895,11 @@ pub async fn fetch_unabsorbed_phase0_linked_returns(
         if !ra.is_empty() {
             originals_set.insert(ra.clone());
         }
-        candidates.push((name, ra));
+        candidates.push(UnabsorbedPhase0LinkedReturnKey {
+            name,
+            return_against: ra,
+            posting_date: row.try_get("posting_date")?,
+        });
     }
 
     // Check which `return_against` invoices exist in Phase 1 under the exact same filters.
@@ -1919,9 +1954,24 @@ pub async fn fetch_unabsorbed_phase0_linked_returns(
 
     Ok(candidates
         .into_iter()
-        .filter(|(_, ra)| !absorbed.contains(ra))
-        .map(|(name, _)| name)
+        .filter(|key| !absorbed.contains(&key.return_against))
         .collect())
+}
+
+/// Fetch ordered Phase-0 standalone linked-return invoice names under the same
+/// absorption semantics as [`fetch_unabsorbed_phase0_linked_return_keys`].
+pub async fn fetch_unabsorbed_phase0_linked_returns(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    warehouse_scope: Option<&[String]>,
+) -> Result<Vec<String>, EngineError> {
+    Ok(
+        fetch_unabsorbed_phase0_linked_return_keys(conn, filters, warehouse_scope)
+            .await?
+            .into_iter()
+            .map(|key| key.name)
+            .collect(),
+    )
 }
 
 #[derive(Debug)]
