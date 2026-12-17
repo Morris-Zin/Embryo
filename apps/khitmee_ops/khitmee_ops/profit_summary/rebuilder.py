@@ -381,7 +381,14 @@ def expand_dirty_ranges(company: str | None = None, batch_days: int = 30, deadli
 		if start > yesterday:
 			# Future-only ranges must remain open until time catches up; a range whose
 			# cursor already reached site-yesterday is complete, however.
-			if dirty_range.get("cursor_date") and dirty_range["cursor_date"] >= yesterday:
+			if not dirty_range.get("cursor_date") and dirty_range["from_date"] == today:
+				store.bump_dirty_days_ordered([(dirty_range["company"], today)])
+				store.advance_dirty_range_cursor(dirty_range["name"], today, True)
+				commit = getattr(frappe.db, "commit", None)
+				if callable(commit):
+					commit()
+				expanded += 1
+			elif dirty_range.get("cursor_date") and dirty_range["cursor_date"] >= yesterday:
 				store.advance_dirty_range_cursor(dirty_range["name"], dirty_range["cursor_date"], True)
 				commit = getattr(frappe.db, "commit", None)
 				if callable(commit):

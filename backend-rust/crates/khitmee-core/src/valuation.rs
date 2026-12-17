@@ -2,9 +2,12 @@
 //!
 //! Faithfully mirrors `erpnext/stock/valuation.py::FIFOValuation` and
 //! `erpnext/stock/stock_ledger.py::update_entries_after::{process_sle, update_queue_values, get_moving_average_values}`
-//! using `rust_decimal::Decimal` for drift-free accumulation and exact ERPNext `flt()` rounding.
+//! using Python float operand order and ERPNext `flt()` rounding.
 
-use crate::rounding::{clean_zero, decimal_to_clean_f64, flt, format_python_float, round_off_if_near_zero};
+use crate::rounding::{
+    clean_zero, decimal_from_python_f64, decimal_to_clean_f64, flt_f64, flt_python_decimal,
+    format_python_float, round_off_if_near_zero_f64,
+};
 use khitmee_proto::{FallbackReason, RoundingMethod, ValuationMethod};
 use rust_decimal::Decimal;
 use std::str::FromStr;
@@ -168,7 +171,33 @@ pub fn compute_stock_qty(
     float_precision: i32,
     rounding_method: RoundingMethod,
 ) -> Decimal {
-    flt(qty * conversion_factor, Some(float_precision), rounding_method)
+    let product = decimal_to_clean_f64(qty) * decimal_to_clean_f64(conversion_factor);
+    decimal_from_python_f64(flt_f64(product, Some(float_precision), rounding_method))
+}
+
+#[inline]
+fn flt_py(value: Decimal, precision: Option<i32>, method: RoundingMethod) -> Decimal {
+    flt_python_decimal(value, precision, method)
+}
+
+#[inline]
+fn py_add(a: Decimal, b: Decimal) -> Decimal {
+    decimal_from_python_f64(decimal_to_clean_f64(a) + decimal_to_clean_f64(b))
+}
+
+#[inline]
+fn py_mul(a: Decimal, b: Decimal) -> Decimal {
+    decimal_from_python_f64(decimal_to_clean_f64(a) * decimal_to_clean_f64(b))
+}
+
+#[inline]
+fn py_div(a: Decimal, b: Decimal) -> Decimal {
+    decimal_from_python_f64(decimal_to_clean_f64(a) / decimal_to_clean_f64(b))
+}
+
+#[inline]
+fn round_off_py(value: f64) -> Decimal {
+    decimal_from_python_f64(round_off_if_near_zero_f64(value, 7))
 }
 
 /// Process an outgoing stock movement (`stock_qty > 0`, recorded as `actual_qty = -stock_qty`).
@@ -187,8 +216,10 @@ pub fn process_outgoing(
     }
 
     let actual_qty = -outgoing_qty;
-    let new_qty_raw = round_off_if_near_zero(state.qty_after_transaction + actual_qty, 7);
-    let new_qty_rounded = flt(new_qty_raw, Some(ctx.float_precision), ctx.rounding_method);
+    let new_qty_raw = round_off_py(
+        decimal_to_clean_f64(state.qty_after_transaction) + decimal_to_clean_f64(actual_qty),
+    );
+    let new_qty_rounded = flt_py(new_qty_raw, Some(ctx.float_precision), ctx.rounding_method);
     if new_qty_raw < Decimal::ZERO || new_qty_rounded < Decimal::ZERO {
         return Err(FallbackReason::NegativeStockOrZeroBalance);
     }
@@ -218,7 +249,9 @@ pub fn process_incoming(
     }
 
     let actual_qty = incoming_qty;
-    let new_qty_raw = round_off_if_near_zero(state.qty_after_transaction + actual_qty, 7);
+    let new_qty_raw = round_off_py(
+        decimal_to_clean_f64(state.qty_after_transaction) + decimal_to_clean_f64(actual_qty),
+    );
 
     match ctx.valuation_method {
         ValuationMethod::Fifo => {
@@ -232,10 +265,18 @@ pub fn process_incoming(
     finalize_sle_state(state, actual_qty, incoming_rate, incoming_rate, ctx)
 }
 
-fn queue_total_value(queue: &[FifoLayer]) -> Decimal {
-    queue
-        .iter()
-        .fold(Decimal::ZERO, |acc, l| acc + (l.qty * l.rate))
+fn queue_total_stock_and_value(queue: &[FifoLayer]) -> (f64, f64) {
+    let mut total_qty = 0.0_f64;
+    let mut total_value = 0.0_f64;
+    for layer in queue {
+        let qty = decimal_to_clean_f64(layer.qty);
+        total_qty += qty;
+        total_value += qty * decimal_to_clean_f64(layer.rate);
+    }
+    (
+        round_off_if_near_zero_f64(total_qty, 7),
+        round_off_if_near_zero_f64(total_value, 7),
+    )
 }
 
 fn apply_fifo_outgoing(
@@ -245,43 +286,52 @@ fn apply_fifo_outgoing(
     ctx: ValuationContext,
 ) -> Result<Decimal, FallbackReason> {
     // Reject negative-balance existing queues in Set A (delegate to ERPNext Oracle).
-    if state.stock_queue.iter().any(|l| l.qty < Decimal::ZERO) {
+    if state
+        .stock_queue
+        .iter()
+        .any(|l| decimal_to_clean_f64(l.qty) < 0.0)
+    {
         return Err(FallbackReason::NegativeStockOrZeroBalance);
     }
-    let available_in_queue: Decimal = state.stock_queue.iter().map(|l| l.qty).sum();
-    if round_off_if_near_zero(available_in_queue - outgoing_qty, 7) < Decimal::ZERO {
+    let (available_in_queue, _) = queue_total_stock_and_value(&state.stock_queue);
+    if round_off_if_near_zero_f64(
+        available_in_queue - decimal_to_clean_f64(outgoing_qty),
+        7,
+    ) < 0.0
+    {
         return Err(FallbackReason::NegativeStockOrZeroBalance);
     }
 
-    let prev_queue_val = queue_total_value(&state.stock_queue);
+    let (_, prev_queue_val) = queue_total_stock_and_value(&state.stock_queue);
 
     // Pop FIFO layers from index 0 identically to `FIFOValuation.remove_stock`.
-    let mut remaining = outgoing_qty;
-    let mut consumed_value = Decimal::ZERO;
-    while remaining > Decimal::ZERO {
+    let mut remaining = decimal_to_clean_f64(outgoing_qty);
+    let mut consumed_value = 0.0_f64;
+    while remaining > 0.0 {
         if state.stock_queue.is_empty() {
             return Err(FallbackReason::NegativeStockOrZeroBalance);
         }
-        let head = &mut state.stock_queue[0];
-        if remaining >= head.qty {
-            let taken = head.qty;
-            let rate = head.rate;
-            consumed_value += taken * rate;
-            remaining = round_off_if_near_zero(remaining - taken, 7);
+        let head_qty = decimal_to_clean_f64(state.stock_queue[0].qty);
+        let head_rate = decimal_to_clean_f64(state.stock_queue[0].rate);
+        if remaining >= head_qty {
+            consumed_value += head_qty * head_rate;
+            remaining = round_off_if_near_zero_f64(remaining - head_qty, 7);
             state.stock_queue.remove(0);
         } else {
-            let rate = head.rate;
-            consumed_value += remaining * rate;
-            head.qty = round_off_if_near_zero(head.qty - remaining, 7);
-            remaining = Decimal::ZERO;
+            consumed_value += remaining * head_rate;
+            state.stock_queue[0].qty = decimal_from_python_f64(round_off_if_near_zero_f64(
+                head_qty - remaining,
+                7,
+            ));
+            remaining = 0.0;
         }
     }
 
-    let new_queue_val = queue_total_value(&state.stock_queue);
+    let (_, new_queue_val) = queue_total_stock_and_value(&state.stock_queue);
     let queue_delta = new_queue_val - prev_queue_val;
 
     state.qty_after_transaction = new_qty_raw;
-    state.stock_value = round_off_if_near_zero(state.stock_value + queue_delta, 7);
+    state.stock_value = round_off_py(decimal_to_clean_f64(state.stock_value) + queue_delta);
 
     if state.stock_queue.is_empty() {
         state
@@ -289,12 +339,17 @@ fn apply_fifo_outgoing(
             .push(FifoLayer::new(Decimal::ZERO, state.valuation_rate));
     }
 
-    if !flt(state.qty_after_transaction, Some(ctx.float_precision), ctx.rounding_method).is_zero() {
-        state.valuation_rate = state.stock_value / state.qty_after_transaction;
+    if flt_f64(
+        decimal_to_clean_f64(state.qty_after_transaction),
+        Some(ctx.float_precision),
+        ctx.rounding_method,
+    ) != 0.0
+    {
+        state.valuation_rate = py_div(state.stock_value, state.qty_after_transaction);
     }
 
-    let consumed_unit_rate = consumed_value / outgoing_qty;
-    Ok(clean_zero(consumed_unit_rate))
+    let consumed_unit_rate = consumed_value / decimal_to_clean_f64(outgoing_qty);
+    Ok(clean_zero(decimal_from_python_f64(consumed_unit_rate)))
 }
 
 fn apply_fifo_incoming(
@@ -304,11 +359,15 @@ fn apply_fifo_incoming(
     new_qty_raw: Decimal,
     ctx: ValuationContext,
 ) -> Result<(), FallbackReason> {
-    if state.stock_queue.iter().any(|l| l.qty < Decimal::ZERO) {
+    if state
+        .stock_queue
+        .iter()
+        .any(|l| decimal_to_clean_f64(l.qty) < 0.0)
+    {
         return Err(FallbackReason::NegativeStockOrZeroBalance);
     }
 
-    let prev_queue_val = queue_total_value(&state.stock_queue);
+    let (_, prev_queue_val) = queue_total_stock_and_value(&state.stock_queue);
 
     // Identical to `FIFOValuation.add_stock`:
     if state.stock_queue.is_empty() {
@@ -316,31 +375,41 @@ fn apply_fifo_incoming(
             .stock_queue
             .push(FifoLayer::new(Decimal::ZERO, Decimal::ZERO));
     }
-    let last = state.stock_queue.last_mut().expect("non-empty queue");
-    if last.rate == incoming_rate {
-        last.qty += incoming_qty;
-    } else if last.qty > Decimal::ZERO {
+    let incoming_qty_f = decimal_to_clean_f64(incoming_qty);
+    let incoming_rate_f = decimal_to_clean_f64(incoming_rate);
+    let last_index = state.stock_queue.len() - 1;
+    let last_qty = decimal_to_clean_f64(state.stock_queue[last_index].qty);
+    let last_rate = decimal_to_clean_f64(state.stock_queue[last_index].rate);
+    if last_rate == incoming_rate_f {
+        state.stock_queue[last_index].qty = decimal_from_python_f64(last_qty + incoming_qty_f);
+    } else if last_qty > 0.0 {
         state
             .stock_queue
             .push(FifoLayer::new(incoming_qty, incoming_rate));
     } else {
         // Queue had `[0, old_rate]` placeholder -> replace with `[incoming_qty, incoming_rate]`.
-        let combined = last.qty + incoming_qty;
-        if combined > Decimal::ZERO {
-            *last = FifoLayer::new(combined, incoming_rate);
+        let combined = last_qty + incoming_qty_f;
+        if combined > 0.0 {
+            state.stock_queue[last_index] =
+                FifoLayer::new(decimal_from_python_f64(combined), incoming_rate);
         } else {
-            last.qty = combined;
+            state.stock_queue[last_index].qty = decimal_from_python_f64(combined);
         }
     }
 
-    let new_queue_val = queue_total_value(&state.stock_queue);
+    let (_, new_queue_val) = queue_total_stock_and_value(&state.stock_queue);
     let queue_delta = new_queue_val - prev_queue_val;
 
     state.qty_after_transaction = new_qty_raw;
-    state.stock_value = round_off_if_near_zero(state.stock_value + queue_delta, 7);
+    state.stock_value = round_off_py(decimal_to_clean_f64(state.stock_value) + queue_delta);
 
-    if !flt(state.qty_after_transaction, Some(ctx.float_precision), ctx.rounding_method).is_zero() {
-        state.valuation_rate = state.stock_value / state.qty_after_transaction;
+    if flt_f64(
+        decimal_to_clean_f64(state.qty_after_transaction),
+        Some(ctx.float_precision),
+        ctx.rounding_method,
+    ) != 0.0
+    {
+        state.valuation_rate = py_div(state.stock_value, state.qty_after_transaction);
     }
 
     Ok(())
@@ -356,13 +425,15 @@ fn apply_ma_outgoing(
         return Err(FallbackReason::NegativeStockOrZeroBalance);
     }
     let outgoing_unit_rate = state.valuation_rate;
-    state.qty_after_transaction = state.qty_after_transaction + actual_qty;
-    state.stock_value = state.qty_after_transaction * state.valuation_rate;
+    state.qty_after_transaction = py_add(state.qty_after_transaction, actual_qty);
+    state.stock_value = py_mul(state.qty_after_transaction, state.valuation_rate);
 
-    let qty_rounded = flt(new_qty_raw, Some(ctx.float_precision), ctx.rounding_method);
+    let qty_rounded = flt_py(new_qty_raw, Some(ctx.float_precision), ctx.rounding_method);
     if !qty_rounded.is_zero() {
-        state.valuation_rate =
-            flt(state.stock_value, Some(ctx.currency_precision), ctx.rounding_method) / qty_rounded;
+        state.valuation_rate = py_div(
+            flt_py(state.stock_value, Some(ctx.currency_precision), ctx.rounding_method),
+            qty_rounded,
+        );
     }
     state.stock_queue.clear();
     Ok(clean_zero(outgoing_unit_rate))
@@ -378,17 +449,21 @@ fn apply_ma_incoming(
     if state.qty_after_transaction <= Decimal::ZERO {
         state.valuation_rate = incoming_rate;
     } else {
-        let new_val = (state.qty_after_transaction * state.valuation_rate)
-            + (incoming_qty * incoming_rate);
-        state.valuation_rate = new_val / new_qty_raw;
+        let new_val = py_add(
+            py_mul(state.qty_after_transaction, state.valuation_rate),
+            py_mul(incoming_qty, incoming_rate),
+        );
+        state.valuation_rate = py_div(new_val, new_qty_raw);
     }
     state.qty_after_transaction = new_qty_raw;
-    state.stock_value = state.qty_after_transaction * state.valuation_rate;
+    state.stock_value = py_mul(state.qty_after_transaction, state.valuation_rate);
 
-    let qty_rounded = flt(new_qty_raw, Some(ctx.float_precision), ctx.rounding_method);
+    let qty_rounded = flt_py(new_qty_raw, Some(ctx.float_precision), ctx.rounding_method);
     if !qty_rounded.is_zero() {
-        state.valuation_rate =
-            flt(state.stock_value, Some(ctx.currency_precision), ctx.rounding_method) / qty_rounded;
+        state.valuation_rate = py_div(
+            flt_py(state.stock_value, Some(ctx.currency_precision), ctx.rounding_method),
+            qty_rounded,
+        );
     }
     state.stock_queue.clear();
 }
@@ -405,12 +480,12 @@ fn finalize_sle_state(
     consumed_unit_rate: Decimal,
     ctx: ValuationContext,
 ) -> Result<SleValuationOutput, FallbackReason> {
-    let qty_after = flt(
+    let qty_after = flt_py(
         state.qty_after_transaction,
         Some(ctx.float_precision),
         ctx.rounding_method,
     );
-    let mut rounded_stock_value = flt(
+    let mut rounded_stock_value = flt_py(
         state.stock_value,
         Some(ctx.currency_precision),
         ctx.rounding_method,
@@ -419,10 +494,11 @@ fn finalize_sle_state(
         rounded_stock_value = Decimal::ZERO;
     }
 
-    let stock_value_difference = clean_zero(rounded_stock_value - state.prev_stock_value);
+    let stock_value_difference = clean_zero(decimal_from_python_f64(
+        decimal_to_clean_f64(rounded_stock_value) - decimal_to_clean_f64(state.prev_stock_value),
+    ));
     state.stock_value = rounded_stock_value;
     state.prev_stock_value = rounded_stock_value;
-    state.qty_after_transaction = qty_after;
 
     let sle_incoming_rate = if actual_qty < Decimal::ZERO {
         Decimal::ZERO
@@ -500,8 +576,6 @@ mod tests {
 
     #[test]
     fn fifo_live_erpnext_rounding_parity_example() {
-        // Matches live ACC-SINV-2026-317829: 2 units @ 29.106 = 58.212 -> rounded stock_value_diff = -58.21,
-        // while consumed_unit_rate (SII.incoming_rate) = 29.106!
         let mut state = WarehouseValuationState::from_prev_sle(
             dec("984"),
             dec("29.106"),
@@ -513,8 +587,39 @@ mod tests {
         let out = process_outgoing(&mut state, dec("2"), fifo_ctx()).unwrap();
         assert_eq!(out.consumed_unit_rate, dec("29.106"));
         assert_eq!(out.stock_value, dec("28582.09")); // 28640.30 - 58.212 = 28582.088 -> 28582.09
-        assert_eq!(out.stock_value_difference, dec("-58.21")); // 28582.09 - 28640.30 = -58.21 exact!
+        assert_eq!(
+            decimal_to_clean_f64(out.stock_value_difference).to_bits(),
+            (28582.09_f64 - 28640.30_f64).to_bits()
+        );
         assert_eq!(out.stock_queue_json, "[[982.0, 29.106]]");
+    }
+
+    #[test]
+    fn fifo_issue_503_nine_place_tie_matches_erpnext_python_float() {
+        let mut state = WarehouseValuationState::from_prev_sle(
+            dec("500"),
+            dec("15.9280046"),
+            dec("7964.0023"),
+            Some("[[14.0, 15.4565], [7.0, 15.735414], [479.0, 15.9446]]"),
+        )
+        .unwrap();
+
+        let out1 = process_outgoing(&mut state, dec("14"), fifo_ctx()).unwrap();
+        assert_eq!(out1.stock_value, dec("7747.61"));
+        let out2 = process_outgoing(&mut state, dec("3"), fifo_ctx()).unwrap();
+        assert_eq!(out2.stock_value, dec("7700.40"));
+        let out3 = process_outgoing(&mut state, dec("3"), fifo_ctx()).unwrap();
+
+        let python_float_rate = (7700.40_f64 - 3.0_f64 * 15.735414_f64) / 480.0_f64;
+        assert_eq!(
+            decimal_to_clean_f64(out3.valuation_rate).to_bits(),
+            python_float_rate.to_bits()
+        );
+        assert_eq!(out3.stock_value, dec("7653.19"));
+        assert_eq!(
+            flt_python_decimal(out3.valuation_rate, Some(9), RoundingMethod::BankersLegacy),
+            dec("15.944153662")
+        );
     }
 
     #[test]

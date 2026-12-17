@@ -6,9 +6,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[path = "../frappe_core/slow_desk_test_support.rs"]
-mod slow_desk;
-use slow_desk::SlowDesk;
+use crate::frappe_core::slow_desk_test_support::SlowDesk;
 
 const LOAD_STEPS: usize = 4;
 const REPORT_LATENCY: Duration = Duration::from_millis(1500);

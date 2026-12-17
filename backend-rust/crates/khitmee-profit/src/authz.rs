@@ -11,6 +11,7 @@ use sqlx::{MySql, Pool, Row};
 use crate::sql_batch::{row_i64, row_rs_tag, sql_in_str_list, sql_quote};
 
 pub const PROFIT_REPORT_NAME: &str = "Fast Gross Profit";
+pub const STOCK_GROSS_PROFIT_REPORT_NAME: &str = "Gross Profit";
 
 /// Link filter fields checked for `read` DocPerm matching `eligibility.py::LINK_FILTER_DOCTYPES`.
 pub const LINK_FILTER_DOCTYPES: [(&str, &str); 10] = [
@@ -93,6 +94,29 @@ pub async fn authorize_profit_request(
     link_filters: &[(&str, String)],
     require_export: bool,
 ) -> Result<ProfitAuthOutcome, EngineError> {
+    authorize_profit_request_for_report(
+        pool,
+        auth,
+        PROFIT_REPORT_NAME,
+        company,
+        from_date,
+        to_date,
+        link_filters,
+        require_export,
+    )
+    .await
+}
+
+pub async fn authorize_profit_request_for_report(
+    pool: &Pool<MySql>,
+    auth: &AuthContext,
+    report_name: &str,
+    company: &str,
+    from_date: &str,
+    to_date: &str,
+    link_filters: &[(&str, String)],
+    require_export: bool,
+) -> Result<ProfitAuthOutcome, EngineError> {
     if auth.is_guest() || !auth.enabled {
         return Err(EngineError::Permission("Not permitted".to_string()));
     }
@@ -128,7 +152,7 @@ pub async fn authorize_profit_request(
     }
 
     let dt_in = sql_in_str_list(&all_doctypes);
-    let report_q = sql_quote(PROFIT_REPORT_NAME);
+    let report_q = sql_quote(report_name);
     let user_q = sql_quote(&auth.user);
     let batch_sql = format!(
         "SELECT 1 AS `_rs`, `role` FROM `{}` WHERE `parent` = {report_q} AND `parenttype` = 'Report'; \
@@ -234,7 +258,7 @@ pub async fn authorize_profit_request(
     let report_perm = grants_for("Report");
     if !report_perm.read {
         return Err(EngineError::Permission(
-            "Not permitted to read Fast Gross Profit".to_string(),
+            format!("Not permitted to read {report_name}"),
         ));
     }
     if report_perm.if_owner {
@@ -248,7 +272,7 @@ pub async fn authorize_profit_request(
         && !allowed_report_roles.iter().any(|r| auth.roles.contains(r))
     {
         return Err(EngineError::Permission(
-            "Not permitted to run Fast Gross Profit".to_string(),
+            format!("Not permitted to run {report_name}"),
         ));
     }
 
@@ -288,7 +312,11 @@ pub async fn authorize_profit_request(
     }
 
     // 5. Fail closed if `if_owner` applies or any custom hooks / docshares exist.
-    if perms.if_owner || auth.is_restricted || !auth.docshares.is_empty() || has_docshare {
+    if perms.if_owner
+        || auth.is_restricted
+        || has_docshare_on(auth, &checked_doctypes)
+        || has_docshare
+    {
         return Ok(ProfitAuthOutcome::Fallback(
             FallbackReason::RestrictedUserPermissions,
         ));
@@ -307,6 +335,12 @@ pub async fn authorize_profit_request(
     Ok(ProfitAuthOutcome::Fallback(
         FallbackReason::RestrictedUserPermissions,
     ))
+}
+
+fn has_docshare_on(auth: &AuthContext, doctypes: &BTreeSet<&str>) -> bool {
+    auth.docshares
+        .iter()
+        .any(|share| doctypes.contains(share.share_doctype.as_str()))
 }
 
 /// True ONLY when `auth.user_permissions` contains nothing except a single non-descendant
@@ -402,6 +436,40 @@ pub async fn compute_unrestricted_permission_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn share(doctype: &str) -> khitmee_proto::DocShareGrant {
+        khitmee_proto::DocShareGrant {
+            share_doctype: doctype.to_string(),
+            share_name: "x".to_string(),
+            everyone: false,
+            read: true,
+            write: false,
+            submit: false,
+            share: false,
+        }
+    }
+
+    #[test]
+    fn frappe_user_self_share_does_not_force_profit_fallback() {
+        let mut auth = AuthContext {
+            user: "manager0@example.com".to_string(),
+            site: "bench-loadtest.localhost".to_string(),
+            sid: "sid".to_string(),
+            csrf_token: None,
+            enabled: true,
+            roles: BTreeSet::from(["Accounts Manager".to_string()]),
+            user_permissions: Default::default(),
+            docshares: vec![share("User")],
+            is_restricted: false,
+            item_permission_version: String::new(),
+        };
+        let checked = BTreeSet::from(["Sales Invoice", "Customer"]);
+        assert!(!has_docshare_on(&auth, &checked));
+        auth.docshares.push(share("Customer"));
+        assert!(has_docshare_on(&auth, &checked));
+        auth.docshares = vec![share("Sales Invoice")];
+        assert!(has_docshare_on(&auth, &checked));
+    }
 
     #[test]
     fn frappe_decides_system_manager_exports_without_a_docperm_grant() {

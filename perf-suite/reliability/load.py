@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from bench import (
     LANE,
+    PERF_EDGE_PORT,
     PROJECTS,
     REPORT,
     SALE,
@@ -46,7 +47,7 @@ def sample():
     stats = {"memory": int((CGROUP / "memory.current").read_text())}
     try:
         with urllib.request.urlopen(
-            "http://127.0.0.1:18088/metrics", timeout=1
+            f"http://127.0.0.1:{PERF_EDGE_PORT}/metrics", timeout=1
         ) as response:
             metrics = json.load(response)
             stats["in_flight"] = metrics["in_flight"]
@@ -327,12 +328,25 @@ def run(args, after_wave=None):
             ),
         },
     )
+    successful_reports = (
+        [e for e in manager.log.events if e.get("status") == 200]
+        if observer
+        else []
+    )
+    gross_profit_reports = [
+        e for e in successful_reports if e.get("step") == "Gross Profit"
+    ]
+    gross_profit_native = bool(gross_profit_reports) and all(
+        e.get("handler") == "rust" and not e.get("fallback")
+        for e in gross_profit_reports
+    )
     report_failure = bool(
         observer
         and (
             any("failure" in e for e in manager.log.events)
             or not {"Stock Balance", "Gross Profit"}
-            <= {e["step"] for e in manager.log.events if e.get("status") == 200}
+            <= {e["step"] for e in successful_reports}
+            or not gross_profit_native
         )
     )
     if not LANE:

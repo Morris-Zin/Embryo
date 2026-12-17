@@ -2177,7 +2177,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 					}
 				)
 
-		# 3. FAST GROSS PROFIT DIFFERENTIAL (Warehouse, Monthly, Invoice detail; ret0 + ret1)
+		# 3. GROSS PROFIT DIFFERENTIAL (Warehouse, Monthly, Invoice detail; ret0 + ret1)
 		if "gp" in sections:
 			gp_from = perf_parity.DATE_30D_FROM if args.gp_window == "30d" else perf_parity.DATE_1D_FROM
 			gp_prefix = "30d" if args.gp_window == "30d" else "1d"
@@ -2322,10 +2322,15 @@ def run_inside_container(args: argparse.Namespace) -> int:
 				oracle_filters = {k: v for k, v in filters.items() if k != "invoice_page"} if is_paginated else filters
 				# Compare Oracle values in the same Frappe JSON wire form as the HTTP report response.
 				upstream_cols, upstream_data, oracle_cache_hit = oracle_report_wire("Gross Profit", oracle_filters)
+				candidate_report_name = (
+					"Gross Profit"
+					if filters.get("group_by") in {"Warehouse", "Invoice"} and "invoice_page" not in filters
+					else "Fast Gross Profit"
+				)
 				rust_http = report_client().post_json(
 					"/api/method/frappe.desk.query_report.run",
 					{
-						"report_name": "Fast Gross Profit",
+						"report_name": candidate_report_name,
 						"filters": filters,
 						"ignore_prepared_report": 1,
 						"are_default_filters": False,

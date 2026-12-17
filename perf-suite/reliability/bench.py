@@ -16,7 +16,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "tools"))
 import rust_oracle_diff as oracle
 
-PROJECTS = {"stock": ("reliability-oracle", 18087), "edge": ("khitmee-perf", 18086)}
+PERF_HTTP_PORT = int(os.environ.get("PERF_HTTP_PORT", "18086"))
+PERF_EDGE_PORT = int(os.environ.get("PERF_EDGE_PORT", "18088"))
+PROJECTS = {
+    "stock": ("reliability-oracle", 18087),
+    "edge": ("khitmee-perf", PERF_HTTP_PORT),
+}
 LANES = range(1, 16)
 LANE = int(os.environ.get("RELIABILITY_LANE", "0"))
 if LANE:
@@ -30,6 +35,7 @@ KEY = Path.home() / ".local/state/embryo-reliability/key"
 SALE = "khitmee_ops.api.vouchers.submit_sale"
 TRANSFER = "khitmee_ops.api.vouchers.submit_transfer"
 SEARCH = "khitmee_ops.api.search.search_items"
+SALE_STATUS = "khitmee_ops.api.vouchers.get_sale_status"
 REPORT = "frappe.desk.query_report.run"
 
 
@@ -119,13 +125,14 @@ class Employee:
     def __init__(self, arm, name, log):
         check(arm)
         self.arm, self.name, self.log = arm, name, log
+        self.last_event = None
         self.client = oracle.FrappeHttpClient(
             f"http://127.0.0.1:{PROJECTS[arm][1]}", SITE, timeout=120
         )
         user = name + "@example.com"
         self.client.login(user, password(KEY.read_bytes(), user))
 
-    def call(self, step, method, params, *, expected=(200,), form=False):
+    def call(self, step, method, params, *, expected=(200,), form=False, http_method="POST"):
         start = time.time_ns()
         event = {
             "arm": self.arm,
@@ -134,12 +141,15 @@ class Employee:
             "method": method,
             "start": start,
         }
-        if method in (SALE, TRANSFER, SEARCH, REPORT):
+        if method in (SALE, TRANSFER, SEARCH, SALE_STATUS, REPORT):
             event["request"] = params
         try:
-            kwargs = {"form_body" if form else "json_body": params}
+            if http_method == "GET":
+                kwargs = {"query": params}
+            else:
+                kwargs = {"form_body" if form else "json_body": params}
             status, headers, raw, _ = self.client.request(
-                "POST", "/api/method/" + method, **kwargs
+                http_method, "/api/method/" + method, **kwargs
             )
         except (OSError, http.client.HTTPException) as error:
             status, headers, raw = 0, {}, b""
@@ -158,6 +168,8 @@ class Employee:
                 body.get("exc_type") or str(body.get("exception", ""))[:200]
             )
             event["detail"] = str(body.get("_server_messages", ""))[:350]
+        if status == 429 and headers.get("retry-after"):
+            event["retry_after"] = headers["retry-after"]
         event.update(
             status=status,
             handler=handler,
@@ -166,6 +178,7 @@ class Employee:
             ms=round((end - start) / 1e6, 3),
             expected=status in expected,
         )
+        self.last_event = event
         self.log.write(event)
         if status not in expected:
             raise RuntimeError(event)

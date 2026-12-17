@@ -1,5 +1,4 @@
 //! Windows fallback for sites that can render a print format as HTML but cannot export it as PDF.
-#![cfg_attr(not(windows), allow(dead_code))]
 
 #[cfg(windows)]
 pub(super) fn to_pdf(
@@ -61,11 +60,13 @@ pub(super) fn to_pdf(
     }
 }
 
+#[cfg(any(windows, test))]
 const PAPER_SIZES: &[&str] = &["A3", "A4", "A5", "Letter", "Legal", "Tabloid"];
 
 /// The `size` declaration for the wrapper's `@page` rule. An explicit choice wins. With both
 /// left at "Default", the print format's own `@page size` is kept, else the site's Print
 /// Settings page size applies (Edge would otherwise use its locale default).
+#[cfg(any(windows, test))]
 fn page_size_rule(paper_size: &str, orientation: &str, default_paper: &str, format_style: &str) -> String {
     let explicit_paper = PAPER_SIZES.contains(&paper_size);
     let layout = match orientation {
@@ -86,6 +87,7 @@ fn page_size_rule(paper_size: &str, orientation: &str, default_paper: &str, form
     format!("size: {paper}{layout}; ")
 }
 
+#[cfg(any(windows, test))]
 fn style_sets_page_size(style: &str) -> bool {
     let lower = style.to_ascii_lowercase();
     lower.match_indices("@page").any(|(at, _)| {
@@ -93,6 +95,7 @@ fn style_sets_page_size(style: &str) -> bool {
     })
 }
 
+#[cfg(any(windows, test))]
 fn escape_style_end_tags(css: &str) -> String {
     let style_end_re = regex::Regex::new(r"(?i)</style").expect("static style end pattern");
     style_end_re
@@ -100,6 +103,7 @@ fn escape_style_end_tags(css: &str) -> String {
         .into_owned()
 }
 
+#[cfg(any(windows, test))]
 fn html_attribute(tag: &str, attribute: &str) -> Option<String> {
     let attribute_re = regex::Regex::new(&format!(
         r#"(?is)(?:^|\s){}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#,
@@ -111,6 +115,7 @@ fn html_attribute(tag: &str, attribute: &str) -> Option<String> {
     Some(value.replace("&amp;", "&"))
 }
 
+#[cfg(any(windows, test))]
 fn escape_html_attribute(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
@@ -126,18 +131,21 @@ fn escape_html_attribute(value: &str) -> String {
     escaped
 }
 
+#[cfg(any(windows, test))]
 fn active_media_condition(media: Option<String>) -> Option<String> {
     let media = media?;
     let media = media.trim();
     (!media.is_empty() && !media.eq_ignore_ascii_case("all")).then(|| media.to_owned())
 }
 
+#[cfg(any(windows, test))]
 fn media_is_safe_for_css_wrapper(media: &str) -> bool {
     !media
         .chars()
         .any(|character| character.is_control() || matches!(character, '{' | '}' | ';' | '"' | '\'' | '\\'))
 }
 
+#[cfg(any(windows, test))]
 fn condition_stylesheet_for_media(css: &str, media: Option<&str>) -> String {
     let Some(media) = media else {
         return css.to_owned();
@@ -151,20 +159,24 @@ fn condition_stylesheet_for_media(css: &str, media: Option<&str>) -> String {
     }
 }
 
+#[cfg(any(windows, test))]
 fn css_whitespace(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
+#[cfg(any(windows, test))]
 fn css_identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte >= 0x80 || matches!(byte, b'_' | b'-')
 }
 
+#[cfg(any(windows, test))]
 fn starts_with_ascii_case(bytes: &[u8], start: usize, needle: &str) -> bool {
     bytes
         .get(start..start.saturating_add(needle.len()))
         .is_some_and(|slice| slice.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
+#[cfg(any(windows, test))]
 fn skip_css_comment(bytes: &[u8], start: usize) -> usize {
     let mut cursor = start + 2;
     while cursor + 1 < bytes.len() {
@@ -176,6 +188,7 @@ fn skip_css_comment(bytes: &[u8], start: usize) -> usize {
     bytes.len()
 }
 
+#[cfg(any(windows, test))]
 fn skip_css_string_bytes(bytes: &[u8], start: usize) -> usize {
     let quote = bytes[start];
     let mut cursor = start + 1;
@@ -191,6 +204,7 @@ fn skip_css_string_bytes(bytes: &[u8], start: usize) -> usize {
     bytes.len()
 }
 
+#[cfg(any(windows, test))]
 fn skip_css_whitespace_and_comments(bytes: &[u8], mut cursor: usize) -> usize {
     loop {
         while cursor < bytes.len() && css_whitespace(bytes[cursor]) {
@@ -204,6 +218,7 @@ fn skip_css_whitespace_and_comments(bytes: &[u8], mut cursor: usize) -> usize {
     }
 }
 
+#[cfg(any(windows, test))]
 fn parse_css_quoted_string(css: &str, start: usize) -> Option<(usize, usize, usize, bool)> {
     let bytes = css.as_bytes();
     let quote = *bytes.get(start)?;
@@ -225,6 +240,7 @@ fn parse_css_quoted_string(css: &str, start: usize) -> Option<(usize, usize, usi
     None
 }
 
+#[cfg(any(windows, test))]
 fn find_css_url_function_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
     let mut nested = 0usize;
     while cursor < bytes.len() {
@@ -253,6 +269,7 @@ fn find_css_url_function_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
     None
 }
 
+#[cfg(any(windows, test))]
 struct CssUrlReference {
     end: usize,
     value_start: usize,
@@ -261,6 +278,7 @@ struct CssUrlReference {
     quoted: bool,
 }
 
+#[cfg(any(windows, test))]
 fn parse_css_url_reference(css: &str, start: usize) -> Option<CssUrlReference> {
     let bytes = css.as_bytes();
     if !starts_with_ascii_case(bytes, start, "url") || bytes.get(start + 3) != Some(&b'(') {
@@ -314,6 +332,7 @@ fn parse_css_url_reference(css: &str, start: usize) -> Option<CssUrlReference> {
     }
 }
 
+#[cfg(any(windows, test))]
 fn reference_has_url_scheme(reference: &str) -> bool {
     let bytes = reference.as_bytes();
     let Some(colon) = bytes.iter().position(|byte| *byte == b':') else {
@@ -326,6 +345,7 @@ fn reference_has_url_scheme(reference: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
 }
 
+#[cfg(any(windows, test))]
 fn escape_css_quoted_string(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
@@ -343,6 +363,7 @@ fn escape_css_quoted_string(value: &str) -> String {
     escaped
 }
 
+#[cfg(any(windows, test))]
 fn rewritten_css_reference(reference: &str, base: &reqwest::Url) -> Option<Option<String>> {
     if reference.contains('\\') {
         return None;
@@ -363,6 +384,7 @@ fn rewritten_css_reference(reference: &str, base: &reqwest::Url) -> Option<Optio
 /// Resolve relative resource references before a stylesheet loses its URL by being inlined.
 /// CSS strings and comments are skipped; malformed or escaped references make the caller keep the
 /// original link instead of guessing at browser escape decoding.
+#[cfg(any(windows, test))]
 fn rewrite_css_resource_urls(css: &str, base_url: &str) -> Option<String> {
     let base = reqwest::Url::parse(base_url).ok()?;
     let bytes = css.as_bytes();
@@ -435,6 +457,7 @@ fn rewrite_css_resource_urls(css: &str, base_url: &str) -> Option<String> {
 }
 
 /// The exact HTML document written for the isolated Edge print preview.
+#[cfg(any(windows, test))]
 fn preview_page_html(
     preview: &khitmee_erp::views::PrintHtmlAndStyle,
     origin: &str,
@@ -458,6 +481,7 @@ html,body {{ margin: 0; background: white; }}
 /// Desk's print-format HTML links the public print bundle for its row/column layout and
 /// theme variables. Edge loads this file from an isolated profile, so embed those same-origin
 /// stylesheets with the authenticated client instead of depending on a second network render.
+#[cfg(any(windows, test))]
 fn inline_public_stylesheets(html: &str, origin: &str, fetch: &impl Fn(&str) -> Option<Vec<u8>>) -> String {
     const MAX_STYLESHEETS: usize = 12;
     const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -513,6 +537,7 @@ fn inline_public_stylesheets(html: &str, origin: &str, fetch: &impl Fn(&str) -> 
 /// The isolated Edge profile has no ERPNext session, so `/private/files/` resources (for
 /// example a letterhead image) are fetched with the signed-in client and embedded as data
 /// URIs. Public resources still load from the ERP origin allowed by the CSP.
+#[cfg(any(windows, test))]
 fn inline_private_resources(text: &str, origin: &str, fetch: &impl Fn(&str) -> Option<Vec<u8>>) -> String {
     const MAX_RESOURCES: usize = 20;
     const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -539,6 +564,7 @@ fn inline_private_resources(text: &str, origin: &str, fetch: &impl Fn(&str) -> O
         .into_owned()
 }
 
+#[cfg(any(windows, test))]
 fn mime_for(path: &str) -> &'static str {
     let lower = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
     match lower.rsplit('.').next().unwrap_or_default() {
@@ -554,6 +580,7 @@ fn mime_for(path: &str) -> &'static str {
     }
 }
 
+#[cfg(any(windows, test))]
 fn base64_encode(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);

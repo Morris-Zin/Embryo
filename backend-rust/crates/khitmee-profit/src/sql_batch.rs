@@ -9,6 +9,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use sqlx::mysql::MySqlRow;
 use sqlx::{Executor, MySql, MySqlConnection, Pool, Row};
 
@@ -197,20 +199,29 @@ pub fn row_naive_time(row: &MySqlRow, col: &str) -> NaiveTime {
 
 /// Read an unsigned 64-bit integer defensively across binary/text MySQL wire types (`u64`, `i64`).
 #[inline]
+fn decimal_u64(value: Decimal) -> u64 {
+    value.to_u64().unwrap_or(0)
+}
+
 pub fn row_u64(row: &MySqlRow, col: &str) -> u64 {
     row.try_get::<u64, _>(col)
         .or_else(|_| row.try_get::<i64, _>(col).map(|v| v.max(0) as u64))
+        .or_else(|_| row.try_get::<Decimal, _>(col).map(decimal_u64))
         .or_else(|_| row.try_get::<Option<u64>, _>(col).map(|v| v.unwrap_or(0)))
         .or_else(|_| {
             row.try_get::<Option<i64>, _>(col)
                 .map(|v| v.unwrap_or(0).max(0) as u64)
+        })
+        .or_else(|_| {
+            row.try_get::<Option<Decimal>, _>(col)
+                .map(|v| v.map(decimal_u64).unwrap_or(0))
         })
         .unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{sql_in_list, sql_quote};
+    use super::{Decimal, sql_in_list, sql_quote};
 
     fn legacy_sql_quote(value: &str) -> String {
         let mut out = String::with_capacity(value.len() + 2);
@@ -228,6 +239,12 @@ mod tests {
         }
         out.push('\'');
         out
+    }
+
+    #[test]
+    fn decimal_u64_accepts_integral_unsigned_32_bit_digest_values() {
+        assert_eq!(super::decimal_u64(Decimal::new(2103364196, 0)), 2103364196);
+        assert_eq!(super::decimal_u64(Decimal::new(-1, 0)), 0);
     }
 
     #[test]

@@ -70,6 +70,7 @@ PYTHON_TEST_SERIAL_SUITES = (
 	"perf-suite/seeder",
 	"perf-suite/k6",
 	"perf-suite/offload",
+	"perf-suite/reliability",
 )
 TOOLS_TEST_PARALLEL_WORKERS = 12
 TOOLS_VERIFY_TEST_TIMEOUT = 60
@@ -1280,6 +1281,60 @@ def scan_desktop_starter_row_boundary(root):
 	return violations
 
 
+DESKTOP_LINT_BLANKET_RE = re.compile(
+	r"\b(?:allow|expect)\s*\([^)]*\b(?:unused_imports|dead_code)\b"
+)
+DESKTOP_LINT_ATTRIBUTE_START_RE = re.compile(r"#\s*!?\s*\[")
+
+
+def _rust_attribute_code_lines(text):
+	text = re.sub(r"/\*.*?\*/", lambda match: "\n" * match.group(0).count("\n"), text, flags=re.DOTALL)
+	lines = []
+	for line in text.splitlines():
+		line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+		line = re.sub(r"'(?:\\.|[^'\\])'", "''", line)
+		lines.append(line.split("//", 1)[0])
+	return lines
+
+
+def scan_desktop_lint_blanket_source(text, display_path):
+	lines = _rust_attribute_code_lines(text)
+	violations = []
+	for index, line in enumerate(lines):
+		if not DESKTOP_LINT_ATTRIBUTE_START_RE.search(line):
+			continue
+		attribute = line
+		depth = line.count("[") - line.count("]")
+		end = index
+		while depth > 0 and end + 1 < len(lines) and end - index < 12:
+			end += 1
+			attribute += "\n" + lines[end]
+			depth += lines[end].count("[") - lines[end].count("]")
+		if DESKTOP_LINT_BLANKET_RE.search(attribute):
+			violations.append(GuardrailViolation(
+				display_path,
+				index + 1,
+				"desktop-lint-blanket",
+				"delete the unused import or dead item, or gate test-only items with "
+				"#[cfg(test)], instead of suppressing the lint",
+			))
+	return violations
+
+
+def scan_desktop_lint_blankets(root):
+	base = root / "desktop-frontend/crates"
+	if not base.exists():
+		return []
+	violations = []
+	for path in sorted(base.rglob("*.rs")):
+		rel = _rel_to_root(path, root)
+		violations.extend(scan_desktop_lint_blanket_source(
+			path.read_text(encoding="utf-8"),
+			rel,
+		))
+	return violations
+
+
 def run_guardrails(root):
 	violations = []
 	for path, line in scan_new_implementation_comments(root, _merge_base(root)):
@@ -1293,6 +1348,7 @@ def run_guardrails(root):
 	violations.extend(scan_oracle_registry(root))
 	violations.extend(scan_verify_kernel_import_boundaries(root))
 	violations.extend(scan_desktop_starter_row_boundary(root))
+	violations.extend(scan_desktop_lint_blankets(root))
 	violations.extend(scan_rust_lf_line_endings(root))
 	if violations:
 		formatted = [violation.format() for violation in violations]

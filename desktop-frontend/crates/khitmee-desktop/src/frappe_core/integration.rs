@@ -1,5 +1,4 @@
 // Khitmee Desktop native Frappe rendering engine.
-#![allow(dead_code)]
 
 mod attachments;
 mod desk_print;
@@ -56,7 +55,7 @@ mod procurement_tests;
 
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form,
-    show_form_pick_document_empty_state, slint_model, PilotState,
+    slint_model, PilotState,
 };
 use crate::frappe_report::export::ExportFormat;
 use crate::frappe_report::ReportController;

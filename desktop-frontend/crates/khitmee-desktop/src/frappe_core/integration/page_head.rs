@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use slint::Model;
 use std::collections::HashMap;
 
-const DELIVERY_NOTE_RESERVATION_ARGS: &str = r#"{"for_reserved_stock":1}"#;
 pub(super) const MAPPED_DOC: &str = "frappe.model.mapper.make_mapped_doc";
 const REQUEST_STOCK_ENTRY: &str = "erpnext.stock.doctype.material_request.material_request.make_stock_entry";
 const REQUEST_TRANSIT: &str = "erpnext.stock.doctype.material_request.material_request.make_in_transit_stock_entry";
