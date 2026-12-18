@@ -34,6 +34,7 @@ pub enum FallbackReason {
     BlockingRepostActive,
     PrecisionEnvelopeExceeded,
     ExportBudgetOrRestrictedScope,
+    StockCoordinationBusy,
     UnknownEdgeCase(String),
 }
 
@@ -67,6 +68,7 @@ impl FallbackReason {
             Self::BlockingRepostActive => "blocking_repost_active",
             Self::PrecisionEnvelopeExceeded => "precision_envelope_exceeded",
             Self::ExportBudgetOrRestrictedScope => "export_budget_or_restricted_scope",
+            Self::StockCoordinationBusy => "stock_coordination_busy",
             Self::UnknownEdgeCase(_) => "unknown_edge_case",
         }
     }

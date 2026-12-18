@@ -1,0 +1,131 @@
+{
+  "created_at": "2026-12-18T13:39:01.414622Z",
+  "environment": "isolated reliability lanes; unmodified stock oracle remained unchanged",
+  "overlap_probe": {
+    "before": {
+      "lane": 3,
+      "errors_by_arm": {
+        "stock": 9,
+        "edge": 49
+      },
+      "candidate_python_receipt": {
+        "count": 24,
+        "statuses": {
+          "200": 24
+        },
+        "p50_ms": 127.333,
+        "p95_ms": 173.357,
+        "max_ms": 236.694
+      },
+      "candidate_native_transfer": {
+        "count": 24,
+        "statuses": {
+          "200": 24
+        },
+        "p50_ms": 3.989,
+        "p95_ms": 11.579,
+        "max_ms": 41.759
+      }
+    },
+    "after": {
+      "lane": 7,
+      "errors_by_arm": {
+        "stock": 14,
+        "edge": 0
+      },
+      "candidate_python_receipt": {
+        "count": 24,
+        "statuses": {
+          "200": 24
+        },
+        "p50_ms": 104.389,
+        "p95_ms": 120.167,
+        "max_ms": 1163.093
+      },
+      "candidate_native_transfer": {
+        "count": 24,
+        "statuses": {
+          "200": 24
+        },
+        "p50_ms": 51.484,
+        "p95_ms": 97.263,
+        "max_ms": 102.824
+      }
+    }
+  },
+  "generic_read_probe": {
+    "before": {
+      "count": 30,
+      "statuses": {
+        "429": 27,
+        "200": 3
+      },
+      "p50_ms": 1.398,
+      "p95_ms": 77.822,
+      "max_ms": 81.39,
+      "lane": 3,
+      "concurrent_requests": 30,
+      "concurrent_workers": 12,
+      "successful_p95_ms": 78.073
+    },
+    "after_warm": {
+      "count": 30,
+      "statuses": {
+        "200": 30
+      },
+      "p50_ms": 18.803,
+      "p95_ms": 29.359,
+      "max_ms": 41.377,
+      "lane": 7,
+      "concurrent_requests": 30,
+      "concurrent_workers": 12,
+      "successful_p95_ms": 29.359
+    }
+  },
+  "paired_sale_probe": {
+    "lane": 9,
+    "planned_sales": 30,
+    "acknowledgments": {
+      "stock": 30,
+      "edge": 30
+    },
+    "language_counts": {
+      "stock": {
+        "en": 30
+      },
+      "edge": {
+        "en": 30
+      }
+    },
+    "http_statuses": {
+      "edge:khitmee_ops.api.vouchers.get_sale_status": 9,
+      "stock:frappe.client.get": 9
+    },
+    "http_429_count": 0,
+    "candidate_submit_sale": {
+      "count": 37,
+      "statuses": {
+        "200": 37
+      },
+      "p50_ms": 19.162,
+      "p95_ms": 62.436,
+      "max_ms": 82.95
+    },
+    "target_result": "all 30 newest invoices in each arm had language=en; zero HTTP 429 events"
+  },
+  "perf_parity": {
+    "command": "python tools/perf_parity.py --require-db --gp-1y none",
+    "executed_cases": 40,
+    "failed_cases": 0,
+    "skipped_cases": 0,
+    "mismatches": 0,
+    "persisted_writes": 0,
+    "sections": [
+      "gp",
+      "sb",
+      "search",
+      "voucher"
+    ],
+    "total_seconds": 121.905
+  }
+}

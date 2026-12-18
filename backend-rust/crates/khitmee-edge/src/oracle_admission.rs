@@ -169,19 +169,19 @@ impl StockCoordination {
             return Some(turn);
         }
         let Ok(_slot) = self.native_waiters.try_acquire() else {
-            tracing::debug!("stock coordination queue full, using database locks");
+            tracing::debug!("stock coordination queue full; native write will use oracle fallback");
             return None;
         };
         tokio::time::timeout(self.max_wait, self.turn.read())
             .await
-            .inspect_err(|_| tracing::debug!("native stock wait expired, using database locks"))
+            .inspect_err(|_| tracing::debug!("native stock wait expired; native write will use oracle fallback"))
             .ok()
     }
 
     async fn python_turn(&self) -> Option<OwnedRwLockWriteGuard<()>> {
         tokio::time::timeout(self.max_wait, self.turn.clone().write_owned())
             .await
-            .inspect_err(|_| tracing::debug!("Python stock wait expired, using database locks"))
+            .inspect_err(|_| tracing::debug!("Python stock wait expired; rejecting stock write"))
             .ok()
     }
 }
@@ -245,7 +245,10 @@ impl OracleAdmission {
         let permit = lane.acquire().await?;
         let turn = match (&self.stock_coordination, class) {
             (Some(order), OracleAdmissionClass::PythonStockWrite) if authenticated.await => {
-                order.python_turn().await
+                let Some(turn) = order.python_turn().await else {
+                    return Err(AdmissionRejection::QueueTimeout);
+                };
+                Some(turn)
             }
             _ => None,
         };
@@ -278,10 +281,11 @@ const STOCK_WRITE_DOCTYPES: &[&str] = &[
     "Stock Reconciliation",
 ];
 
-fn stock_submit_doc_type(value: &serde_json::Value) -> Option<bool> {
+fn stock_submit_or_cancel_doc_type(value: &serde_json::Value) -> Option<bool> {
     let action = value.get("action").and_then(|v| v.as_str());
     if let Some(action) = action
         && !action.eq_ignore_ascii_case("submit")
+        && !action.eq_ignore_ascii_case("cancel")
     {
         return Some(false);
     }
@@ -295,12 +299,103 @@ fn stock_submit_doc_type(value: &serde_json::Value) -> Option<bool> {
     Some(STOCK_WRITE_DOCTYPES.contains(&doctype))
 }
 
-fn savedocs_stock_write_submit(body: &[u8]) -> bool {
+fn document_value(value: &serde_json::Value) -> Option<serde_json::Value> {
+    let doc = value.get("doc")?;
+    if let Some(text) = doc.as_str() {
+        serde_json::from_str::<serde_json::Value>(text).ok()
+    } else {
+        Some(doc.clone())
+    }
+}
+
+fn stock_write_doctype(doc: &serde_json::Value) -> bool {
+    doc.get("doctype")
+        .and_then(|value| value.as_str())
+        .is_some_and(|doctype| STOCK_WRITE_DOCTYPES.contains(&doctype))
+}
+
+fn submitted_document(doc: &serde_json::Value) -> bool {
+    match doc.get("docstatus") {
+        Some(serde_json::Value::Number(number)) => number.as_i64() == Some(1),
+        Some(serde_json::Value::String(text)) => text.trim() == "1",
+        _ => false,
+    }
+}
+
+fn form_request(body: &[u8]) -> Option<(serde_json::Value, Option<serde_json::Value>)> {
+    let fields = serde_urlencoded::from_bytes::<BTreeMap<String, String>>(body).ok()?;
+    let doc = fields
+        .get("doc")
+        .and_then(|doc| serde_json::from_str::<serde_json::Value>(doc).ok());
+    let value = serde_json::Value::Object(
+        fields
+            .into_iter()
+            .map(|(key, value)| (key, serde_json::Value::String(value)))
+            .collect(),
+    );
+    Some((value, doc))
+}
+
+fn request_documents(body: &[u8]) -> Option<(serde_json::Value, Option<serde_json::Value>)> {
+    if body.is_empty() {
+        return None;
+    }
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) {
+        let doc = document_value(&value);
+        return Some((value, doc));
+    }
+    form_request(body)
+}
+
+fn client_insert_stock_write(body: &[u8]) -> bool {
+    let Some((_, Some(doc))) = request_documents(body) else {
+        return false;
+    };
+    stock_write_doctype(&doc) && submitted_document(&doc)
+}
+
+fn client_insert_many_stock_write(body: &[u8]) -> bool {
+    let Some((value, _)) = request_documents(body) else {
+        return false;
+    };
+    if let Some(text) = value.get("docs").and_then(|docs| docs.as_str()) {
+        let Ok(docs) = serde_json::from_str::<serde_json::Value>(text) else {
+            return false;
+        };
+        return docs.as_array().is_some_and(|docs| {
+            docs.iter()
+                .any(|doc| stock_write_doctype(doc) && submitted_document(doc))
+        });
+    }
+    value
+        .get("docs")
+        .and_then(|docs| docs.as_array())
+        .is_some_and(|docs| {
+            docs.iter()
+                .any(|doc| stock_write_doctype(doc) && submitted_document(doc))
+        })
+}
+
+fn client_submit_stock_write(body: &[u8]) -> bool {
+    let Some((_, Some(doc))) = request_documents(body) else {
+        return false;
+    };
+    stock_write_doctype(&doc)
+}
+
+fn client_cancel_stock_write(body: &[u8]) -> bool {
+    let Some((value, doc)) = request_documents(body) else {
+        return false;
+    };
+    stock_write_doctype(&value) || doc.as_ref().is_some_and(stock_write_doctype)
+}
+
+fn savedocs_stock_write_submit_or_cancel(body: &[u8]) -> bool {
     if body.is_empty() {
         return false;
     }
     if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body)
-        && let Some(result) = stock_submit_doc_type(&value)
+        && let Some(result) = stock_submit_or_cancel_doc_type(&value)
     {
         return result;
     }
@@ -309,6 +404,7 @@ fn savedocs_stock_write_submit(body: &[u8]) -> bool {
     };
     if let Some(action) = fields.get("action")
         && !action.eq_ignore_ascii_case("submit")
+        && !action.eq_ignore_ascii_case("cancel")
     {
         return false;
     }
@@ -332,7 +428,17 @@ pub fn fallback_admission_class(path: &str, body: &[u8]) -> Option<OracleAdmissi
             | "/api/method/khitmee_ops.api.vouchers.submit_transfer"
     ) {
         Some(OracleAdmissionClass::PythonStockWrite)
-    } else if path == "/api/method/frappe.desk.form.save.savedocs" && savedocs_stock_write_submit(body) {
+    } else if path == "/api/method/frappe.desk.form.save.savedocs" && savedocs_stock_write_submit_or_cancel(body) {
+        Some(OracleAdmissionClass::PythonStockWrite)
+    } else if path == "/api/method/frappe.desk.form.save.cancel" && client_cancel_stock_write(body) {
+        Some(OracleAdmissionClass::PythonStockWrite)
+    } else if path == "/api/method/frappe.client.insert" && client_insert_stock_write(body) {
+        Some(OracleAdmissionClass::PythonStockWrite)
+    } else if path == "/api/method/frappe.client.insert_many" && client_insert_many_stock_write(body) {
+        Some(OracleAdmissionClass::PythonStockWrite)
+    } else if path == "/api/method/frappe.client.submit" && client_submit_stock_write(body) {
+        Some(OracleAdmissionClass::PythonStockWrite)
+    } else if path == "/api/method/frappe.client.cancel" && client_cancel_stock_write(body) {
         Some(OracleAdmissionClass::PythonStockWrite)
     } else {
         None
@@ -451,6 +557,11 @@ mod tests {
 
     #[test]
     fn savedocs_classifier_excludes_saves_and_non_stock_doctypes() {
+        let cancel = serde_json::json!({"doc":{"doctype":"Purchase Receipt"},"action":"Cancel"}).to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", cancel.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
         let save = serde_json::json!({"doc":{"doctype":"Purchase Receipt"},"action":"Save"}).to_string();
         assert_eq!(
             fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", save.as_bytes()),
@@ -461,6 +572,81 @@ mod tests {
             fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", customer.as_bytes()),
             None
         );
+    }
+
+    #[test]
+    fn client_stock_write_classifier_covers_insert_submit_and_cancel() {
+        let insert = serde_json::json!({"doc":{"doctype":"Purchase Receipt","docstatus":1}}).to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.client.insert", insert.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let draft = serde_json::json!({"doc":{"doctype":"Purchase Receipt","docstatus":0}}).to_string();
+        assert_eq!(fallback_admission_class("/api/method/frappe.client.insert", draft.as_bytes()), None);
+
+        let many = serde_json::json!({"docs":[{"doctype":"Purchase Receipt","docstatus":1}]}).to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.client.insert_many", many.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let submit_doc = serde_json::json!({"doctype":"Stock Entry","docstatus":0});
+        let submit_form = serde_urlencoded::to_string([("doc", submit_doc.to_string())]).expect("form encoding");
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.client.submit", submit_form.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let cancel = serde_json::json!({"doctype":"Purchase Receipt","name":"MAT-PRE-1"}).to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.client.cancel", cancel.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+        let cancel_form = serde_urlencoded::to_string([
+            ("doctype", "Purchase Receipt"),
+            ("name", "MAT-PRE-1"),
+        ])
+        .expect("form encoding");
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.client.cancel", cancel_form.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let customer = serde_json::json!({"doc":{"doctype":"Customer","docstatus":1}}).to_string();
+        assert_eq!(fallback_admission_class("/api/method/frappe.client.insert", customer.as_bytes()), None);
+
+        let desk_cancel = serde_urlencoded::to_string([
+            ("doctype", "Purchase Receipt"),
+            ("name", "MAT-PRE-1"),
+        ])
+        .expect("form encoding");
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.form.save.cancel", desk_cancel.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+    }
+
+    #[tokio::test]
+    async fn authenticated_stock_write_times_out_instead_of_bypassing_coordination() {
+        let admission = OracleAdmission {
+            stock_coordination: StockCoordination::new(1, 1, 20),
+            python_report: AdmissionLane::new(1, 1, Duration::from_secs(1)),
+            python_stock_write: AdmissionLane::new(1, 1, Duration::from_secs(1)),
+            retry_after_seconds: 5,
+        };
+        let native = admission
+            .stock_coordination
+            .as_ref()
+            .expect("coordination")
+            .native_turn()
+            .await
+            .expect("native turn");
+        let rejected = admission
+            .acquire(OracleAdmissionClass::PythonStockWrite, async { true })
+            .await;
+        assert!(matches!(rejected, Err(AdmissionRejection::QueueTimeout)));
+        drop(native);
     }
 
     #[test]

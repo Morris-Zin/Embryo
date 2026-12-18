@@ -757,16 +757,30 @@ class ProfileBudgetTest(unittest.TestCase):
 
     def test_radical_savedocs_route_enters_edge_stock_write_admission_lane(self):
         template = (DOCKER_DIR / "nginx-radical.conf.template").read_text(encoding="utf-8")
-        block_match = re.search(
-            r"location = /api/method/frappe\.desk\.form\.save\.savedocs \{(?P<body>.*?)\n\t\}",
-            template,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(block_match)
-        body = block_match.group("body")
-        self.assertIn("limit_conn rad_oracle_savedocs 3;", body)
+        marker = "location ~ ^/api/method/frappe\\.desk\\.form\\.save\\.(savedocs|cancel)$ {"
+        self.assertIn(marker, template)
+        body = template.split(marker, 1)[1].split("\n\t}", 1)[0]
+        self.assertIn("limit_except POST PUT { deny all; }", body)
+        self.assertIn("limit_conn rad_oracle_savedocs 9;", body)
         self.assertIn("client_max_body_size 16m;", body)
         self.assertIn("proxy_pass http://edge-server;", body)
+
+    def test_radical_routes_generic_client_stock_writes_and_reads_through_edge(self):
+        template = (DOCKER_DIR / "nginx-radical.conf.template").read_text(encoding="utf-8")
+
+        write_marker = "location ~ ^/api/method/frappe\\.client\\.(insert|insert_many|submit|cancel)$ {"
+        self.assertIn(write_marker, template)
+        write_body = template.split(write_marker, 1)[1].split("\n\t}", 1)[0]
+        self.assertIn("limit_except POST PUT { deny all; }", write_body)
+        self.assertIn("limit_conn rad_oracle_savedocs 9;", write_body)
+        self.assertIn("client_max_body_size 16m;", write_body)
+        self.assertIn("proxy_pass http://edge-server;", write_body)
+
+        read_marker = "location = /api/method/frappe.client.get {"
+        self.assertIn(read_marker, template)
+        read_body = template.split(read_marker, 1)[1].split("\n\t}", 1)[0]
+        self.assertIn("limit_conn rad_edge_read 32;", read_body)
+        self.assertIn("proxy_pass http://edge-server;", read_body)
 
     def test_radical_frontend_bounds_client_socket_memory_for_export_downloads(self):
         template = (DOCKER_DIR / "nginx-radical.conf.template").read_text(encoding="utf-8")

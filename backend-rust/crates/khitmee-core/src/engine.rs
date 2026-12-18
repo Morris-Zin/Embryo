@@ -784,7 +784,7 @@ impl DirectLedgerEngine {
             cost_center: None,
             tax_category: String::new(),
             po_no: String::new(),
-            language: cust.language.clone(),
+            language: Some(rtt1.session_language.clone()),
             currency: g.company_currency.clone(),
             selling_price_list: req.price_list.trim().to_string(),
             ignore_pricing_rule: i8::from(req.override_rate),
