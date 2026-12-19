@@ -896,7 +896,7 @@ async fn dispatch_request(State(state): State<AppState>, req: Request) -> Respon
         if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
             && state.oracle_admission.is_enabled(class)
         {
-            let authenticated = verified_stock_submission(&state, &method, &headers);
+            let authenticated = verified_stock_write_auth(&state, &method, &headers);
             match state.oracle_admission.acquire(class, authenticated).await {
                 Ok(permit) => response_permit = Some(permit),
                 Err(rejection) => {
@@ -1083,7 +1083,22 @@ async fn execute_hot_route(
 
     let stock_turn = match &state.oracle_admission.stock_coordination {
         Some(order) if matches!(route, HotRoute::SubmitSale | HotRoute::SubmitTransfer) => {
-            order.native_turn().await
+            match order.native_turn().await {
+                Some(turn) => Some(turn),
+                None => {
+                    return proxy_fallback(
+                        state,
+                        FallbackReason::StockCoordinationBusy,
+                        method,
+                        uri,
+                        headers,
+                        body_bytes,
+                        Some(&auth),
+                        started,
+                    )
+                    .await
+                }
+            }
         }
         _ => None,
     };
@@ -1341,13 +1356,11 @@ where
     }
 }
 
-async fn verified_stock_submission(state: &AppState, method: &Method, headers: &HeaderMap) -> bool {
+async fn verified_stock_write_auth(state: &AppState, method: &Method, headers: &HeaderMap) -> bool {
     let site = &state.config.site_name;
-    if method != Method::POST
-        || headers.get("x-frappe-site-name").is_some_and(|value| {
-            !value.to_str().is_ok_and(|name| name.trim().eq_ignore_ascii_case(site))
-        })
-    {
+    if headers.get("x-frappe-site-name").is_some_and(|value| {
+        !value.to_str().is_ok_and(|name| name.trim().eq_ignore_ascii_case(site))
+    }) {
         return false;
     }
     matches!(
@@ -1412,7 +1425,7 @@ async fn proxy_fallback(
     if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
         && state.oracle_admission.is_enabled(class)
     {
-        let authenticated = verified_stock_submission(state, method, headers);
+        let authenticated = verified_stock_write_auth(state, method, headers);
         match state.oracle_admission.acquire(class, authenticated).await {
             Ok(permit) => response_permit = Some(permit),
             Err(rejection) => {

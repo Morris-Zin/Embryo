@@ -164,10 +164,48 @@ server {
 		proxy_pass http://edge-server;
 	}
 
-	# Desk Purchase Receipt / Purchase Invoice savedocs -> Edge byte-exact proxy with stock-write admission.
-	location = /api/method/frappe.desk.form.save.savedocs {
-		limit_except POST { deny all; }
-		limit_conn rad_oracle_savedocs 3;
+	# Generic document reads stay on Edge with read-class capacity.
+	location = /api/method/frappe.client.get {
+		limit_except GET POST HEAD { deny all; }
+		limit_conn rad_edge_read 32;
+		set $upstream_pool counter_read;
+		proxy_http_version 1.1;
+		proxy_set_header X-Forwarded-For $remote_addr;
+		proxy_set_header X-Forwarded-Proto $proxy_x_forwarded_proto;
+		proxy_set_header X-Frappe-Site-Name ${FRAPPE_SITE_NAME_HEADER};
+		proxy_set_header Host $host;
+		proxy_set_header Connection "";
+		proxy_read_timeout ${PROXY_READ_TIMEOUT};
+		proxy_request_buffering on;
+		proxy_next_upstream off;
+		proxy_redirect off;
+		proxy_pass http://edge-server;
+	}
+
+	# JSON API stock document writes -> Edge byte-exact proxy with stock-write admission.
+	location ~ ^/api/method/frappe\.client\.(insert|insert_many|submit|cancel)$ {
+		limit_except POST PUT { deny all; }
+		limit_conn rad_oracle_savedocs 9;
+		client_max_body_size 16m;
+		set $upstream_pool cashier;
+		proxy_http_version 1.1;
+		proxy_set_header X-Forwarded-For $remote_addr;
+		proxy_set_header X-Forwarded-Proto $proxy_x_forwarded_proto;
+		proxy_set_header X-Frappe-Site-Name ${FRAPPE_SITE_NAME_HEADER};
+		proxy_set_header Host $host;
+		proxy_set_header X-Use-X-Accel-Redirect True;
+		proxy_set_header Connection "";
+		proxy_read_timeout ${PROXY_READ_TIMEOUT};
+		proxy_request_buffering on;
+		proxy_next_upstream off;
+		proxy_redirect off;
+		proxy_pass http://edge-server;
+	}
+
+	# Desk stock submits/cancels -> Edge byte-exact proxy with stock-write admission.
+	location ~ ^/api/method/frappe\.desk\.form\.save\.(savedocs|cancel)$ {
+		limit_except POST PUT { deny all; }
+		limit_conn rad_oracle_savedocs 9;
 		client_max_body_size 16m;
 		set $upstream_pool cashier;
 		proxy_http_version 1.1;
