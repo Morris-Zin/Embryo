@@ -130,7 +130,7 @@ def run(log, folder):
                     last[arm, coordinate] = number
             if len(refs) != 2 or not keys:
                 continue
-            diffs = compare(*(docs[a].get(refs[a], {}) for a in PROJECTS))
+            diffs = compare(*(docs[a].get(refs[a], {}) for a in PROJECTS), ordering_sensitive=True)
             affected = unknown_history or bool(keys & tainted)
             matching_history += int(not affected)
             for field in {f"{d[0]}.{d[1]}" for d in diffs}:

@@ -32,8 +32,19 @@ def verify(doc, request, prices, accounts):
         )
         for i, line in enumerate(lines, 1)
     ]
+    item_fields = TABLES["Sales Invoice Item"][1]
     actual = sorted(
-        (r[0], r[1], r[3], r[9], r[18]) for r in doc.get("Sales Invoice Item", [])
+        (
+            item["idx"],
+            item["item_code"],
+            item["qty"],
+            item["price_list_rate"],
+            item["warehouse"],
+        )
+        for item in (
+            dict(zip(item_fields, row, strict=True))
+            for row in doc.get("Sales Invoice Item", [])
+        )
     )
     if actual != expected:
         errors.append("basket or price")

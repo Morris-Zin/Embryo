@@ -42,7 +42,20 @@ The Tear generator regenerates each token and checks its draw. In wide mode a se
 
 The paired runner compares submitted documents and postings at every checkpoint. The review reads back committed state, marks subsequent uses of a warehouse/item after a missing response and checks invoice series ordering. Treat only unaffected histories as equal-input field comparisons. The intent verifier checks candidate USD cash and credit sales before later settlements. FIFO replays each side in posting and creation order from the last opening layer queue and book value. Provide all related event directories in a dedicated sales-only lane. Use `--candidate-only` for standalone load. This model consumes positive layers at their stored prices and rounds the remaining book value on each sale.
 
-Use fresh pairs for unrelated scenarios. Within one pair, run writers sequentially unless a scenario coordinates them internally.
+Use fresh pairs for unrelated scenarios. Within one pair, run writers sequentially unless a scenario coordinates them internally. `python reset_lane.py LANE` performs that reset in place: it verifies the disposable project names, removes only lane-scoped volumes, recopies the frozen oracle/candidate templates and restarts both sides. Never point it at `khitmee-erpnext` or `khitmee-perf`.
+
+Additional campaign programs:
+
+| Command after python | Scope |
+| --- | --- |
+| coverage.py --json-out OUT/coverage.json --markdown-out OUT/coverage.md | Validate and render the machine-readable supported/unsupported workflow matrix |
+| extended.py OUT KEY --offset 400 | Partial payments, sales tax plus discount, partial return, stock reconciliation, purchase-order partial receipts and customer-search pagination |
+| stateful_campaign.py OUT LANE SEED... | Generate Hypothesis shop-day sequences, project them onto the seeded executable fixture (whole-number Nos only), replay each deterministic artifact on a freshly reset pair and compare documents, ledgers, Bins and invariants |
+| stateful_minimize.py OUT ARTIFACT LANE | Remove independent operations while preserving a live failure fingerprint; write the minimized replay artifact and rounds |
+| concurrency_matrix.py OUT SEED COUNT --levels 1 5 10 20 30 --single --reports | Reset per level, exercise exact concurrent-session levels and aggregate exactly-once, invariant, report-completion, latency and resource evidence ; the 30-session level reuses six of the 24 provisioned cashier identities as simultaneous sessions |
+| mutation_proof.py OUT LANE SEED | Start one lane with an isolated file-level candidate mutation, require the comparator to detect quantity/SLE/GL evidence, then restore the unmutated lane |
+| campaign_runner.py OUT SEED [--parallel 3] | Run the independent lanes and write machine-readable per-step exits |
+| campaign_report.py OUT | Aggregate runner status, severity-ranked findings and coverage gaps into JSON and Markdown |
 
 | Command after python | Scope |
 | --- | --- |

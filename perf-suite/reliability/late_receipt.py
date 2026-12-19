@@ -1,10 +1,11 @@
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from bench import LANE, PROJECTS, Employee, Log, item, quote, rows
+from bench import LANE, PROJECTS, SITE, Employee, Log, docker, item, quote, rows
 from journeys import INSERT, SHOP, TARGET, move, purchase
 from ledger import audit, balances, snapshot
 
@@ -51,18 +52,45 @@ def run(log, key, code):
         SELECT SUM(actual_qty),SUM(stock_value_difference) FROM `tabStock Ledger Entry`
           WHERE is_cancelled=0 AND item_code={quote(code)} AND warehouse={quote(SHOP)};
         SELECT status FROM `tabRepost Item Valuation` WHERE item_code={quote(code)} AND warehouse={quote(SHOP)}"""
-        data = rows(arm, sql)
+        immediate = rows(arm, sql)
         errors = audit(arm, start, docs)
         errors.extend(check_movements(docs, transfer, ref, code))
         expected_qty = start[SHOP, code][0] + 4
-        if Decimal(data[0][0]) != expected_qty:
-            errors.append("Bin differs from expected net receipt of four units")
-        if list(map(Decimal, data[0])) != list(map(Decimal, data[1])):
-            errors.append("Bin differs from cumulative SLE")
+
+        def consistent(data):
+            return (
+                len(data) >= 2
+                and Decimal(data[0][0]) == expected_qty
+                and list(map(Decimal, data[0])) == list(map(Decimal, data[1]))
+            )
+
+        if not consistent(immediate):
+            try:
+                docker(
+                    "exec",
+                    f"{PROJECTS[arm][0]}-backend-1",
+                    "bench",
+                    "--site",
+                    SITE,
+                    "execute",
+                    "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries",
+                )
+            except Exception as exc:
+                errors.append(["repost drain failed", str(exc)[:500]])
+        final = immediate
+        deadline = time.monotonic() + 10
+        while not consistent(final) and time.monotonic() < deadline:
+            time.sleep(0.5)
+            final = rows(arm, sql)
+        if not consistent(final):
+            errors.append("final Bin differs from expected net receipt or cumulative SLE after repost wait")
         return {
             "opening": start[SHOP, code],
             "expected_qty": expected_qty,
-            "bin_ledger_reposts": data,
+            "immediate_bin_ledger_reposts": immediate,
+            "final_bin_ledger_reposts": final,
+            "immediate_consistent": consistent(immediate),
+            "final_consistent": consistent(final),
             "errors": errors,
         }
 
