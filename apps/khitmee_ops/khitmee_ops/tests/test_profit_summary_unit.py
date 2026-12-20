@@ -1253,6 +1253,38 @@ class TestClaimCursorEligibilityAndHooks(unittest.TestCase):
 		self.assertEqual(seen_users, ["requester@example.com"])
 		self.assertEqual(FRAPPE.session.user, "original@example.com")
 
+	def test_warehouse_restricted_user_is_not_blocked_on_company_link_filter(self):
+		def has_perm(doctype, ptype="read", doc=None, user=None):
+			if doctype == "Company" and doc == "Khit Me Distribution":
+				return False
+			return True
+
+		def get_user_perms(user=None):
+			return {"Warehouse": [{"doc": "Shop 1 - KMD", "applicable_for": ""}]}
+
+		with patch.object(FRAPPE, "has_permission", side_effect=has_perm), patch.object(
+			FRAPPE.permissions, "get_user_permissions", side_effect=get_user_perms, create=True
+		):
+			authorize_profit_request(
+				{"company": "Khit Me Distribution", "from_date": "2026-01-01", "to_date": "2026-01-31"},
+				user="wh-restricted@example.com",
+			)
+
+		def get_other_company_perms(user=None):
+			return {
+				"Company": [{"doc": "Other Co", "applicable_for": ""}],
+				"Warehouse": [{"doc": "Shop 1 - KMD", "applicable_for": ""}],
+			}
+
+		with patch.object(FRAPPE, "has_permission", side_effect=has_perm), patch.object(
+			FRAPPE.permissions, "get_user_permissions", side_effect=get_other_company_perms, create=True
+		):
+			with self.assertRaises(FRAPPE.PermissionError):
+				authorize_profit_request(
+					{"company": "Khit Me Distribution", "from_date": "2026-01-01", "to_date": "2026-01-31"},
+					user="co-restricted@example.com",
+				)
+
 	def test_sales_invoice_hook_includes_linked_original_day_and_stock_hook_writes_compact_range(self):
 		passed_keys = []
 		doc = {"doctype": "Sales Invoice", "company": "C", "posting_date": "2026-01-03", "is_return": 1, "return_against": "ORIG"}

@@ -347,7 +347,11 @@ fn golden_oracle_sale_vectors_match_erpnext_to_the_penny() {
                 active_pricing_rules_exist: false,
                 active_accounting_dimensions_exist: false,
                 default_sales_tax_template_exists: false,
+                item_group_tax_templates_exist: false,
+                company_has_credit_limit: false,
+                company_payment_terms: None,
                 naming_series_customized: false,
+                active_server_script_or_workflow_exists: false,
             },
             warehouse: Some(WarehouseSnapshot {
                 name: warehouse.to_string(),
@@ -743,7 +747,11 @@ fn golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustme
             active_pricing_rules_exist: false,
             active_accounting_dimensions_exist: false,
             default_sales_tax_template_exists: false,
+            item_group_tax_templates_exist: false,
+            company_has_credit_limit: false,
+            company_payment_terms: None,
             naming_series_customized: false,
+            active_server_script_or_workflow_exists: false,
         },
         source_warehouse: Some(WarehouseSnapshot {
             name: src_wh.to_string(),

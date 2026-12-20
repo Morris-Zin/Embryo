@@ -55,24 +55,6 @@ pub fn pick_price<'a>(
 ) -> Option<&'a PriceCandidate> {
     let customer_trimmed = customer.map(str::trim).filter(|c| !c.is_empty());
 
-    let customer_specific: Vec<&PriceCandidate> = if let Some(cust) = customer_trimmed {
-        candidates
-            .iter()
-            .filter(|row| row.customer == cust)
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let pool: Vec<&PriceCandidate> = if !customer_specific.is_empty() {
-        customer_specific
-    } else {
-        candidates
-            .iter()
-            .filter(|row| row.customer.is_empty())
-            .collect()
-    };
-
     let mut uom_order: Vec<&str> = Vec::with_capacity(2);
     if let Some(req_u) = requested_uom.map(str::trim).filter(|u| !u.is_empty()) {
         uom_order.push(req_u);
@@ -82,13 +64,53 @@ pub fn pick_price<'a>(
         uom_order.push(stock_u);
     }
 
+    let select_for_uom = |target_uom: &str| -> Option<&'a PriceCandidate> {
+        let eligible: Vec<&PriceCandidate> = candidates
+            .iter()
+            .filter(|row| row.uom == target_uom || row.uom.is_empty())
+            .collect();
+        if eligible.is_empty() {
+            return None;
+        }
+        let customer_specific: Vec<&PriceCandidate> = if let Some(cust) = customer_trimmed {
+            eligible
+                .iter()
+                .copied()
+                .filter(|row| row.customer == cust)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let pool: Vec<&PriceCandidate> = if !customer_specific.is_empty() {
+            customer_specific
+        } else {
+            eligible
+                .into_iter()
+                .filter(|row| row.customer.is_empty())
+                .collect()
+        };
+        pool.iter()
+            .copied()
+            .find(|row| row.uom == target_uom)
+            .or_else(|| pool.into_iter().find(|row| row.uom.is_empty()))
+    };
+
     for target_uom in uom_order {
-        if let Some(&found) = pool.iter().find(|row| row.uom == target_uom) {
+        if let Some(found) = select_for_uom(target_uom) {
             return Some(found);
         }
     }
 
-    pool.into_iter().find(|row| row.uom.is_empty())
+    if let Some(cust) = customer_trimmed
+        && let Some(found) = candidates
+            .iter()
+            .find(|row| row.customer == cust && row.uom.is_empty())
+    {
+        return Some(found);
+    }
+    candidates
+        .iter()
+        .find(|row| row.customer.is_empty() && row.uom.is_empty())
 }
 
 /// Fetch live `tabBin.actual_qty` ONLY (used when `search_items(..., include_rates=false)`).
@@ -486,6 +508,15 @@ mod tests {
         let with_blank = vec![cand("50.00", "Carton", ""), cand("8.00", "", "")];
         let p = pick_price(&with_blank, Some("Nos"), "Nos", None).unwrap();
         assert_eq!(p.price_list_rate, "8.00".parse::<Decimal>().unwrap());
+
+        let cust_other_uom = vec![
+            cand("777.00", "Box", "KM-CUST-0002"),
+            cand("2.31", "Nos", ""),
+        ];
+        let p = pick_price(&cust_other_uom, None, "Nos", Some("KM-CUST-0002")).unwrap();
+        assert_eq!(p.price_list_rate, "2.31".parse::<Decimal>().unwrap());
+        let p_box = pick_price(&cust_other_uom, Some("Box"), "Nos", Some("KM-CUST-0002")).unwrap();
+        assert_eq!(p_box.price_list_rate, "777.00".parse::<Decimal>().unwrap());
     }
 
     #[test]

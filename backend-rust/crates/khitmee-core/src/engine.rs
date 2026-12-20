@@ -784,7 +784,13 @@ impl DirectLedgerEngine {
             cost_center: None,
             tax_category: String::new(),
             po_no: String::new(),
-            language: Some(rtt1.session_language.clone()),
+            language: cust
+                .language
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| rtt1.default_language.clone()),
             currency: g.company_currency.clone(),
             selling_price_list: req.price_list.trim().to_string(),
             ignore_pricing_rule: i8::from(req.override_rate),
@@ -2159,6 +2165,7 @@ struct Rtt1Parsed {
     has_bg_req: bool,
     singles: SinglesSnapshot,
     session_language: String,
+    default_language: Option<String>,
     default_letter_head: Option<String>,
     money_in_million: bool,
     money_number_format_supported: bool,
@@ -2279,7 +2286,7 @@ fn build_rtt1_sql(
     // 5. `tabDefaultValue` defaults for Profit Day State flags
     sql.push_str(
         "SELECT 5 AS `__rs`, `defkey`, `defvalue` FROM `tabDefaultValue` \
-         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method', 'number_format', 'letter_head');\n",
+         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method', 'number_format', 'letter_head', 'language');\n",
     );
 
     // 6. `tabWarehouse` lookup (resolves `company` before RTT #2!)
@@ -2544,6 +2551,10 @@ fn parse_rtt1_rows(
         has_bg_req,
         singles,
         session_language,
+        default_language: def_map
+            .get("language")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty()),
         default_letter_head: def_map.get("letter_head").cloned().filter(|v| !v.is_empty()),
         money_in_million,
         money_number_format_supported,
@@ -2577,6 +2588,8 @@ fn append_company_and_guards_rs10(
                 c.`round_off_account`, c.`round_off_cost_center`, c.`cost_center`, \
                 c.`enable_perpetual_inventory`, c.`enable_item_wise_inventory_account`, \
                 c.`valuation_method`, c.`default_letter_head`, \
+                c.`payment_terms` AS `company_payment_terms`, \
+                (COALESCE(c.`credit_limit`, 0) > 0) AS `company_has_credit_limit`, \
                 cur.`smallest_currency_fraction_value`, cur.`number_format`, cur.`fraction`, cur.`fraction_units`, \
                 (SELECT fy.`name` FROM `{TAB_FISCAL_YEAR}` AS fy \
                  LEFT JOIN `{TAB_FISCAL_YEAR_COMPANY}` AS fyc ON fyc.`parent` = fy.`name` \
@@ -2601,9 +2614,12 @@ fn append_company_and_guards_rs10(
                     WHERE `company` = "
         );
         push_sql_str(sql, company);
-        sql.push_str(" AND `is_default` = 1 AND `disabled` = 0 LIMIT 1) AS `has_tax_tpl`, ");
+        sql.push_str(
+            " AND `is_default` = 1 AND `disabled` = 0 LIMIT 1) AS `has_tax_tpl`, \
+             EXISTS(SELECT 1 FROM `tabItem Tax` WHERE `parenttype` = 'Item Group' LIMIT 1) AS `has_item_group_tax`, ",
+        );
     } else {
-        sql.push_str("0 AS `has_pr`, 0 AS `has_tax_tpl`, ");
+        sql.push_str("0 AS `has_pr`, 0 AS `has_tax_tpl`, 0 AS `has_item_group_tax`, ");
     }
     sql.push_str("(EXISTS(SELECT 1 FROM `tabProperty Setter` WHERE `doc_type` = ");
     push_sql_str(sql, target_doctype);
@@ -2612,9 +2628,16 @@ fn append_company_and_guards_rs10(
          OR EXISTS(SELECT 1 FROM `tabDocument Naming Rule` WHERE `document_type` = ",
     );
     push_sql_str(sql, target_doctype);
+    sql.push_str(
+        " AND `disabled` = 0 LIMIT 1)) AS `has_custom_naming`, \
+         (EXISTS(SELECT 1 FROM `tabServer Script` WHERE `disabled` = 0 AND `script_type` = 'DocType Event' AND `reference_doctype` = ",
+    );
+    push_sql_str(sql, target_doctype);
+    sql.push_str(" LIMIT 1) OR EXISTS(SELECT 1 FROM `tabWorkflow` WHERE `is_active` = 1 AND `document_type` = ");
+    push_sql_str(sql, target_doctype);
     let _ = write!(
         sql,
-        " AND `disabled` = 0 LIMIT 1)) AS `has_custom_naming`, \
+        " LIMIT 1)) AS `has_active_hooks_or_workflow`, \
          EXISTS(SELECT 1 FROM `{TAB_STOCK_RESERVATION_ENTRY}` \
                 WHERE `docstatus` = 1 AND `status` NOT IN ('Delivered', 'Cancelled') LIMIT 1) AS `has_any_sre` \
          FROM `{TAB_COMPANY}` AS c \
@@ -2718,21 +2741,28 @@ fn build_sale_rtt2_sql(
         sql,
         "SELECT 11 AS `__rs`, c.`name`, c.`customer_name`, c.`customer_group`, c.`territory`, \
                 c.`default_currency`, c.`disabled`, c.`is_frozen`, c.`is_internal_customer`, \
-                c.`represents_company`, c.`loyalty_program`, c.`payment_terms`, \
+                c.`represents_company`, c.`loyalty_program`, \
+                COALESCE(NULLIF(c.`payment_terms`, ''), NULLIF(cg.`payment_terms`, '')) AS `payment_terms`, \
                 c.`default_sales_partner`, c.`tax_category`, c.`language`, \
                 EXISTS(SELECT 1 FROM `tabCustomer Credit Limit` cl \
-                       WHERE cl.`parent` = c.`name` AND cl.`company` = "
+                       WHERE ((cl.`parent` = c.`name` AND cl.`parenttype` = 'Customer') \
+                           OR (cl.`parent` = c.`customer_group` AND cl.`parenttype` = 'Customer Group')) \
+                         AND cl.`company` = "
     );
     push_sql_str(&mut sql, company);
     sql.push_str(
         " AND cl.`credit_limit` > 0 LIMIT 1) AS `has_credit_limit`, \
           EXISTS(SELECT 1 FROM `tabParty Account` pa \
-                 WHERE pa.`parent` = c.`name` AND pa.`parenttype` = 'Customer' AND pa.`company` = ",
+                 WHERE ((pa.`parent` = c.`name` AND pa.`parenttype` = 'Customer') \
+                     OR (pa.`parent` = c.`customer_group` AND pa.`parenttype` = 'Customer Group')) \
+                   AND pa.`company` = ",
     );
     push_sql_str(&mut sql, company);
     let _ = write!(
         sql,
-        " LIMIT 1) AS `has_party_acct` FROM `{TAB_CUSTOMER}` AS c WHERE c.`name` = "
+        " LIMIT 1) AS `has_party_acct` FROM `{TAB_CUSTOMER}` AS c \
+          LEFT JOIN `tabCustomer Group` AS cg ON cg.`name` = c.`customer_group` \
+          WHERE c.`name` = "
     );
     push_sql_str(&mut sql, customer);
     sql.push_str(" LIMIT 1;\n");
@@ -2936,7 +2966,11 @@ fn parse_company_rs10_row(
     let has_dims: i64 = r.try_get("has_dims")?;
     let has_pr: i64 = r.try_get("has_pr")?;
     let has_tax_tpl: i64 = r.try_get("has_tax_tpl")?;
+    let has_item_group_tax: i64 = r.try_get("has_item_group_tax")?;
+    let company_has_credit_limit: i64 = r.try_get("company_has_credit_limit")?;
+    let company_payment_terms: Option<String> = r.try_get("company_payment_terms")?;
     let has_custom_naming: i64 = r.try_get("has_custom_naming")?;
+    let has_active_hooks_or_workflow: i64 = r.try_get("has_active_hooks_or_workflow")?;
     let has_any_sre: i64 = r.try_get("has_any_sre")?;
 
     Ok((
@@ -2974,7 +3008,15 @@ fn parse_company_rs10_row(
             active_pricing_rules_exist: check_sale_guards && has_pr != 0,
             active_accounting_dimensions_exist: has_dims != 0,
             default_sales_tax_template_exists: check_sale_guards && has_tax_tpl != 0,
+            item_group_tax_templates_exist: check_sale_guards && has_item_group_tax != 0,
+            company_has_credit_limit: check_sale_guards && company_has_credit_limit != 0,
+            company_payment_terms: if check_sale_guards {
+                company_payment_terms
+            } else {
+                None
+            },
             naming_series_customized: has_custom_naming != 0,
+            active_server_script_or_workflow_exists: has_active_hooks_or_workflow != 0,
         },
         has_any_sre != 0,
     ))
