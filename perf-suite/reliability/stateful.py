@@ -1,12 +1,13 @@
 import argparse
 import json
+import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from bench import LANE, PROJECTS, Employee, Log
+from bench import LANE, PROJECTS, SITE, Employee, Log, docker, rows
 from employees import COMPANY
 from extended import evaluate
 from ledger import audit, balances, snapshot
@@ -159,7 +160,47 @@ def apply_index(arm, users, operation, references, offset):
         return {"ok": False, "error": str(exc)[:1200]}
 
 
+REPOST_WAIT_SECONDS = 30
+
+
+def pending_reposts(arm):
+    result = rows(
+        arm,
+        "SELECT COUNT(*) FROM `tabRepost Item Valuation` "
+        "WHERE docstatus=1 AND status IN ('Queued', 'In Progress')",
+    )
+    return int(result[0][0]) if result and result[0] else 0
+
+
+def drain_reposts(arm, timeout=REPOST_WAIT_SECONDS):
+    errors = []
+    if pending_reposts(arm) == 0:
+        return errors
+    try:
+        docker(
+            "exec",
+            f"{PROJECTS[arm][0]}-backend-1",
+            "bench",
+            "--site",
+            SITE,
+            "execute",
+            "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries",
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        errors.append(f"repost drain failed: {str(exc)[:500]}")
+    deadline = time.monotonic() + timeout
+    remaining = pending_reposts(arm)
+    while remaining > 0 and time.monotonic() < deadline:
+        time.sleep(0.5)
+        remaining = pending_reposts(arm)
+    if remaining > 0:
+        errors.append(f"{remaining} valuation reposts still pending after {timeout}s")
+    return errors
+
+
 def compare_final(log, artifact, references, logical_order, before):
+    with ThreadPoolExecutor(2) as pool:
+        repost_errors = dict(zip(PROJECTS, pool.map(drain_reposts, PROJECTS)))
     errors = []
     order = [ref for ref in logical_order if all(ref in references[arm] for arm in PROJECTS)]
     names = {arm: [references[arm][ref] for ref in order] for arm in PROJECTS}
@@ -181,6 +222,7 @@ def compare_final(log, artifact, references, logical_order, before):
         "compared_documents": len(order),
         "errors": errors,
         "audit_errors": audit_errors,
+        "repost_errors": repost_errors,
         "bin_mismatches": bin_mismatches[:30],
         "bin_mismatch_count": len(bin_mismatches),
     }
@@ -220,7 +262,13 @@ def run(log, artifact_path, offset):
             stopped = record
             break
     outcome = compare_final(log, artifact, references, logical_order, before)
-    failures = bool(stopped) or bool(outcome["errors"]) or any(outcome["audit_errors"].values()) or bool(outcome["bin_mismatch_count"])
+    failures = (
+        bool(stopped)
+        or bool(outcome["errors"])
+        or any(outcome["audit_errors"].values())
+        or any((outcome.get("repost_errors") or {}).values())
+        or bool(outcome["bin_mismatch_count"])
+    )
     log.save(
         "summary",
         {
