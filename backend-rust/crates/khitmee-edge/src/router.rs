@@ -474,6 +474,9 @@ fn parse_multipart_form_fields(content_type: &str, body: &[u8]) -> Option<Map<St
         } else {
             return None;
         };
+        if out.contains_key(&field_name) {
+            return None;
+        }
         out.insert(field_name, Value::String(part_value.to_string()));
         rest = next_rest;
     }
@@ -2736,6 +2739,22 @@ mod tests {
             panic!("multipart Gross Profit overriding query report_name must not bypass preflight");
         };
         assert_eq!(gp_response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let duplicate_field_multipart = Bytes::from_static(
+            b"------abc\r\nContent-Disposition: form-data; name=\"report_name\"\r\n\r\nGross Profit\r\n------abc\r\nContent-Disposition: form-data; name=\"report_name\"\r\n\r\nGeneral Ledger\r\n------abc--\r\n",
+        );
+        let Some((dup_response, _)) = gross_profit_fallback_capacity(
+            &state,
+            &uri,
+            &headers,
+            &duplicate_field_multipart,
+            None,
+        )
+        .await
+        else {
+            panic!("duplicate multipart fields must fail closed as uninspectable");
+        };
+        assert_eq!(dup_response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]
