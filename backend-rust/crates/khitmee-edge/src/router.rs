@@ -363,31 +363,32 @@ fn extract_multipart_boundary(content_type: &str) -> Option<String> {
     for param in parts {
         let param = param.trim();
         if param.is_empty() {
-            continue;
+            return None;
         }
         let Some((k, v)) = param.split_once('=') else {
-            continue;
+            return None;
         };
-        if k.trim().eq_ignore_ascii_case("boundary") {
-            if boundary.is_some() {
-                return None;
-            }
-            let raw = v.trim();
-            let unquoted = if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
-                &raw[1..raw.len() - 1]
-            } else {
-                raw
-            };
-            if unquoted.is_empty()
-                || unquoted.len() > 128
-                || !unquoted
-                    .bytes()
-                    .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
-            {
-                return None;
-            }
-            boundary = Some(unquoted.to_string());
+        if !k.trim().eq_ignore_ascii_case("boundary") {
+            return None;
         }
+        if boundary.is_some() {
+            return None;
+        }
+        let raw = v.trim();
+        let unquoted = if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+            &raw[1..raw.len() - 1]
+        } else {
+            raw
+        };
+        if unquoted.is_empty()
+            || unquoted.len() > 128
+            || !unquoted
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
+        {
+            return None;
+        }
+        boundary = Some(unquoted.to_string());
     }
     boundary
 }
@@ -418,8 +419,12 @@ fn parse_multipart_form_fields(content_type: &str, body: &[u8]) -> Option<Map<St
         };
 
         let mut field_name: Option<String> = None;
+        let mut saw_disposition = false;
         for line in header_block.lines() {
             let line = line.trim_end_matches('\r');
+            if line.starts_with(' ') || line.starts_with('\t') {
+                return None;
+            }
             let Some((hname, hval)) = line.split_once(':') else {
                 return None;
             };
@@ -430,7 +435,19 @@ fn parse_multipart_form_fields(content_type: &str, body: &[u8]) -> Option<Map<St
                 if !matches!(enc.as_str(), "7bit" | "8bit" | "binary") {
                     return None;
                 }
+            } else if hname_lc == "content-type" {
+                let ct_lc = hval.to_ascii_lowercase();
+                if !matches!(
+                    ct_lc.as_str(),
+                    "text/plain" | "text/plain; charset=utf-8" | "text/plain; charset=\"utf-8\""
+                ) {
+                    return None;
+                }
             } else if hname_lc == "content-disposition" {
+                if saw_disposition {
+                    return None;
+                }
+                saw_disposition = true;
                 let mut disp_parts = hval.split(';');
                 if !disp_parts
                     .next()
@@ -440,25 +457,33 @@ fn parse_multipart_form_fields(content_type: &str, body: &[u8]) -> Option<Map<St
                 }
                 for dp in disp_parts {
                     let dp = dp.trim();
-                    let Some((dk, dv)) = dp.split_once('=') else {
-                        continue;
-                    };
-                    if dk.trim().eq_ignore_ascii_case("filename") {
+                    if dp.is_empty() {
                         return None;
                     }
-                    if dk.trim().eq_ignore_ascii_case("name") {
-                        let raw = dv.trim();
-                        let val = if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
-                            &raw[1..raw.len() - 1]
-                        } else {
-                            raw
-                        };
-                        if val.is_empty() || field_name.is_some() {
-                            return None;
-                        }
-                        field_name = Some(val.to_string());
+                    let Some((dk, dv)) = dp.split_once('=') else {
+                        return None;
+                    };
+                    if !dk.trim().eq_ignore_ascii_case("name") {
+                        return None;
                     }
+                    let raw = dv.trim();
+                    let val = if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+                        &raw[1..raw.len() - 1]
+                    } else {
+                        raw
+                    };
+                    if val.is_empty()
+                        || field_name.is_some()
+                        || !val
+                            .bytes()
+                            .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\' && b != b';')
+                    {
+                        return None;
+                    }
+                    field_name = Some(val.to_string());
                 }
+            } else {
+                return None;
             }
         }
         let field_name = field_name?;
@@ -2755,6 +2780,22 @@ mod tests {
             panic!("duplicate multipart fields must fail closed as uninspectable");
         };
         assert_eq!(dup_response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let rfc5987_multipart = Bytes::from_static(
+            b"------abc\r\nContent-Disposition: form-data; name=\"other\"; name*=UTF-8''report_name\r\n\r\nGross Profit\r\n------abc--\r\n",
+        );
+        let Some((ext_response, _)) = gross_profit_fallback_capacity(
+            &state,
+            &uri,
+            &headers,
+            &rfc5987_multipart,
+            None,
+        )
+        .await
+        else {
+            panic!("extended disposition parameters must fail closed as uninspectable");
+        };
+        assert_eq!(ext_response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]
