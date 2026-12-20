@@ -1175,6 +1175,7 @@ impl DirectLedgerEngine {
             posting_date,
             &item_codes,
             &rtt1.loaded_item_codes,
+            &rtt1.group_and_brand_parents,
             needs_uom_conv,
             &needed_uoms,
             &bin_pairs,
@@ -2372,6 +2373,9 @@ fn parse_rtt1_rows(
                             .try_get::<Option<String>, _>("stock_uom")?
                             .unwrap_or_else(|| "Nos".to_string()),
                         disabled: r.try_get::<i8, _>("disabled")? != 0,
+                        end_of_life: r
+                            .try_get::<Option<String>, _>("end_of_life")?
+                            .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok()),
                         has_variants: r.try_get::<i8, _>("has_variants")? != 0,
                         is_stock_item: r.try_get::<i8, _>("is_stock_item")? != 0,
                         is_sales_item: r.try_get::<i8, _>("is_sales_item")? != 0,
@@ -2389,6 +2393,7 @@ fn parse_rtt1_rows(
                         income_account_override: None,
                         expense_account_override: None,
                         selling_cost_center_override: None,
+                        buying_cost_center_override: None,
                         has_group_or_brand_default_override: false,
                         has_item_tax_template: false,
                         is_product_bundle: false,
@@ -2635,9 +2640,22 @@ fn append_company_and_guards_rs10(
     push_sql_str(sql, target_doctype);
     sql.push_str(" LIMIT 1) OR EXISTS(SELECT 1 FROM `tabWorkflow` WHERE `is_active` = 1 AND `document_type` = ");
     push_sql_str(sql, target_doctype);
+    sql.push_str(
+        " LIMIT 1)) AS `has_active_hooks_or_workflow`, \
+         EXISTS(SELECT 1 FROM `tabAccounting Period` ap \
+                INNER JOIN `tabClosed Document` cd ON cd.`parent` = ap.`name` \
+                WHERE ap.`company` = ",
+    );
+    push_sql_str(sql, company);
+    sql.push_str(" AND ap.`start_date` <= ");
+    push_sql_date(sql, posting_date);
+    sql.push_str(" AND ap.`end_date` >= ");
+    push_sql_date(sql, posting_date);
+    sql.push_str(" AND cd.`document_type` = ");
+    push_sql_str(sql, target_doctype);
     let _ = write!(
         sql,
-        " LIMIT 1)) AS `has_active_hooks_or_workflow`, \
+        " AND cd.`closed` = 1 LIMIT 1) AS `accounting_period_closed`, \
          EXISTS(SELECT 1 FROM `{TAB_STOCK_RESERVATION_ENTRY}` \
                 WHERE `docstatus` = 1 AND `status` NOT IN ('Delivered', 'Cancelled') LIMIT 1) AS `has_any_sre` \
          FROM `{TAB_COMPANY}` AS c \
@@ -2646,6 +2664,12 @@ fn append_company_and_guards_rs10(
     );
     push_sql_str(sql, company);
     let _ = writeln!(sql, " LIMIT 1{lock_suffix};");
+    let _ = write!(
+        sql,
+        "SELECT 26 AS `__rs`, `name` FROM `{TAB_ACCOUNT}` WHERE `company` = "
+    );
+    push_sql_str(sql, company);
+    sql.push_str(" AND (`disabled` = 1 OR `freeze_account` = 'Yes');\n");
 }
 
 fn append_common_item_uom_sle_rtt2(
@@ -2800,7 +2824,7 @@ fn build_sale_rtt2_sql(
         for chunk in loaded_item_codes.chunks(LOCK_BATCH_SIZE) {
             let _ = write!(
                 sql,
-                "SELECT 15 AS `__rs`, `parent`, `income_account`, `expense_account`, `selling_cost_center` \
+                "SELECT 15 AS `__rs`, `parent`, `income_account`, `expense_account`, `selling_cost_center`, `buying_cost_center` \
                  FROM `{TAB_ITEM_DEFAULT}` WHERE `company` = "
             );
             push_sql_str(&mut sql, company);
@@ -2915,6 +2939,7 @@ fn build_transfer_rtt2_sql(
     posting_date: NaiveDate,
     item_codes: &[String],
     loaded_item_codes: &[String],
+    group_and_brand_parents: &[String],
     needs_uom_conv: bool,
     needed_uoms: &[String],
     bin_pairs: &[(String, String)],
@@ -2922,6 +2947,37 @@ fn build_transfer_rtt2_sql(
 ) -> String {
     let mut sql = String::with_capacity(2048 + bin_pairs.len() * 240);
     append_company_and_guards_rs10(&mut sql, company, posting_date, false, false);
+    if !loaded_item_codes.is_empty() {
+        for chunk in loaded_item_codes.chunks(LOCK_BATCH_SIZE) {
+            let _ = write!(
+                sql,
+                "SELECT 15 AS `__rs`, `parent`, `income_account`, `expense_account`, `selling_cost_center`, `buying_cost_center` \
+                 FROM `{TAB_ITEM_DEFAULT}` WHERE `company` = "
+            );
+            push_sql_str(&mut sql, company);
+            sql.push_str(" AND `parenttype` = 'Item' AND `parent` IN (");
+            push_sql_str_list(&mut sql, chunk.iter().map(String::as_str));
+            sql.push_str(");\n");
+        }
+    }
+    if !group_and_brand_parents.is_empty() {
+        for chunk in group_and_brand_parents.chunks(LOCK_BATCH_SIZE) {
+            let _ = write!(
+                sql,
+                "SELECT DISTINCT 18 AS `__rs`, `parent` FROM `{TAB_ITEM_DEFAULT}` WHERE `company` = "
+            );
+            push_sql_str(&mut sql, company);
+            sql.push_str(
+                " AND `parenttype` IN ('Item Group', 'Brand') \
+                  AND (`expense_account` IS NOT NULL AND `expense_account` <> '' \
+                    OR `selling_cost_center` IS NOT NULL AND `selling_cost_center` <> '' \
+                    OR `buying_cost_center` IS NOT NULL AND `buying_cost_center` <> '') \
+                  AND `parent` IN (",
+            );
+            push_sql_str_list(&mut sql, chunk.iter().map(String::as_str));
+            sql.push_str(");\n");
+        }
+    }
     append_common_item_uom_sle_rtt2(
         &mut sql,
         item_codes,
@@ -2971,6 +3027,7 @@ fn parse_company_rs10_row(
     let company_payment_terms: Option<String> = r.try_get("company_payment_terms")?;
     let has_custom_naming: i64 = r.try_get("has_custom_naming")?;
     let has_active_hooks_or_workflow: i64 = r.try_get("has_active_hooks_or_workflow")?;
+    let accounting_period_closed: i64 = r.try_get("accounting_period_closed")?;
     let has_any_sre: i64 = r.try_get("has_any_sre")?;
 
     Ok((
@@ -3004,6 +3061,8 @@ fn parse_company_rs10_row(
             rounding_method: singles.rounding_method,
             acc_frozen_upto: singles.acc_frozen_upto,
             stock_frozen_upto: singles.stock_frozen_upto,
+            accounting_period_closed: accounting_period_closed != 0,
+            disabled_or_frozen_accounts: BTreeSet::new(),
             fiscal_year,
             active_pricing_rules_exist: check_sale_guards && has_pr != 0,
             active_accounting_dimensions_exist: has_dims != 0,
@@ -3061,6 +3120,7 @@ fn parse_sale_rtt2_rows(
     let mut price_list = None;
     let mut payment_mode = None;
     let mut overridden_groups_or_brands: BTreeSet<String> = BTreeSet::new();
+    let mut disabled_or_frozen_accounts: BTreeSet<String> = BTreeSet::new();
     let mut uom_conversions = BTreeMap::new();
     let mut uom_whole_number = BTreeMap::new();
     let mut raw_prices: Vec<(Option<NaiveDateTime>, ItemPriceCandidate)> = Vec::new();
@@ -3132,6 +3192,7 @@ fn parse_sale_rtt2_rows(
                     item.income_account_override = r.try_get("income_account")?;
                     item.expense_account_override = r.try_get("expense_account")?;
                     item.selling_cost_center_override = r.try_get("selling_cost_center")?;
+                    item.buying_cost_center_override = r.try_get("buying_cost_center")?;
                 }
             }
             16 => {
@@ -3189,8 +3250,16 @@ fn parse_sale_rtt2_rows(
                     item.company_total_stock = r.try_get("company_total_stock")?;
                 }
             }
+            26 => {
+                let acct: String = r.try_get("name")?;
+                disabled_or_frozen_accounts.insert(acct);
+            }
             _ => {}
         }
+    }
+
+    if let Some(ref mut gs) = global_snap {
+        gs.disabled_or_frozen_accounts = disabled_or_frozen_accounts;
     }
 
     if !overridden_groups_or_brands.is_empty() {
@@ -3238,6 +3307,8 @@ fn parse_transfer_rtt2_rows(
 ) -> Result<TransferRtt2Parsed, EngineError> {
     let mut global_snap = None;
     let mut has_any_sre = false;
+    let mut overridden_groups_or_brands: BTreeSet<String> = BTreeSet::new();
+    let mut disabled_or_frozen_accounts: BTreeSet<String> = BTreeSet::new();
     let mut uom_conversions = BTreeMap::new();
     let mut uom_whole_number = BTreeMap::new();
     let mut series_before: BTreeMap<String, i64> = parity_prefixes
@@ -3259,6 +3330,19 @@ fn parse_transfer_rtt2_rows(
                     item.barcode = bc;
                 }
             }
+            15 => {
+                let parent: String = r.try_get("parent")?;
+                if let Some(item) = items_map.get_mut(&parent) {
+                    item.income_account_override = r.try_get("income_account")?;
+                    item.expense_account_override = r.try_get("expense_account")?;
+                    item.selling_cost_center_override = r.try_get("selling_cost_center")?;
+                    item.buying_cost_center_override = r.try_get("buying_cost_center")?;
+                }
+            }
+            18 => {
+                let p: String = r.try_get("parent")?;
+                overridden_groups_or_brands.insert(p);
+            }
             19 => {
                 let parent: String = r.try_get("parent")?;
                 let uom: String = r.try_get("uom")?;
@@ -3276,7 +3360,31 @@ fn parse_transfer_rtt2_rows(
                 let current: i32 = r.try_get("current")?;
                 series_before.insert(name, i64::from(current));
             }
+            26 => {
+                let acct: String = r.try_get("name")?;
+                disabled_or_frozen_accounts.insert(acct);
+            }
             _ => {}
+        }
+    }
+
+    if let Some(ref mut gs) = global_snap {
+        gs.disabled_or_frozen_accounts = disabled_or_frozen_accounts;
+    }
+
+    if !overridden_groups_or_brands.is_empty() {
+        for item in items_map.values_mut() {
+            if item
+                .item_group
+                .as_deref()
+                .is_some_and(|ig| overridden_groups_or_brands.contains(ig))
+                || item
+                    .brand
+                    .as_deref()
+                    .is_some_and(|b| overridden_groups_or_brands.contains(b))
+            {
+                item.has_group_or_brand_default_override = true;
+            }
         }
     }
 
@@ -3937,7 +4045,7 @@ async fn read_back_sale_parity_tables(
 
     let sii_sql = format!(
         "SELECT `idx`, `item_code`, `item_name`, `qty`, `stock_qty`, `uom`, `stock_uom`, \
-                `conversion_factor`, `price_list_rate`, `margin_type`, `margin_rate_or_amount`, `rate_with_margin`, `discount_percentage`, `discount_amount`, `base_rate_with_margin`, `rate`, `amount`, `net_rate`, `net_amount`, \
+                `conversion_factor`, `price_list_rate`, `base_price_list_rate`, `margin_type`, `margin_rate_or_amount`, `rate_with_margin`, `discount_percentage`, `discount_amount`, `base_rate_with_margin`, `rate`, `amount`, `net_rate`, `net_amount`, \
                 `base_rate`, `base_amount`, `base_net_rate`, `base_net_amount`, `incoming_rate`, `company_total_stock`, `image`, \
                 `warehouse`, `income_account`, `expense_account`, `cost_center` \
          FROM `{TAB_SALES_INVOICE_ITEM}` WHERE `parent` = ? ORDER BY `idx` ASC"
@@ -3954,6 +4062,7 @@ async fn read_back_sale_parity_tables(
             "stock_uom": r.try_get::<Option<String>, _>("stock_uom")?,
             "conversion_factor": r.try_get::<Decimal, _>("conversion_factor")?.to_string(),
             "price_list_rate": r.try_get::<Decimal, _>("price_list_rate")?.to_string(),
+            "base_price_list_rate": r.try_get::<Decimal, _>("base_price_list_rate")?.to_string(),
             "margin_type": r.try_get::<Option<String>, _>("margin_type")?,
             "margin_rate_or_amount": r.try_get::<Decimal, _>("margin_rate_or_amount")?.to_string(),
             "rate_with_margin": r.try_get::<Decimal, _>("rate_with_margin")?.to_string(),
@@ -4615,6 +4724,7 @@ mod tests {
         assert!(sql.contains(r"'Shop \'1\' - KMD'"));
         assert!(sql.contains("w.`parent_warehouse`"));
         assert!(sql.contains("w.`lft` <= sel.`lft` AND w.`rgt` >= sel.`rgt`"));
+        assert!(sql.contains("AS `end_of_life`"));
     }
 
     #[test]
@@ -4704,8 +4814,40 @@ mod tests {
         assert!(sql.contains("SELECT 23 AS `__rs`"));
         assert!(sql.contains("SELECT 24 AS `__rs`"));
         assert!(sql.contains("SELECT 25 AS `__rs`"));
+        assert!(sql.contains("AS `accounting_period_closed`"));
+        assert!(sql.contains("SELECT 26 AS `__rs`, `name` FROM `tabAccount`"));
         assert!(sql.contains("INNER JOIN `tabWarehouse` AS w ON w.`name` = b.`warehouse`"));
         assert!(sql.contains("GROUP BY b.`item_code`"));
+    }
+
+    #[test]
+    fn transfer_rtt2_sql_includes_accounting_period_disabled_accounts_and_item_defaults() {
+        let items = vec!["ITEM-1".to_string()];
+        let groups = vec!["Electronics".to_string()];
+        let uoms = vec!["Nos".to_string()];
+        let bins = vec![
+            ("ITEM-1".to_string(), "Dist Hub 1 - KMD".to_string()),
+            ("ITEM-1".to_string(), "Shop 1 - KMD".to_string()),
+        ];
+        let date = NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
+
+        let sql = build_transfer_rtt2_sql(
+            "KMD",
+            date,
+            &items,
+            &items,
+            &groups,
+            false,
+            &uoms,
+            &bins,
+            Some(&["MAT-STE-2026-"]),
+        );
+
+        assert!(sql.contains("AS `accounting_period_closed`"));
+        assert!(sql.contains("cd.`document_type` = 'Stock Entry'"));
+        assert!(sql.contains("SELECT 26 AS `__rs`, `name` FROM `tabAccount`"));
+        assert!(sql.contains("SELECT 15 AS `__rs`, `parent`, `income_account`, `expense_account`, `selling_cost_center`, `buying_cost_center`"));
+        assert!(sql.contains("SELECT DISTINCT 18 AS `__rs`, `parent` FROM `tabItem Default`"));
     }
 
     #[test]

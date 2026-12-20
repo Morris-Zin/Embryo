@@ -457,7 +457,7 @@ pub fn append_lock_and_load_items(
         let _ = write!(
             sql,
             "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, \
-                    `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, \
+                    `brand`, `stock_uom`, `disabled`, NULLIF(CAST(`end_of_life` AS CHAR), '0000-00-00') AS `end_of_life`, `has_variants`, `is_stock_item`, \
                     `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, \
                     `allow_negative_stock`, `enable_deferred_revenue`, `valuation_method`, \
                     `grant_commission`, `image` \

@@ -23,7 +23,7 @@ use khitmee_proto::{
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -219,6 +219,7 @@ fn golden_oracle_sale_vectors_match_erpnext_to_the_penny() {
                     brand: it["brand"].as_str().map(str::to_string),
                     stock_uom: it["stock_uom"].as_str().unwrap().to_string(),
                     disabled: it["disabled"].as_i64().unwrap_or(0) != 0,
+                    end_of_life: None,
                     has_variants: false,
                     is_stock_item: it["is_stock_item"].as_i64().unwrap_or(1) != 0,
                     is_sales_item: true,
@@ -235,6 +236,7 @@ fn golden_oracle_sale_vectors_match_erpnext_to_the_penny() {
                     income_account_override: None,
                     expense_account_override: None,
                     selling_cost_center_override: None,
+                    buying_cost_center_override: None,
                     has_group_or_brand_default_override: false,
                     has_item_tax_template: false,
                     is_product_bundle: false,
@@ -343,6 +345,8 @@ fn golden_oracle_sale_vectors_match_erpnext_to_the_penny() {
                 rounding_method: rounding,
                 acc_frozen_upto: None,
                 stock_frozen_upto: None,
+                accounting_period_closed: false,
+                disabled_or_frozen_accounts: BTreeSet::new(),
                 fiscal_year: Some("2026".to_string()),
                 active_pricing_rules_exist: false,
                 active_accounting_dimensions_exist: false,
@@ -645,6 +649,7 @@ fn golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustme
                 brand: it["brand"].as_str().map(str::to_string),
                 stock_uom: it["stock_uom"].as_str().unwrap().to_string(),
                 disabled: false,
+                end_of_life: None,
                 has_variants: false,
                 is_stock_item: true,
                 is_sales_item: true,
@@ -661,6 +666,7 @@ fn golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustme
                 income_account_override: None,
                 expense_account_override: None,
                 selling_cost_center_override: None,
+                buying_cost_center_override: None,
                 has_group_or_brand_default_override: false,
                 has_item_tax_template: false,
                 is_product_bundle: false,
@@ -743,6 +749,8 @@ fn golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustme
             rounding_method: rounding,
             acc_frozen_upto: None,
             stock_frozen_upto: None,
+            accounting_period_closed: false,
+            disabled_or_frozen_accounts: BTreeSet::new(),
             fiscal_year: Some("2026".to_string()),
             active_pricing_rules_exist: false,
             active_accounting_dimensions_exist: false,
