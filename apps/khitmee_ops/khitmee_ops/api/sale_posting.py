@@ -380,6 +380,14 @@ def _historical_receipt(existing, fingerprint, sale, legacy_fingerprint=None):
 		if doc := vouchers._load_idempotent_document(existing):
 			if existing.request_fingerprint != fingerprint and not vouchers._legacy_sale_matches(doc, sale):
 				return _conflict()
+			if cint(getattr(doc, "docstatus", 1)) != 1:
+				_response(409)
+				return {
+					"error": {
+						"code": "cancelled",
+						"message": vouchers._cancelled_voucher_message(doc.doctype, doc.name),
+					}
+				}
 			return vouchers._sale_response(doc, sale["printer_type"])
 	_response(409)
 	return {"error": {"code": "needs_review", "message": _(FAILURES["needs_review"])}}
@@ -521,20 +529,28 @@ def _post(request, token, payload):
 		if warehouse.company != payload["company"]:
 			raise PostingFailed("terms_changed")
 
-	doc = vouchers._create_sales_invoice(
-		payload["client_voucher_id"],
-		payload["warehouse"],
-		payload["customer"],
-		payload["price_list"],
-		payload["items"],
-		payload["payment_mode"],
-		payload["override_rate"],
-		prepared=meta,
-		fresh_snapshot=True,
-		check_scope=check_scope,
-		# Terms are checked after insert. A rollback must also roll back the number.
-		allow_independent_series=False,
-	)
+	from khitmee_ops.api.stock_locks import set_stock_retry_items, stock_retry_items
+
+	previous_retry_items = stock_retry_items()
+	retry_items = payload.get("stock_retry_items") or ()
+	if retry_items:
+		set_stock_retry_items(previous_retry_items | frozenset(retry_items))
+	try:
+		doc = vouchers._create_sales_invoice(
+			payload["client_voucher_id"],
+			payload["warehouse"],
+			payload["customer"],
+			payload["price_list"],
+			payload["items"],
+			payload["payment_mode"],
+			payload["override_rate"],
+			prepared=meta,
+			fresh_snapshot=True,
+			check_scope=check_scope,
+			allow_independent_series=False,
+		)
+	finally:
+		set_stock_retry_items(previous_retry_items)
 	_validate_terms(doc, payload)
 	vouchers._bind_reservation(row.idempotency_key, "Sales Invoice", doc.name)
 	_update(row, "posted", invoice=doc.name, claim_token=None, claim_until=None)
@@ -574,7 +590,7 @@ def _failure_code(error):
 	return "needs_review"
 
 
-def _record_failure(name, token, code):
+def _record_failure(name, token, code, *, retry_items=None):
 	row = _locked(name)
 	if not row or row.status != "posting" or row.claim_token != token:
 		frappe.db.rollback()
@@ -591,12 +607,20 @@ def _record_failure(name, token, code):
 		frappe.db.commit()
 		return 0
 	delay = 2 ** cint(row.attempts)
+	extra_fields = {}
+	if retry_items and getattr(row, "payload", None):
+		payload_data = json.loads(row.payload)
+		merged = sorted(set(payload_data.get("stock_retry_items") or ()) | {str(item) for item in retry_items if item})
+		if merged:
+			payload_data["stock_retry_items"] = merged
+			extra_fields["payload"] = _payload_json(payload_data)
 	_update(
 		row,
 		"pending",
 		claim_token=None,
 		claim_until=None,
 		next_attempt_at=now_datetime() + timedelta(seconds=delay),
+		**extra_fields,
 	)
 	frappe.db.commit()
 	return delay
@@ -604,6 +628,8 @@ def _record_failure(name, token, code):
 
 def post_next_sale(request_id):
 	"""Use the wake-up only as a signal. The durable head chooses the sale."""
+	from khitmee_ops.api.stock_locks import StockLockRestart
+
 	if not request_id:
 		return
 	claim = _claim()
@@ -623,7 +649,10 @@ def post_next_sale(request_id):
 		code = _failure_code(error)
 		if code == "needs_review":
 			frappe.logger(__name__).exception("Posting request %s failed", request.name)
-		delay = _record_failure(request.name, token, code)
+		if isinstance(error, StockLockRestart):
+			delay = _record_failure(request.name, token, code, retry_items=error.items)
+		else:
+			delay = _record_failure(request.name, token, code)
 	finally:
 		frappe.set_user(prior_actor)
 	if delay:

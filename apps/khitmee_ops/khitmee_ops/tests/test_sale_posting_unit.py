@@ -121,6 +121,52 @@ class TestSalePosting(unittest.TestCase):
 			)
 		prepare.assert_not_called()
 
+	def test_historical_receipt_rejects_cancelled_invoice(self):
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-CANCELLED", docstatus=2)
+		binding = SimpleNamespace(
+			request_fingerprint="same", reference_doctype="Sales Invoice", reference_name=doc.name
+		)
+		with (
+			patch.object(sale_posting, "_response") as set_status,
+			patch.object(vouchers, "_load_idempotent_document", return_value=doc),
+			patch.object(vouchers, "_sale_response") as receipt,
+		):
+			result = sale_posting._historical_receipt(binding, "same", {"printer_type": "voucher"})
+		set_status.assert_called_once_with(409)
+		self.assertEqual(result["error"]["code"], "cancelled")
+		receipt.assert_not_called()
+
+	def test_record_failure_persists_stock_lock_restart_retry_items(self):
+		row = SimpleNamespace(
+			name="REQ-1",
+			status="posting",
+			claim_token="tok-1",
+			attempts=1,
+			idempotency_key="k1",
+			request_fingerprint="fp1",
+			payload=json.dumps({"items": [{"item_code": "ITEM-1", "qty": 1}]}),
+			audit="[]",
+			cashier="cashier@example.com",
+		)
+		binding = SimpleNamespace(request_fingerprint="fp1", reference_name=None)
+		updated = {}
+
+		def capture_update(r, status_value, **fields):
+			updated["status"] = status_value
+			updated.update(fields)
+
+		with (
+			patch.object(sale_posting, "_locked", return_value=row),
+			patch.object(sale_posting, "_binding", return_value=binding),
+			patch.object(sale_posting, "_update", side_effect=capture_update),
+			patch.object(sale_posting, "now_datetime", return_value=datetime(2026, 11, 29, 12, 0)),
+			patch.object(sale_posting.frappe.db, "commit", create=True),
+		):
+			delay = sale_posting._record_failure("REQ-1", "tok-1", None, retry_items=frozenset({"ITEM-1"}))
+		self.assertGreater(delay, 0)
+		self.assertEqual(updated["status"], "pending")
+		self.assertEqual(json.loads(updated["payload"])["stock_retry_items"], ["ITEM-1"])
+
 	def test_sync_status_reports_a_cancelled_invoice_without_a_receipt(self):
 		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-CANCELLED", docstatus=2)
 		binding = test_vouchers_unit.AttrDict(

@@ -1763,7 +1763,7 @@ pub async fn nightly_reconcile(
             "SELECT \
                 `si`.`posting_date`, \
                 COALESCE(`sii`.`warehouse`, '') AS `warehouse`, \
-                CASE WHEN `si`.`is_return` = 1 AND `si`.`return_against` IS NULL \
+                CASE WHEN `si`.`is_return` = 1 AND COALESCE(`si`.`return_against`, '') = '' \
                      THEN 'unlinked_return' ELSE 'normal' END AS `bucket`, \
                 CAST(COALESCE(SUM(`sii`.`stock_qty`), 0) AS DECIMAL(24, 6)) AS `qty`, \
                 CAST(COALESCE(SUM(`sii`.`base_net_amount`), 0) AS DECIMAL(24, 6)) AS `base_amount` \
@@ -1773,7 +1773,7 @@ pub async fn nightly_reconcile(
                AND `si`.`docstatus` = 1 \
                AND `si`.`is_opening` != 'Yes' \
                AND `si`.`posting_date` BETWEEN ? AND ? \
-               AND (`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND `si`.`return_against` IS NULL)) \
+               AND (`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND COALESCE(`si`.`return_against`, '') = '')) \
                AND NOT EXISTS ( \
                    SELECT 1 FROM `{}` AS `rc` \
                    WHERE `rc`.`company` = `si`.`company` \

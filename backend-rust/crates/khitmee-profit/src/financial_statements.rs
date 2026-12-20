@@ -2284,7 +2284,7 @@ async fn authorize_financial_statement(
 
 async fn load_numeric_settings_on_conn(
     conn: &mut MySqlConnection,
-) -> Result<NumericSettings, EngineError> {
+) -> Result<Option<NumericSettings>, EngineError> {
     let rows = sqlx::query(
         "SELECT `field`, `value` FROM `tabSingles` \
          WHERE `doctype` = 'System Settings' AND `field` IN ('float_precision', 'rounding_method')",
@@ -2300,10 +2300,18 @@ async fn load_numeric_settings_on_conn(
             _ => {}
         }
     }
-    Ok(NumericSettings {
+    if let Some(raw) = rounding_raw.as_deref().map(str::trim).filter(|v| !v.is_empty())
+        && !matches!(
+            raw,
+            "Banker's Rounding (legacy)" | "Banker's Rounding" | "Commercial Rounding"
+        )
+    {
+        return Ok(None);
+    }
+    Ok(Some(NumericSettings {
         float_precision: parse_cint(float_raw.as_deref()),
         rounding_method: RoundingMethod::from_erpnext_str(rounding_raw.as_deref()),
-    })
+    }))
 }
 
 async fn load_accounts_settings_on_conn(
@@ -2832,7 +2840,10 @@ pub async fn run_financial_statement_report(
         tx.rollback().await?;
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
     };
-    let settings = load_numeric_settings_on_conn(&mut *tx).await?;
+    let Some(settings) = load_numeric_settings_on_conn(&mut *tx).await? else {
+        tx.rollback().await?;
+        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+    };
     let accounts_settings = load_accounts_settings_on_conn(&mut *tx).await?;
     let fiscal_years = load_fiscal_years_on_conn(&mut *tx, &filters.company).await?;
 
