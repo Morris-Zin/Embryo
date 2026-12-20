@@ -99,6 +99,7 @@ def _sample_sale_snapshot(*, voucher_no="ACC-SINV-2026-317830", grand_total="76.
 					"stock_uom": "Nos",
 					"conversion_factor": "1",
 					"price_list_rate": "38.09",
+					"base_price_list_rate": "38.09",
 					"margin_type": None,
 					"margin_rate_or_amount": "0",
 					"rate_with_margin": "38.09",

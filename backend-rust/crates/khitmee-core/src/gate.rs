@@ -44,6 +44,8 @@ pub struct GlobalAndCompanySnapshot {
     pub rounding_method: RoundingMethod,
     pub acc_frozen_upto: Option<NaiveDate>,
     pub stock_frozen_upto: Option<NaiveDate>,
+    pub accounting_period_closed: bool,
+    pub disabled_or_frozen_accounts: BTreeSet<String>,
     pub fiscal_year: Option<String>,
     pub active_pricing_rules_exist: bool,
     pub active_accounting_dimensions_exist: bool,
@@ -121,6 +123,7 @@ pub struct ItemSnapshot {
     pub brand: Option<String>,
     pub stock_uom: String,
     pub disabled: bool,
+    pub end_of_life: Option<NaiveDate>,
     pub has_variants: bool,
     pub is_stock_item: bool,
     pub is_sales_item: bool,
@@ -137,6 +140,7 @@ pub struct ItemSnapshot {
     pub income_account_override: Option<String>,
     pub expense_account_override: Option<String>,
     pub selling_cost_center_override: Option<String>,
+    pub buying_cost_center_override: Option<String>,
     pub has_group_or_brand_default_override: bool,
     pub has_item_tax_template: bool,
     pub is_product_bundle: bool,
@@ -342,19 +346,29 @@ pub fn validate_sale_set_a(
     {
         return Err(FallbackReason::TaxesOrDiscountsPresent);
     }
-    if g.active_pricing_rules_exist && !req.override_rate {
+    if g.active_pricing_rules_exist {
         return Err(FallbackReason::PricingRulesActive);
     }
     if g.acc_frozen_upto.is_some_and(|d| snap.posting_date <= d)
         || g.stock_frozen_upto.is_some_and(|d| snap.posting_date <= d)
+        || g.accounting_period_closed
     {
         return Err(FallbackReason::PeriodOrStockFrozen);
     }
     if g.fiscal_year.as_deref().unwrap_or("").is_empty() {
         return Err(FallbackReason::PeriodOrStockFrozen);
     }
-    let _debit_to = non_empty(g.default_receivable_account.as_deref())
+    let debit_to = non_empty(g.default_receivable_account.as_deref())
         .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    if g.disabled_or_frozen_accounts.contains(debit_to) {
+        return Err(FallbackReason::PeriodOrStockFrozen);
+    }
+    if !g.disable_rounded_total
+        && let Some(round_off) = non_empty(g.round_off_account.as_deref())
+        && g.disabled_or_frozen_accounts.contains(round_off)
+    {
+        return Err(FallbackReason::PeriodOrStockFrozen);
+    }
     let default_income = non_empty(g.default_income_account.as_deref())
         .ok_or(FallbackReason::MissingBinOrMasterData)?;
     let default_expense = non_empty(g.default_expense_account.as_deref())
@@ -376,6 +390,9 @@ pub fn validate_sale_set_a(
         g.default_inventory_account.as_deref(),
     )
     .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    if g.disabled_or_frozen_accounts.contains(wh_account.as_str()) {
+        return Err(FallbackReason::PeriodOrStockFrozen);
+    }
 
     // 3. Customer checks (#22 §1)
     let cust = snap
@@ -437,8 +454,13 @@ pub fn validate_sale_set_a(
             .payment_mode
             .as_ref()
             .ok_or(FallbackReason::MissingBinOrMasterData)?;
-        if !mop.enabled || non_empty(mop.default_account.as_deref()).is_none() {
+        let mop_acct = non_empty(mop.default_account.as_deref())
+            .ok_or(FallbackReason::MissingBinOrMasterData)?;
+        if !mop.enabled {
             return Err(FallbackReason::MissingBinOrMasterData);
+        }
+        if g.disabled_or_frozen_accounts.contains(mop_acct) {
+            return Err(FallbackReason::PeriodOrStockFrozen);
         }
         if let Some(acct_ccy) = non_empty(mop.account_currency.as_deref())
             && acct_ccy != g.company_currency
@@ -458,7 +480,11 @@ pub fn validate_sale_set_a(
             .get(code)
             .ok_or(FallbackReason::MissingBinOrMasterData)?;
 
-        if item.disabled || item.has_variants || !item.is_sales_item {
+        if item.disabled
+            || item.has_variants
+            || !item.is_sales_item
+            || item.end_of_life.is_some_and(|eol| eol <= snap.posting_date)
+        {
             return Err(FallbackReason::MissingBinOrMasterData);
         }
         if !item.is_stock_item || item.is_fixed_asset {
@@ -603,6 +629,11 @@ pub fn validate_sale_set_a(
         let expense_account = non_empty(item.expense_account_override.as_deref())
             .unwrap_or(default_expense)
             .to_string();
+        if g.disabled_or_frozen_accounts.contains(income_account.as_str())
+            || g.disabled_or_frozen_accounts.contains(expense_account.as_str())
+        {
+            return Err(FallbackReason::PeriodOrStockFrozen);
+        }
         let cost_center = non_empty(item.selling_cost_center_override.as_deref())
             .unwrap_or(default_cc)
             .to_string();
@@ -670,6 +701,7 @@ pub fn validate_transfer_set_a(
     }
     if g.acc_frozen_upto.is_some_and(|d| snap.posting_date <= d)
         || g.stock_frozen_upto.is_some_and(|d| snap.posting_date <= d)
+        || g.accounting_period_closed
     {
         return Err(FallbackReason::PeriodOrStockFrozen);
     }
@@ -695,18 +727,23 @@ pub fn validate_transfer_set_a(
     if src.name == dst.name || src.company != dst.company || src.company != g.company {
         return Err(FallbackReason::UnsupportedTransferMode);
     }
-    let _src_acct = resolve_warehouse_account(
+    let src_acct = resolve_warehouse_account(
         src,
         &snap.warehouses,
         g.default_inventory_account.as_deref(),
     )
     .ok_or(FallbackReason::MissingBinOrMasterData)?;
-    let _dst_acct = resolve_warehouse_account(
+    let dst_acct = resolve_warehouse_account(
         dst,
         &snap.warehouses,
         g.default_inventory_account.as_deref(),
     )
     .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    if g.disabled_or_frozen_accounts.contains(src_acct.as_str())
+        || g.disabled_or_frozen_accounts.contains(dst_acct.as_str())
+    {
+        return Err(FallbackReason::PeriodOrStockFrozen);
+    }
 
     let mut cumulative_source_qty: BTreeMap<&str, Decimal> = BTreeMap::new();
     let mut validated = Vec::with_capacity(req.items.len());
@@ -718,7 +755,10 @@ pub fn validate_transfer_set_a(
             .get(code)
             .ok_or(FallbackReason::MissingBinOrMasterData)?;
 
-        if item.disabled || item.has_variants {
+        if item.disabled
+            || item.has_variants
+            || item.end_of_life.is_some_and(|eol| eol <= snap.posting_date)
+        {
             return Err(FallbackReason::MissingBinOrMasterData);
         }
         if !item.is_stock_item || item.is_fixed_asset {
@@ -729,6 +769,13 @@ pub fn validate_transfer_set_a(
         }
         if item.allow_negative_stock {
             return Err(FallbackReason::NegativeStockOrZeroBalance);
+        }
+        if item.has_group_or_brand_default_override
+            || non_empty(item.expense_account_override.as_deref()).is_some()
+            || non_empty(item.selling_cost_center_override.as_deref()).is_some()
+            || non_empty(item.buying_cost_center_override.as_deref()).is_some()
+        {
+            return Err(FallbackReason::CustomDocTypeHooks);
         }
 
         let val_method_str = non_empty(item.valuation_method.as_deref())
@@ -1037,6 +1084,8 @@ mod tests {
             rounding_method: RoundingMethod::BankersLegacy,
             acc_frozen_upto: None,
             stock_frozen_upto: None,
+            accounting_period_closed: false,
+            disabled_or_frozen_accounts: BTreeSet::new(),
             fiscal_year: Some("2026".to_string()),
             active_pricing_rules_exist: false,
             active_accounting_dimensions_exist: false,
@@ -1079,6 +1128,7 @@ mod tests {
                 brand: None,
                 stock_uom: "Nos".to_string(),
                 disabled: false,
+                end_of_life: None,
                 has_variants: false,
                 is_stock_item: true,
                 is_sales_item: true,
@@ -1095,6 +1145,7 @@ mod tests {
                 income_account_override: None,
                 expense_account_override: None,
                 selling_cost_center_override: None,
+                buying_cost_center_override: None,
                 has_group_or_brand_default_override: false,
                 has_item_tax_template: false,
                 is_product_bundle: false,
@@ -1382,7 +1433,6 @@ mod tests {
             FallbackReason::NegativeStockOrZeroBalance
         );
 
-        // Pricing rule active (non-override fails closed, override_rate passes!)
         let (mut req, mut snap) = sample_sale_snap();
         snap.global.active_pricing_rules_exist = true;
         assert_eq!(
@@ -1391,7 +1441,10 @@ mod tests {
         );
         req.override_rate = true;
         req.items[0].rate = Some(dec("35.00"));
-        assert!(validate_sale_set_a(&req, &snap).is_ok());
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::PricingRulesActive
+        );
 
         // Customer credit limit on credit sale fails closed
         let (mut req, mut snap) = sample_sale_snap();
@@ -1478,6 +1531,167 @@ mod tests {
         snap.global.active_server_script_or_workflow_exists = true;
         assert_eq!(
             validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::CustomDocTypeHooks
+        );
+
+        let (req, mut snap) = sample_sale_snap();
+        snap.global.accounting_period_closed = true;
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::PeriodOrStockFrozen
+        );
+
+        let (req, mut snap) = sample_sale_snap();
+        snap.items.get_mut("KM-00001").unwrap().end_of_life =
+            Some(NaiveDate::from_ymd_opt(2026, 12, 5).unwrap());
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::MissingBinOrMasterData
+        );
+
+        let (req, mut snap) = sample_sale_snap();
+        snap.global
+            .disabled_or_frozen_accounts
+            .insert("Sales - KMD".to_string());
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::PeriodOrStockFrozen
+        );
+
+        let (req, mut snap) = sample_sale_snap();
+        snap.global
+            .disabled_or_frozen_accounts
+            .insert("Debtors - KMD".to_string());
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::PeriodOrStockFrozen
+        );
+
+        let (req, mut snap) = sample_sale_snap();
+        snap.global
+            .disabled_or_frozen_accounts
+            .insert("Cash - KMD".to_string());
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::PeriodOrStockFrozen
+        );
+    }
+
+    #[test]
+    fn transfer_gate_rejects_closed_period_eol_disabled_account_and_item_defaults() {
+        let base_snap = || {
+            let mut items = BTreeMap::new();
+            items.insert(
+                "KM-00001".to_string(),
+                ItemSnapshot {
+                    name: "KM-00001".to_string(),
+                    item_code: "KM-00001".to_string(),
+                    item_name: "Test Item".to_string(),
+                    description: Some("Test Item".to_string()),
+                    item_group: Some("Products".to_string()),
+                    brand: None,
+                    stock_uom: "Nos".to_string(),
+                    disabled: false,
+                    end_of_life: None,
+                    has_variants: false,
+                    is_stock_item: true,
+                    is_sales_item: true,
+                    is_fixed_asset: false,
+                    has_serial_no: false,
+                    has_batch_no: false,
+                    allow_negative_stock: false,
+                    enable_deferred_revenue: false,
+                    valuation_method: None,
+                    grant_commission: true,
+                    image: None,
+                    company_total_stock: None,
+                    barcode: None,
+                    income_account_override: None,
+                    expense_account_override: None,
+                    selling_cost_center_override: None,
+                    buying_cost_center_override: None,
+                    has_group_or_brand_default_override: false,
+                    has_item_tax_template: false,
+                    is_product_bundle: false,
+                },
+            );
+            let src = WarehouseSnapshot {
+                name: "Dist Hub 1 - KMD".to_string(),
+                company: "Khit Me Distribution".to_string(),
+                is_group: false,
+                disabled: false,
+                account: Some("Stock - Dist Hub 1 - KMD".to_string()),
+                parent_warehouse: None,
+                warehouse_type: None,
+            };
+            let dst = WarehouseSnapshot {
+                name: "Shop 1 - KMD".to_string(),
+                company: "Khit Me Distribution".to_string(),
+                is_group: false,
+                disabled: false,
+                account: Some("Stock - Shop 1 - KMD".to_string()),
+                parent_warehouse: None,
+                warehouse_type: None,
+            };
+            let mut warehouses = BTreeMap::new();
+            warehouses.insert(src.name.clone(), src.clone());
+            warehouses.insert(dst.name.clone(), dst.clone());
+            TransferGateSnapshot {
+                posting_date: NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+                global: sample_global(),
+                source_warehouse: Some(src),
+                target_warehouse: Some(dst),
+                items,
+                uom_conversions: BTreeMap::new(),
+                uom_whole_number: BTreeMap::new(),
+                bins: BTreeMap::new(),
+                warehouses,
+            }
+        };
+        let req = SubmitTransferRequest {
+            client_voucher_id: "tr-guards".to_string(),
+            source_warehouse: "Dist Hub 1 - KMD".to_string(),
+            target_warehouse: "Shop 1 - KMD".to_string(),
+            transfer_mode: TransferMode::Direct,
+            outgoing_stock_entry: None,
+            items: vec![VoucherItemInput {
+                item_code: "KM-00001".to_string(),
+                qty: dec("1"),
+                uom: Some("Nos".to_string()),
+                rate: None,
+            }],
+            printer_type: PrinterType::Voucher,
+        };
+
+        let mut snap = base_snap();
+        snap.global.accounting_period_closed = true;
+        assert_eq!(
+            validate_transfer_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::PeriodOrStockFrozen
+        );
+
+        let mut snap = base_snap();
+        snap.global
+            .disabled_or_frozen_accounts
+            .insert("Stock - Shop 1 - KMD".to_string());
+        assert_eq!(
+            validate_transfer_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::PeriodOrStockFrozen
+        );
+
+        let mut snap = base_snap();
+        snap.items.get_mut("KM-00001").unwrap().end_of_life =
+            Some(NaiveDate::from_ymd_opt(2020, 1, 1).unwrap());
+        assert_eq!(
+            validate_transfer_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::MissingBinOrMasterData
+        );
+
+        let mut snap = base_snap();
+        snap.items.get_mut("KM-00001").unwrap().expense_account_override =
+            Some("Administrative Expenses - KMD".to_string());
+        assert_eq!(
+            validate_transfer_set_a(&req, &snap).unwrap_err(),
             FallbackReason::CustomDocTypeHooks
         );
     }
