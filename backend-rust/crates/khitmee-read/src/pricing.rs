@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use chrono::NaiveDateTime;
+use chrono::{Duration, NaiveDate, NaiveDateTime};
 use khitmee_proto::EngineError;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
@@ -16,11 +16,60 @@ use crate::sql_escape::{push_sql_str, push_sql_str_list};
 
 const SQL_IN_BATCH_SIZE: usize = 500;
 
+fn fixed_iana_offset_minutes(tz: &str) -> Option<i64> {
+    match tz.trim() {
+        "" | "Asia/Kolkata" | "Asia/Calcutta" | "Asia/Colombo" => Some(5 * 60 + 30),
+        "UTC" | "Etc/UTC" | "GMT" | "Etc/GMT" => Some(0),
+        "Asia/Yangon" | "Asia/Rangoon" => Some(6 * 60 + 30),
+        "Asia/Bangkok" | "Asia/Ho_Chi_Minh" | "Asia/Saigon" | "Asia/Jakarta" | "Asia/Phnom_Penh"
+        | "Asia/Vientiane" => Some(7 * 60),
+        "Asia/Singapore" | "Asia/Kuala_Lumpur" | "Asia/Shanghai" | "Asia/Hong_Kong"
+        | "Asia/Manila" | "Asia/Taipei" => Some(8 * 60),
+        "Asia/Tokyo" | "Asia/Seoul" => Some(9 * 60),
+        "Asia/Dhaka" => Some(6 * 60),
+        "Asia/Dubai" | "Asia/Muscat" => Some(4 * 60),
+        _ => None,
+    }
+}
+
+async fn resolve_site_today_from_tz(
+    pool: &MySqlPool,
+    time_zone: Option<&str>,
+    utc_now: NaiveDateTime,
+) -> Result<NaiveDate, EngineError> {
+    let tz = time_zone.map(str::trim).unwrap_or("");
+    if let Some(offset_min) = fixed_iana_offset_minutes(tz) {
+        return Ok((utc_now + Duration::minutes(offset_min)).date());
+    }
+    let converted: Option<NaiveDateTime> = sqlx::query_scalar(
+        "SELECT CAST(CONVERT_TZ(?, 'UTC', ?) AS DATETIME(6))",
+    )
+    .bind(utc_now)
+    .bind(tz)
+    .fetch_one(pool)
+    .await?;
+    Ok(converted.unwrap_or(utc_now).date())
+}
+
+async fn resolve_site_today(pool: &MySqlPool) -> Result<NaiveDate, EngineError> {
+    let (tz, utc_now): (Option<String>, NaiveDateTime) = sqlx::query_as(
+        "SELECT (SELECT `value` FROM `tabSingles` \
+                 WHERE `doctype` = 'System Settings' AND `field` = 'time_zone' LIMIT 1), \
+                CAST(UTC_TIMESTAMP(6) AS DATETIME(6))",
+    )
+    .fetch_one(pool)
+    .await?;
+    resolve_site_today_from_tz(pool, tz.as_deref(), utc_now).await
+}
+
 #[derive(Debug, Clone)]
 pub struct PriceCandidate {
     pub price_list_rate: Decimal,
     pub uom: String,
     pub customer: String,
+    pub valid_from: Option<NaiveDate>,
+    pub valid_upto: Option<NaiveDate>,
+    pub packing_unit: i32,
     pub modified: Option<NaiveDateTime>,
 }
 
@@ -32,6 +81,9 @@ struct CombinedPriceBinRow {
     uom: Option<String>,
     customer: Option<String>,
     actual_qty: Option<Decimal>,
+    valid_from: Option<String>,
+    valid_upto: Option<String>,
+    packing_unit: Option<i32>,
     #[allow(dead_code)]
     modified: Option<NaiveDateTime>,
 }
@@ -42,11 +94,77 @@ struct BinQtyRow {
     actual_qty: Option<Decimal>,
 }
 
-/// Exact replica of `khitmee_ops.api.search._pick_price`:
-/// 1. Prefer customer-specific rows if any exist for `customer`, else general rows (`customer == ""`).
-/// 2. Within that pool (already ordered by `modified DESC`), prefer UOM in order `[requested_uom, stock_uom]`
-///    (deduplicated, skipping empty strings).
-/// 3. Last resort: blank-UOM (`""`) row in the pool. Never pick an arbitrary unrelated UOM.
+fn parse_opt_date(raw: Option<&str>) -> Option<NaiveDate> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "0000-00-00")
+        .and_then(|s| NaiveDate::parse_from_str(&s[..s.len().min(10)], "%Y-%m-%d").ok())
+}
+
+fn sort_price_candidates(cands: &mut [PriceCandidate]) {
+    cands.sort_by(|a, b| {
+        b.customer
+            .cmp(&a.customer)
+            .then_with(|| b.valid_from.cmp(&a.valid_from))
+            .then_with(|| b.uom.cmp(&a.uom))
+            .then_with(|| b.packing_unit.cmp(&a.packing_unit))
+            .then_with(|| b.modified.cmp(&a.modified))
+    });
+}
+
+fn candidate_active_on(c: &PriceCandidate, today: NaiveDate) -> bool {
+    c.valid_from.is_none_or(|d| d <= today) && c.valid_upto.is_none_or(|d| d >= today)
+}
+
+fn pick_from_ordered<'a>(
+    ordered: &[&'a PriceCandidate],
+    target_uom: &str,
+    customer_trimmed: Option<&str>,
+) -> Option<&'a PriceCandidate> {
+    let eligible: Vec<&'a PriceCandidate> = ordered
+        .iter()
+        .copied()
+        .filter(|row| row.uom == target_uom || row.uom.is_empty())
+        .collect();
+    if eligible.is_empty() {
+        return None;
+    }
+    let mut pool: Vec<&'a PriceCandidate> = if let Some(cust) = customer_trimmed {
+        let cust_rows: Vec<&'a PriceCandidate> = eligible
+            .iter()
+            .copied()
+            .filter(|row| row.customer == cust)
+            .collect();
+        if !cust_rows.is_empty() {
+            cust_rows
+        } else {
+            eligible
+                .into_iter()
+                .filter(|row| row.customer.is_empty())
+                .collect()
+        }
+    } else {
+        eligible
+            .into_iter()
+            .filter(|row| row.customer.is_empty())
+            .collect()
+    };
+    pool.sort_by(|a, b| {
+        b.valid_from
+            .cmp(&a.valid_from)
+            .then_with(|| (b.uom == target_uom).cmp(&(a.uom == target_uom)))
+            .then_with(|| b.uom.cmp(&a.uom))
+            .then_with(|| b.packing_unit.cmp(&a.packing_unit))
+            .then_with(|| b.modified.cmp(&a.modified))
+    });
+    for row in pool {
+        let pu = row.packing_unit;
+        if pu == 0 || pu == 1 {
+            return Some(row);
+        }
+    }
+    None
+}
+
 pub fn pick_price<'a>(
     candidates: &'a [PriceCandidate],
     requested_uom: Option<&str>,
@@ -54,63 +172,67 @@ pub fn pick_price<'a>(
     customer: Option<&str>,
 ) -> Option<&'a PriceCandidate> {
     let customer_trimmed = customer.map(str::trim).filter(|c| !c.is_empty());
-
-    let mut uom_order: Vec<&str> = Vec::with_capacity(2);
-    if let Some(req_u) = requested_uom.map(str::trim).filter(|u| !u.is_empty()) {
-        uom_order.push(req_u);
-    }
-    let stock_u = stock_uom.trim();
-    if !stock_u.is_empty() && !uom_order.contains(&stock_u) {
-        uom_order.push(stock_u);
-    }
-
-    let select_for_uom = |target_uom: &str| -> Option<&'a PriceCandidate> {
-        let eligible: Vec<&PriceCandidate> = candidates
-            .iter()
-            .filter(|row| row.uom == target_uom || row.uom.is_empty())
-            .collect();
-        if eligible.is_empty() {
-            return None;
-        }
-        let customer_specific: Vec<&PriceCandidate> = if let Some(cust) = customer_trimmed {
-            eligible
-                .iter()
-                .copied()
-                .filter(|row| row.customer == cust)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let pool: Vec<&PriceCandidate> = if !customer_specific.is_empty() {
-            customer_specific
-        } else {
-            eligible
-                .into_iter()
-                .filter(|row| row.customer.is_empty())
-                .collect()
-        };
-        pool.iter()
-            .copied()
-            .find(|row| row.uom == target_uom)
-            .or_else(|| pool.into_iter().find(|row| row.uom.is_empty()))
-    };
-
-    for target_uom in uom_order {
-        if let Some(found) = select_for_uom(target_uom) {
-            return Some(found);
-        }
-    }
-
-    if let Some(cust) = customer_trimmed
-        && let Some(found) = candidates
-            .iter()
-            .find(|row| row.customer == cust && row.uom.is_empty())
-    {
-        return Some(found);
-    }
-    candidates
+    let all_refs: Vec<&PriceCandidate> = candidates
         .iter()
-        .find(|row| row.customer.is_empty() && row.uom.is_empty())
+        .filter(|row| {
+            row.customer.is_empty() || customer_trimmed.is_some_and(|c| row.customer == c)
+        })
+        .collect();
+
+    let req_u = requested_uom
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| stock_uom.trim());
+    let stock_u = stock_uom.trim();
+
+    if !req_u.is_empty() {
+        let has_initial = all_refs
+            .iter()
+            .any(|row| row.uom == req_u || row.uom.is_empty());
+        if has_initial {
+            return pick_from_ordered(&all_refs, req_u, customer_trimmed);
+        }
+        if !stock_u.is_empty() && req_u != stock_u {
+            return pick_from_ordered(&all_refs, stock_u, customer_trimmed);
+        }
+        return None;
+    }
+
+    if !stock_u.is_empty() {
+        return pick_from_ordered(&all_refs, stock_u, customer_trimmed);
+    }
+
+    pick_from_ordered(&all_refs, "", customer_trimmed)
+}
+
+pub fn pick_price_rate(
+    candidates: &[PriceCandidate],
+    requested_uom: Option<&str>,
+    stock_uom: &str,
+    customer: Option<&str>,
+    conversion_factor: Option<Decimal>,
+    price_not_uom_dependent: bool,
+) -> Decimal {
+    let Some(picked) = pick_price(candidates, requested_uom, stock_uom, customer) else {
+        return Decimal::ZERO;
+    };
+    let req_u = requested_uom
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| stock_uom.trim());
+    let stock_u = stock_uom.trim();
+    let should_scale = !price_not_uom_dependent
+        && !req_u.is_empty()
+        && req_u != stock_u
+        && (picked.uom.is_empty() || picked.uom == stock_u);
+    if should_scale {
+        let factor = conversion_factor
+            .filter(|cf| !cf.is_zero())
+            .unwrap_or(Decimal::ONE);
+        picked.price_list_rate * factor
+    } else {
+        picked.price_list_rate
+    }
 }
 
 /// Fetch live `tabBin.actual_qty` ONLY (used when `search_items(..., include_rates=false)`).
@@ -168,6 +290,7 @@ pub async fn fetch_live_rates_and_quantities(
         return Ok((rates, quantities));
     }
 
+    let site_today = resolve_site_today(pool).await?;
     let customer_bind = customer.map(str::trim).unwrap_or("");
     let mut price_candidates: HashMap<String, Vec<PriceCandidate>> = HashMap::new();
     let mut bin_qty: HashMap<String, Decimal> = HashMap::new();
@@ -175,7 +298,10 @@ pub async fn fetch_live_rates_and_quantities(
     for chunk in items.chunks(SQL_IN_BATCH_SIZE) {
         let mut qb = QueryBuilder::new(
             "SELECT 'price' AS row_kind, item_code, price_list_rate, uom, customer, \
-             CAST(NULL AS DECIMAL(21,9)) AS actual_qty, modified \
+             CAST(NULL AS DECIMAL(21,9)) AS actual_qty, \
+             NULLIF(CAST(valid_from AS CHAR), '0000-00-00') AS valid_from, \
+             NULLIF(CAST(valid_upto AS CHAR), '0000-00-00') AS valid_upto, \
+             packing_unit, modified \
              FROM `tabItem Price` \
              WHERE price_list = ",
         );
@@ -187,17 +313,20 @@ pub async fn fetch_live_rates_and_quantities(
                 separated.push_bind(code.as_str());
             }
         }
+        qb.push(") AND (valid_from IS NULL OR valid_from <= ");
+        qb.push_bind(site_today);
+        qb.push(") AND (valid_upto IS NULL OR valid_upto >= ");
+        qb.push_bind(site_today);
         qb.push(
-            ") AND (valid_from IS NULL OR valid_from <= CURDATE()) \
-             AND (valid_upto IS NULL OR valid_upto >= CURDATE()) \
-             AND (batch_no IS NULL OR batch_no = '') \
-             AND (customer IS NULL OR customer = '' OR customer = ",
+            ") AND (batch_no IS NULL OR batch_no = '') \
+             AND ((COALESCE(customer, '') = '' AND COALESCE(supplier, '') = '') OR customer = NULLIF(",
         );
         qb.push_bind(customer_bind);
         qb.push(
-            ") UNION ALL \
+            ", '')) UNION ALL \
              SELECT 'bin' AS row_kind, item_code, CAST(NULL AS DECIMAL(21,9)) AS price_list_rate, \
-             NULL AS uom, NULL AS customer, actual_qty, NULL AS modified \
+             NULL AS uom, NULL AS customer, actual_qty, \
+             NULL AS valid_from, NULL AS valid_upto, NULL AS packing_unit, NULL AS modified \
              FROM `tabBin` WHERE warehouse = ",
         );
         qb.push_bind(warehouse);
@@ -208,7 +337,7 @@ pub async fn fetch_live_rates_and_quantities(
                 separated.push_bind(code.as_str());
             }
         }
-        qb.push(") ORDER BY modified DESC");
+        qb.push(")");
 
         let combined: Vec<CombinedPriceBinRow> = qb.build_query_as().fetch_all(pool).await?;
         for entry in combined {
@@ -225,10 +354,17 @@ pub async fn fetch_live_rates_and_quantities(
                         price_list_rate: entry.price_list_rate.unwrap_or(Decimal::ZERO),
                         uom: entry.uom.unwrap_or_default(),
                         customer: entry.customer.unwrap_or_default(),
+                        valid_from: parse_opt_date(entry.valid_from.as_deref()),
+                        valid_upto: parse_opt_date(entry.valid_upto.as_deref()),
+                        packing_unit: entry.packing_unit.unwrap_or(0),
                         modified: entry.modified,
                     });
             }
         }
+    }
+
+    for cands in price_candidates.values_mut() {
+        sort_price_candidates(cands);
     }
 
     for (item_code, stock_uom) in items {
@@ -276,6 +412,8 @@ pub fn build_search_items_combined_sql(
          CAST(NULL AS DECIMAL(21,9)) AS price_list_rate, \
          CAST(NULL AS CHAR(140)) AS uom, CAST(NULL AS CHAR(140)) AS customer, \
          CAST(NULL AS DECIMAL(21,9)) AS actual_qty, \
+         CAST(NULL AS CHAR(20)) AS valid_from, CAST(NULL AS CHAR(20)) AS valid_upto, \
+         CAST(NULL AS SIGNED) AS packing_unit, \
          CAST(NULL AS DATETIME(6)) AS modified \
          FROM `tabWarehouse` WHERE name = ",
     );
@@ -288,6 +426,8 @@ pub fn build_search_items_combined_sql(
              CAST(NULL AS DECIMAL(21,9)) AS price_list_rate, \
              CAST(NULL AS CHAR(140)) AS uom, CAST(NULL AS CHAR(140)) AS customer, \
              CAST(NULL AS DECIMAL(21,9)) AS actual_qty, \
+             CAST(NULL AS CHAR(20)) AS valid_from, CAST(NULL AS CHAR(20)) AS valid_upto, \
+             CAST(NULL AS SIGNED) AS packing_unit, \
              (SELECT MAX(modified) FROM `tabItem`) AS modified",
         );
     }
@@ -296,10 +436,21 @@ pub fn build_search_items_combined_sql(
         let pl = price_list.unwrap_or("");
         sql.push_str(
             " UNION ALL \
+             SELECT 'tz' AS row_kind, \
+             (SELECT `value` FROM `tabSingles` WHERE `doctype` = 'System Settings' AND `field` = 'time_zone' LIMIT 1) AS item_code, \
+             CAST(NULL AS DECIMAL(21,9)) AS price_list_rate, \
+             CAST(NULL AS CHAR(140)) AS uom, CAST(NULL AS CHAR(140)) AS customer, \
+             CAST(NULL AS DECIMAL(21,9)) AS actual_qty, \
+             CAST(NULL AS CHAR(20)) AS valid_from, CAST(NULL AS CHAR(20)) AS valid_upto, \
+             CAST(NULL AS SIGNED) AS packing_unit, \
+             CAST(UTC_TIMESTAMP(6) AS DATETIME(6)) AS modified \
+             UNION ALL \
              SELECT 'pl' AS row_kind, name AS item_code, \
              CAST(selling AS DECIMAL(21,9)) AS price_list_rate, \
-             CAST(NULL AS CHAR(140)) AS uom, CAST(NULL AS CHAR(140)) AS customer, \
+             CAST(price_not_uom_dependent AS CHAR(140)) AS uom, CAST(NULL AS CHAR(140)) AS customer, \
              CAST(enabled AS DECIMAL(21,9)) AS actual_qty, \
+             CAST(NULL AS CHAR(20)) AS valid_from, CAST(NULL AS CHAR(20)) AS valid_upto, \
+             CAST(NULL AS SIGNED) AS packing_unit, \
              CAST(NULL AS DATETIME(6)) AS modified \
              FROM `tabPrice List` WHERE name = ",
         );
@@ -313,7 +464,10 @@ pub fn build_search_items_combined_sql(
             sql.push_str(
                 " UNION ALL \
                  SELECT 'price' AS row_kind, item_code, price_list_rate, uom, customer, \
-                 CAST(NULL AS DECIMAL(21,9)) AS actual_qty, modified \
+                 CAST(NULL AS DECIMAL(21,9)) AS actual_qty, \
+                 NULLIF(CAST(valid_from AS CHAR), '0000-00-00') AS valid_from, \
+                 NULLIF(CAST(valid_upto AS CHAR), '0000-00-00') AS valid_upto, \
+                 CAST(packing_unit AS SIGNED) AS packing_unit, modified \
                  FROM `tabItem Price` \
                  WHERE price_list = ",
             );
@@ -321,13 +475,13 @@ pub fn build_search_items_combined_sql(
             sql.push_str(" AND selling = 1 AND item_code IN (");
             push_sql_str_list(&mut sql, items.iter().map(|&(code, _)| code));
             sql.push_str(
-                ") AND (valid_from IS NULL OR valid_from <= CURDATE()) \
-                 AND (valid_upto IS NULL OR valid_upto >= CURDATE()) \
+                ") AND (valid_from IS NULL OR valid_from <= DATE_ADD(UTC_DATE(), INTERVAL 1 DAY)) \
+                 AND (valid_upto IS NULL OR valid_upto >= DATE_SUB(UTC_DATE(), INTERVAL 1 DAY)) \
                  AND (batch_no IS NULL OR batch_no = '') \
-                 AND (customer IS NULL OR customer = '' OR customer = ",
+                 AND ((COALESCE(customer, '') = '' AND COALESCE(supplier, '') = '') OR customer = NULLIF(",
             );
             push_sql_str(&mut sql, customer_bind);
-            sql.push(')');
+            sql.push_str(", ''))");
         }
 
         sql.push_str(
@@ -335,6 +489,8 @@ pub fn build_search_items_combined_sql(
              SELECT 'bin' AS row_kind, item_code, \
              CAST(NULL AS DECIMAL(21,9)) AS price_list_rate, \
              CAST(NULL AS CHAR(140)) AS uom, CAST(NULL AS CHAR(140)) AS customer, actual_qty, \
+             CAST(NULL AS CHAR(20)) AS valid_from, CAST(NULL AS CHAR(20)) AS valid_upto, \
+             CAST(NULL AS SIGNED) AS packing_unit, \
              CAST(NULL AS DATETIME(6)) AS modified \
              FROM `tabBin` WHERE warehouse = ",
         );
@@ -356,7 +512,7 @@ pub fn build_search_items_combined_sql(
 /// in **ONE SINGLE text-protocol (`COM_QUERY`) MariaDB roundtrip** (0 `PREPARE`/`CLOSE` RTTs!).
 pub async fn fetch_search_items_combined_batch(
     pool: &MySqlPool,
-    items: &[(&str, &str)], // (item_code, stock_uom), max 25 items
+    items: &[(&str, &str, Option<Decimal>)],
     warehouse: &str,
     price_list: Option<&str>,
     include_rates: bool,
@@ -364,8 +520,9 @@ pub async fn fetch_search_items_combined_batch(
     requested_uom: Option<&str>,
     include_db_watermark: bool,
 ) -> Result<SearchItemsBatchResult, EngineError> {
+    let sql_items: Vec<(&str, &str)> = items.iter().map(|&(c, u, _)| (c, u)).collect();
     let sql = build_search_items_combined_sql(
-        items,
+        &sql_items,
         warehouse,
         price_list,
         include_rates,
@@ -377,6 +534,9 @@ pub async fn fetch_search_items_combined_batch(
 
     let mut warehouse_exists = false;
     let mut price_list_valid = !include_rates;
+    let mut price_not_uom_dependent = false;
+    let mut site_tz: Option<String> = None;
+    let mut utc_now: Option<NaiveDateTime> = None;
     let mut max_item_modified: Option<NaiveDateTime> = None;
     let mut price_candidates: HashMap<String, Vec<PriceCandidate>> = HashMap::new();
     let mut bin_qty: HashMap<String, Decimal> = HashMap::new();
@@ -390,6 +550,10 @@ pub async fn fetch_search_items_combined_batch(
             "wm" => {
                 max_item_modified = row.try_get("modified")?;
             }
+            "tz" => {
+                site_tz = row.try_get("item_code")?;
+                utc_now = row.try_get("modified")?;
+            }
             "pl" => {
                 let selling: Decimal = row
                     .try_get::<Option<Decimal>, _>("price_list_rate")?
@@ -397,6 +561,10 @@ pub async fn fetch_search_items_combined_batch(
                 let enabled: Decimal = row
                     .try_get::<Option<Decimal>, _>("actual_qty")?
                     .unwrap_or(Decimal::ZERO);
+                let not_uom_dep: Option<String> = row.try_get("uom")?;
+                price_not_uom_dependent = not_uom_dep
+                    .as_deref()
+                    .is_some_and(|s| matches!(s.trim(), "1" | "true" | "True"));
                 price_list_valid = !selling.is_zero() && !enabled.is_zero();
             }
             "bin" => {
@@ -418,6 +586,11 @@ pub async fn fetch_search_items_combined_batch(
                     let cust = row
                         .try_get::<Option<String>, _>("customer")?
                         .unwrap_or_default();
+                    let valid_from_raw: Option<String> = row.try_get("valid_from")?;
+                    let valid_upto_raw: Option<String> = row.try_get("valid_upto")?;
+                    let packing_unit = row
+                        .try_get::<Option<i64>, _>("packing_unit")?
+                        .unwrap_or(0) as i32;
                     let modified: Option<NaiveDateTime> = row.try_get("modified")?;
                     price_candidates
                         .entry(code)
@@ -426,6 +599,9 @@ pub async fn fetch_search_items_combined_batch(
                             price_list_rate: rate,
                             uom,
                             customer: cust,
+                            valid_from: parse_opt_date(valid_from_raw.as_deref()),
+                            valid_upto: parse_opt_date(valid_upto_raw.as_deref()),
+                            packing_unit,
                             modified,
                         });
                 }
@@ -434,20 +610,33 @@ pub async fn fetch_search_items_combined_batch(
         }
     }
 
-    for cands in price_candidates.values_mut() {
-        if cands.len() > 1 {
-            cands.sort_by(|a, b| b.modified.cmp(&a.modified));
+    if include_rates && !price_candidates.is_empty() {
+        let site_today = match utc_now {
+            Some(utc) => resolve_site_today_from_tz(pool, site_tz.as_deref(), utc).await?,
+            None => resolve_site_today(pool).await?,
+        };
+        for cands in price_candidates.values_mut() {
+            cands.retain(|c| candidate_active_on(c, site_today));
+            sort_price_candidates(cands);
         }
     }
 
     let mut rates = HashMap::with_capacity(items.len());
     let mut quantities = HashMap::with_capacity(items.len());
-    for &(item_code, stock_uom) in items {
+    for &(item_code, stock_uom, conversion_factor) in items {
         let rate_dec = if include_rates {
             price_candidates
                 .get(item_code)
-                .and_then(|cands| pick_price(cands, requested_uom, stock_uom, customer))
-                .map(|p| p.price_list_rate)
+                .map(|cands| {
+                    pick_price_rate(
+                        cands,
+                        requested_uom,
+                        stock_uom,
+                        customer,
+                        conversion_factor,
+                        price_not_uom_dependent,
+                    )
+                })
                 .unwrap_or(Decimal::ZERO)
         } else {
             Decimal::ZERO
@@ -475,6 +664,9 @@ mod tests {
             price_list_rate: rate.parse().unwrap(),
             uom: uom.to_string(),
             customer: customer.to_string(),
+            valid_from: None,
+            valid_upto: None,
+            packing_unit: 0,
             modified: None,
         }
     }
@@ -540,7 +732,10 @@ mod tests {
                 price_list_rate: "10.00".parse().unwrap(),
                 uom: "Nos".into(),
                 customer: String::new(),
-                modified: chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
+                valid_from: chrono::NaiveDate::from_ymd_opt(2026, 1, 1),
+                valid_upto: None,
+                packing_unit: 0,
+                modified: chrono::NaiveDate::from_ymd_opt(2026, 1, 2)
                     .unwrap()
                     .and_hms_opt(10, 0, 0),
             },
@@ -548,14 +743,52 @@ mod tests {
                 price_list_rate: "15.00".parse().unwrap(),
                 uom: "Nos".into(),
                 customer: String::new(),
-                modified: chrono::NaiveDate::from_ymd_opt(2026, 1, 2)
+                valid_from: chrono::NaiveDate::from_ymd_opt(2026, 1, 5),
+                valid_upto: None,
+                packing_unit: 0,
+                modified: chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
                     .unwrap()
                     .and_hms_opt(10, 0, 0),
             },
         ];
-        price_rows.sort_by(|a, b| b.modified.cmp(&a.modified));
+        sort_price_candidates(&mut price_rows);
         let newest = pick_price(&price_rows, Some("Nos"), "Nos", None).unwrap();
         assert_eq!(newest.price_list_rate, "15.00".parse::<Decimal>().unwrap());
+
+        let packed_only = vec![PriceCandidate {
+            price_list_rate: "99.00".parse().unwrap(),
+            uom: "Nos".into(),
+            customer: String::new(),
+            valid_from: None,
+            valid_upto: None,
+            packing_unit: 12,
+            modified: None,
+        }];
+        assert!(pick_price(&packed_only, Some("Nos"), "Nos", None).is_none());
+
+        let stock_only = vec![cand("50.00", "Nos", "")];
+        assert_eq!(
+            pick_price_rate(
+                &stock_only,
+                Some("Box"),
+                "Nos",
+                None,
+                Some(Decimal::from(10)),
+                false
+            ),
+            "500.00".parse::<Decimal>().unwrap()
+        );
+        assert_eq!(
+            pick_price_rate(
+                &stock_only,
+                Some("Box"),
+                "Nos",
+                None,
+                Some(Decimal::from(10)),
+                true
+            ),
+            "50.00".parse::<Decimal>().unwrap()
+        );
 
         let sql_fallback = build_search_items_combined_sql(
             &[("KM-00001", "Nos")],

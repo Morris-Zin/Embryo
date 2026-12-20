@@ -659,6 +659,7 @@ def _create_sales_invoice(
 	if payment_mode:
 		doc.flags.khitmee_counter_autopay = True
 	if override_rate:
+		doc.ignore_pricing_rule = 1
 		doc.flags.ignore_pricing_rule = True
 
 	doc.docstatus = 1

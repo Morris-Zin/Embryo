@@ -136,7 +136,7 @@ pub fn build_sale_gl_and_ple(
             .entry((line.income_account.clone(), line.cost_center.clone()))
             .or_insert(Decimal::ZERO) += line.base_net_amount;
     }
-    let against_income = distinct_income_accounts.join(", ");
+    let against_income = distinct_income_accounts.join(",");
 
     let payable = flt(spec.payable_total, prec, rm);
 
@@ -233,7 +233,10 @@ pub fn build_sale_gl_and_ple(
         let round_cc = spec
             .round_off_cost_center
             .clone()
-            .unwrap_or_else(|| spec.cost_center.clone());
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                EngineError::Validation("Round Off Cost Center is required".to_string())
+            })?;
         let (debit, credit) = if round_adj > Decimal::ZERO {
             (Decimal::ZERO, round_adj)
         } else {
