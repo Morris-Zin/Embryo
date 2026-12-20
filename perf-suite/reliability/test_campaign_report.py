@@ -31,6 +31,83 @@ class CampaignReportTests(unittest.TestCase):
             self.assertIn("candidate native read-back requests were rate-limited during paired replay while oracle reads were not", titles)
             self.assertTrue(any("exactly-once" in row for row in result["positive_evidence"]))
             self.assertTrue(result["runners"]["concurrency-1"]["exactly_once"])
+            self.assertFalse(any("GL balanced" in row or "FIFO replay matched" in row for row in result["positive_evidence"]))
+
+    def test_collect_reports_shared_invariant_and_fifo_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "review").mkdir()
+            (root / "review" / "summary.json").write_text(json.dumps({
+                "matched_history": 4,
+                "mismatches": {},
+                "counts": {},
+                "ledger_diffs": 0,
+                "bin_diffs": 0,
+                "issues": [],
+                "totals": {
+                    "stock": {
+                        "gl_unbalanced": [1],
+                        "negative": [0],
+                        "ar_drift": [0],
+                        "ap_drift": [0],
+                        "pending_repost": [0],
+                        "bin_drift": [0, 0],
+                    },
+                    "edge": {
+                        "gl_unbalanced": [1],
+                        "negative": [0],
+                        "ar_drift": [0],
+                        "ap_drift": [0],
+                        "pending_repost": [0],
+                        "bin_drift": [0, 1],
+                    },
+                },
+            }))
+            (root / "fifo").mkdir()
+            (root / "fifo" / "summary.json").write_text(json.dumps({
+                "stock": {"movements": 4, "invoices": 4, "missing": [], "mismatches": {}},
+                "edge": {"movements": 4, "invoices": 4, "missing": [], "mismatches": {"value": 1}},
+            }))
+            result = campaign_report.collect(root)
+            titles = [row["title"] for row in result["findings"]]
+            self.assertIn("paired replay violated accounting or stock invariants", titles)
+            self.assertIn("FIFO stock valuation replay diverged from recorded ledger layers", titles)
+            self.assertFalse(any("GL balanced" in row or "FIFO replay matched" in row for row in result["positive_evidence"]))
+
+    def test_collect_reports_invariants_and_fifo_only_when_verified(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "review").mkdir()
+            zero = {
+                "gl_unbalanced": [0],
+                "negative": [0],
+                "ar_drift": [0],
+                "ap_drift": [0],
+                "pending_repost": [0],
+                "bin_drift": [0, 0],
+            }
+            (root / "review" / "summary.json").write_text(json.dumps({
+                "matched_history": 4,
+                "mismatches": {},
+                "counts": {},
+                "ledger_diffs": 0,
+                "bin_diffs": 0,
+                "issues": [],
+                "totals": {"stock": zero, "edge": zero},
+            }))
+            (root / "fifo").mkdir()
+            (root / "fifo" / "summary.json").write_text(json.dumps({
+                "stock": {"movements": 4, "invoices": 4, "missing": [], "mismatches": {}},
+                "edge": {"movements": 4, "invoices": 4, "missing": [], "mismatches": {}},
+            }))
+            result = campaign_report.collect(root)
+            self.assertEqual(result["findings"], [])
+            self.assertTrue(
+                any(
+                    "GL balanced" in row and "FIFO replay matched" in row
+                    for row in result["positive_evidence"]
+                )
+            )
 
 
 if __name__ == "__main__":

@@ -65,6 +65,52 @@ def runner_rows(root):
     return rows
 
 
+INVARIANT_METRICS = (
+    "gl_unbalanced",
+    "negative",
+    "ar_drift",
+    "ap_drift",
+    "pending_repost",
+    "bin_drift",
+)
+
+
+def review_invariant_failures(review):
+    failures = []
+    totals = review.get("totals") or {}
+    for arm, metrics in sorted(totals.items()):
+        if not isinstance(metrics, dict):
+            continue
+        for key in INVARIANT_METRICS:
+            values = metrics.get(key)
+            if not values:
+                continue
+            if int(values[0]):
+                failures.append(f"{arm}.{key}[0]={values[0]}")
+            if key == "bin_drift" and len(values) > 1 and int(values[1]):
+                failures.append(f"{arm}.{key}[1]={values[1]}")
+    issues = review.get("issues") or []
+    if issues:
+        failures.append(f"review_issues={len(issues)}")
+    return failures
+
+
+def fifo_failures(fifo):
+    failures = []
+    if not isinstance(fifo, dict):
+        return failures
+    for arm, data in sorted(fifo.items()):
+        if not isinstance(data, dict):
+            continue
+        missing = data.get("missing") or []
+        mismatches = data.get("mismatches") or {}
+        if missing or mismatches:
+            failures.append(
+                f"{arm}: missing={len(missing)} mismatches={mismatches}"
+            )
+    return failures
+
+
 def collect(root):
     root = Path(root)
     findings = []
@@ -72,8 +118,31 @@ def collect(root):
     runners = runner_rows(root)
 
     review = read_json(root / "review" / "summary.json")
+    fifo = read_json(root / "fifo" / "summary.json")
+    fifo_issues = fifo_failures(fifo)
+    if fifo_issues:
+        add(
+            findings,
+            "critical",
+            "fifo valuation",
+            "FIFO stock valuation replay diverged from recorded ledger layers",
+            fifo_issues,
+            "Inspect fifo/summary.json examples and compare opening layers and consumption rounding.",
+            differential=False,
+        )
     if review:
         matched = review.get("matched_history")
+        invariant_issues = review_invariant_failures(review)
+        if invariant_issues:
+            add(
+                findings,
+                "critical",
+                "accounting invariants",
+                "paired replay violated accounting or stock invariants",
+                invariant_issues,
+                "Inspect review/summary.json totals and issues before accepting parity results.",
+                differential=False,
+            )
         if review.get("ledger_diffs") or review.get("bin_diffs"):
             add(
                 findings,
@@ -84,9 +153,12 @@ def collect(root):
                 "Minimize the paired sequence and inspect the first divergent SLE/GLE row.",
             )
         else:
-            positives.append(
-                f"{matched} paired sales matched stock/ledger/bin state; GL balanced, AR/AP drift zero and FIFO replay matched"
-            )
+            clauses = [f"{matched} paired sales matched stock/ledger/bin state"]
+            if review.get("totals") and not invariant_issues:
+                clauses.append("GL balanced and AR/AP/Bin drift zero")
+            if fifo and not fifo_issues:
+                clauses.append("FIFO replay matched")
+            positives.append("; ".join(clauses))
         counts = review.get("counts", {})
         throttled = sum(count for key, count in counts.items() if key.startswith("edge/") and "/429/" in key)
         if throttled:
