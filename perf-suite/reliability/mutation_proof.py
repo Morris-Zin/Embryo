@@ -66,6 +66,7 @@ def start_mutant_lane(lane, mutation):
         edge = pool.submit(lanes.start, (lane, "edge"), extra)
         stock.result()
         edge.result()
+    reset_lane.wait_pair_ready(lane)
 
 
 def _iter_field_diffs(node):

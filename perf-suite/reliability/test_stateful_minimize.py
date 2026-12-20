@@ -45,6 +45,29 @@ class StatefulMinimizeTests(unittest.TestCase):
         self.assertEqual([operation["ref"] for operation in result["operations"]], ["SAL-BAD"])
         self.assertGreater(len(calls), 1)
 
+    def test_minimizer_rejects_repost_failure_on_opposite_lane(self):
+        artifact = {"operations": [sale("SAL-1"), sale("SAL-2")], "seed": 2, "coverage_classes": []}
+
+        def replay(operations, iteration):
+            if len(operations) == 2:
+                repost = {"edge": ["1 valuation reposts still pending after 30s"], "stock": []}
+            else:
+                repost = {"edge": [], "stock": ["1 valuation reposts still pending after 30s"]}
+            return {
+                "failures": True,
+                "stopped": None,
+                "comparison": {
+                    "errors": [],
+                    "audit_errors": {},
+                    "repost_errors": repost,
+                    "bin_mismatch_count": 0,
+                },
+            }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            result = stateful_minimize.minimize(artifact, replay, Log(temporary + "/out"))
+        self.assertEqual([operation["ref"] for operation in result["operations"]], ["SAL-1", "SAL-2"])
+
 
 if __name__ == "__main__":
     unittest.main()

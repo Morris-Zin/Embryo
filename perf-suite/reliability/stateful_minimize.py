@@ -40,6 +40,15 @@ def removal_closure(operations, index):
     return [operation for position, operation in enumerate(operations) if position not in removed]
 
 
+def _repost_error_category(message):
+    text = str(message)
+    if text.startswith("repost drain failed"):
+        return "drain_failed"
+    if "still pending" in text:
+        return "pending_timeout"
+    return "other"
+
+
 def fingerprint(summary):
     comparison = summary.get("comparison", {})
     fields = sorted(
@@ -65,6 +74,13 @@ def fingerprint(summary):
                 for arm, result in stopped.get("arms", {}).items()
             ),
         }
+    repost = sorted(
+        {
+            (arm, _repost_error_category(msg))
+            for arm, rows in (comparison.get("repost_errors") or {}).items()
+            for msg in (rows or [])
+        }
+    )
     return {
         "stopped": stopped_part,
         "fields": fields,
@@ -73,6 +89,7 @@ def fingerprint(summary):
             for arm, rows in comparison.get("audit_errors", {}).items()
             for row in rows
         ),
+        "repost": repost,
         "bins": bool(comparison.get("bin_mismatch_count")),
     }
 
