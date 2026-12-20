@@ -141,6 +141,49 @@ def _iter_filter_values(value):
 		yield value
 
 
+def _has_company_link_permission(company_name, user):
+	if _has_permission("Company", "read", user=user, doc=company_name):
+		return True
+	if not _has_permission("Company", "read", user=user):
+		return False
+	frappe_obj = _require_frappe()
+	permissions = getattr(frappe_obj, "permissions", None)
+	get_role_permissions = getattr(permissions, "get_role_permissions", None) if permissions is not None else None
+	if callable(get_role_permissions):
+		try:
+			role_perms = get_role_permissions("Company", user=user)
+		except Exception:
+			return False
+		if isinstance(role_perms, dict):
+			if_owner = role_perms.get("if_owner")
+			if (isinstance(if_owner, dict) and ("read" in if_owner or any(if_owner.values()))) or (
+				not isinstance(if_owner, dict) and if_owner
+			):
+				return False
+	get_user_permissions = getattr(permissions, "get_user_permissions", None) if permissions is not None else None
+	if not callable(get_user_permissions):
+		defaults = getattr(frappe_obj, "defaults", None)
+		get_user_permissions = getattr(defaults, "get_user_permissions", None) if defaults is not None else None
+	if not callable(get_user_permissions):
+		return False
+	try:
+		user_perms = get_user_permissions(user)
+	except Exception:
+		return False
+	if not isinstance(user_perms, dict) or not user_perms:
+		return False
+	company_entries = [
+		entry.get("doc")
+		for entry in (user_perms.get("Company") or ())
+		if isinstance(entry, dict)
+		and entry.get("doc")
+		and (entry.get("applicable_for") or "") in ("", "Company", "Sales Invoice")
+	]
+	if company_entries:
+		return str(company_name) in company_entries
+	return any(dt != "Company" and bool(entries) for dt, entries in user_perms.items())
+
+
 def _validate_link_filters(filters, user):
 	for fieldname, linked_doctype in LINK_FILTER_DOCTYPES.items():
 		value = (filters or {}).get(fieldname)
@@ -149,7 +192,12 @@ def _validate_link_filters(filters, user):
 		for linked_name in _iter_filter_values(value):
 			if not linked_name:
 				continue
-			if not _has_permission(linked_doctype, "read", user=user, doc=linked_name):
+			allowed = (
+				_has_company_link_permission(linked_name, user)
+				if linked_doctype == "Company"
+				else _has_permission(linked_doctype, "read", user=user, doc=linked_name)
+			)
+			if not allowed:
 				_permission_error(f"Not permitted to access {linked_doctype} {linked_name}")
 
 
