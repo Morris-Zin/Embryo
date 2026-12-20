@@ -12,11 +12,11 @@ use crate::{
         sale_fingerprint, transfer_fingerprint, verify_replay_fingerprint,
     },
     gate::{
-        BinAndSleSnapshot, CustomerSnapshot, GlobalAndCompanySnapshot, ItemPriceCandidate,
-        ItemSnapshot, ModeOfPaymentSnapshot, PriceListSnapshot, SaleGateSnapshot,
-        TransferGateSnapshot, WarehouseSnapshot, ordered_bin_pairs, ordered_item_codes,
-        precheck_auth_and_items, resolve_warehouse_account, validate_sale_set_a,
-        validate_transfer_set_a,
+        AccountSnapshot, BinAndSleSnapshot, CustomerSnapshot, GlobalAndCompanySnapshot,
+        ItemPriceCandidate, ItemSnapshot, ModeOfPaymentSnapshot, PriceListSnapshot,
+        SaleGateSnapshot, TransferGateSnapshot, WarehouseSnapshot, ordered_bin_pairs,
+        ordered_item_codes, precheck_auth_and_items, resolve_warehouse_account,
+        validate_sale_set_a, validate_transfer_set_a,
     },
     gl_ple::{
         SaleGlLine, SaleGlSpec, TransferGlRow, TransferGlSpec, build_sale_gl_and_ple,
@@ -813,7 +813,7 @@ impl DirectLedgerEngine {
             base_paid_amount: paid_amount,
             outstanding_amount,
             debit_to: debit_to.clone(),
-            against_income_account: distinct_income_accounts.join(", "),
+            against_income_account: distinct_income_accounts.join(","),
             status: status.clone(),
             letter_head: rtt1.default_letter_head.clone().or_else(|| g.default_letter_head.clone()),
         };
@@ -1598,7 +1598,13 @@ impl DirectLedgerEngine {
                     if docstatus != 1 {
                         return Err(cancelled_voucher_error("Sales Invoice", &doc_name));
                     }
-                    if !legacy_sale_response_matches(&resp, req, currency_precision) {
+                    let rounding_method = resolve_rounding_method_pool(&self.pool).await?;
+                    if !legacy_sale_response_matches(
+                        &resp,
+                        req,
+                        currency_precision,
+                        rounding_method,
+                    ) {
                         return Err(replay_conflict_error(key));
                     }
                     return Ok(Some(resp));
@@ -2115,6 +2121,8 @@ impl DirectLedgerEngine {
             ("Warehouse", "read"),
             ("Customer", "read"),
             ("Price List", "read"),
+            ("Account", "read"),
+            ("Cost Center", "read"),
         ];
         if override_rate {
             required.push(("Sales Invoice", "write"));
@@ -2152,6 +2160,14 @@ struct SinglesSnapshot {
     disable_rounded_total: bool,
     allow_negative_stock: bool,
     auto_insert_price_list_rate_if_missing: bool,
+    update_existing_price_list_rate: bool,
+    stock_frozen_upto_days: i32,
+    allow_multiple_items: bool,
+    validate_selling_price: bool,
+    so_required: bool,
+    dn_required: bool,
+    enable_discount_accounting: bool,
+    sales_update_each_transaction: bool,
     stock_frozen_upto: Option<NaiveDate>,
     acc_frozen_upto: Option<NaiveDate>,
 }
@@ -2280,7 +2296,8 @@ fn build_rtt1_sql(
         "SELECT 4 AS `__rs`, `doctype`, `field`, `value` FROM `{TAB_SINGLES}` \
          WHERE (`doctype` = 'System Settings' AND `field` IN ('rounding_method', 'currency_precision', 'float_precision', 'time_zone', 'language')) \
             OR (`doctype` = 'Global Defaults' AND `field` IN ('disable_rounded_total')) \
-            OR (`doctype` = 'Stock Settings' AND `field` IN ('allow_negative_stock', 'stock_frozen_upto', 'auto_insert_price_list_rate_if_missing')) \
+            OR (`doctype` = 'Stock Settings' AND `field` IN ('allow_negative_stock', 'stock_frozen_upto', 'stock_frozen_upto_days', 'auto_insert_price_list_rate_if_missing', 'update_existing_price_list_rate')) \
+            OR (`doctype` = 'Selling Settings' AND `field` IN ('allow_multiple_items', 'validate_selling_price', 'so_required', 'dn_required', 'enable_discount_accounting', 'sales_update_frequency')) \
             OR (`doctype` = 'Accounts Settings' AND `field` IN ('acc_frozen_upto')){lock_suffix};"
     );
 
@@ -2387,6 +2404,21 @@ fn parse_rtt1_rows(
                             != 0,
                         valuation_method: r.try_get("valuation_method")?,
                         grant_commission: r.try_get::<i8, _>("grant_commission")? != 0,
+                        max_discount: r
+                            .try_get::<Option<Decimal>, _>("max_discount")?
+                            .unwrap_or(Decimal::ZERO),
+                        delivered_by_supplier: r
+                            .try_get::<Option<i8>, _>("delivered_by_supplier")?
+                            .unwrap_or(0)
+                            != 0,
+                        inspection_required_before_delivery: r
+                            .try_get::<Option<i8>, _>("inspection_required_before_delivery")?
+                            .unwrap_or(0)
+                            != 0,
+                        is_customer_provided_item: r
+                            .try_get::<Option<i8>, _>("is_customer_provided_item")?
+                            .unwrap_or(0)
+                            != 0,
                         image: r.try_get("image")?,
                         company_total_stock: None,
                         barcode: None,
@@ -2514,6 +2546,24 @@ fn parse_rtt1_rows(
             "Stock Settings",
             "auto_insert_price_list_rate_if_missing",
         )),
+        update_existing_price_list_rate: parse_bool(get_s(
+            "Stock Settings",
+            "update_existing_price_list_rate",
+        )),
+        stock_frozen_upto_days: parse_opt_i32(get_s("Stock Settings", "stock_frozen_upto_days"))
+            .unwrap_or(0),
+        allow_multiple_items: parse_bool(get_s("Selling Settings", "allow_multiple_items")),
+        validate_selling_price: parse_bool(get_s("Selling Settings", "validate_selling_price")),
+        so_required: get_s("Selling Settings", "so_required")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("yes")),
+        dn_required: get_s("Selling Settings", "dn_required")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("yes")),
+        enable_discount_accounting: parse_bool(get_s(
+            "Selling Settings",
+            "enable_discount_accounting",
+        )),
+        sales_update_each_transaction: get_s("Selling Settings", "sales_update_frequency")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("each transaction")),
         stock_frozen_upto: parse_date(get_s("Stock Settings", "stock_frozen_upto")),
         acc_frozen_upto: parse_date(get_s("Accounts Settings", "acc_frozen_upto")),
     };
@@ -2593,6 +2643,7 @@ fn append_company_and_guards_rs10(
                 c.`round_off_account`, c.`round_off_cost_center`, c.`cost_center`, \
                 c.`enable_perpetual_inventory`, c.`enable_item_wise_inventory_account`, \
                 c.`valuation_method`, c.`default_letter_head`, \
+                c.`sample_retention_warehouse`, c.`reporting_currency`, \
                 c.`payment_terms` AS `company_payment_terms`, \
                 (COALESCE(c.`credit_limit`, 0) > 0) AS `company_has_credit_limit`, \
                 cur.`smallest_currency_fraction_value`, cur.`number_format`, cur.`fraction`, cur.`fraction_units`, \
@@ -2609,22 +2660,44 @@ fn append_company_and_guards_rs10(
     push_sql_str(sql, company);
     sql.push_str(
         ") DESC, fy.`name` ASC LIMIT 1) AS `fiscal_year`, \
-         EXISTS(SELECT 1 FROM `tabAccounting Dimension` WHERE `disabled` = 0 LIMIT 1) AS `has_dims`, ",
+         (EXISTS(SELECT 1 FROM `tabAccounting Dimension` WHERE `disabled` = 0 LIMIT 1) \
+          OR EXISTS(SELECT 1 FROM `tabAccounting Dimension Filter` WHERE `disabled` = 0 LIMIT 1) \
+          OR EXISTS(SELECT 1 FROM `tabInventory Dimension` LIMIT 1)) AS `has_dims`, ",
     );
     if check_sale_guards {
         let _ = write!(
             sql,
             "EXISTS(SELECT 1 FROM `{TAB_PRICING_RULE}` WHERE `disable` = 0 LIMIT 1) AS `has_pr`, \
-             EXISTS(SELECT 1 FROM `tabSales Taxes and Charges Template` \
-                    WHERE `company` = "
+             (EXISTS(SELECT 1 FROM `tabSales Taxes and Charges Template` \
+                     WHERE `company` = "
         );
         push_sql_str(sql, company);
         sql.push_str(
-            " AND `is_default` = 1 AND `disabled` = 0 LIMIT 1) AS `has_tax_tpl`, \
-             EXISTS(SELECT 1 FROM `tabItem Tax` WHERE `parenttype` = 'Item Group' LIMIT 1) AS `has_item_group_tax`, ",
+            " AND `is_default` = 1 AND `disabled` = 0 LIMIT 1) \
+              OR EXISTS(SELECT 1 FROM `tabTax Rule` WHERE `tax_type` = 'Sales' LIMIT 1)) AS `has_tax_tpl`, \
+             EXISTS(SELECT 1 FROM `tabItem Tax` WHERE `parenttype` = 'Item Group' LIMIT 1) AS `has_item_group_tax`, \
+             (EXISTS(SELECT 1 FROM `tabAuthorization Rule` WHERE `docstatus` != 2 AND `transaction` = 'Sales Invoice' LIMIT 1) \
+              OR EXISTS(SELECT 1 FROM `tabCost Center Allocation` WHERE `company` = ",
         );
+        push_sql_str(sql, company);
+        sql.push_str(" AND `docstatus` = 1 AND `valid_from` <= ");
+        push_sql_date(sql, posting_date);
+        sql.push_str(" LIMIT 1) OR EXISTS(SELECT 1 FROM `tabBudget` WHERE `company` = ");
+        push_sql_str(sql, company);
+        sql.push_str(" AND `docstatus` = 1 LIMIT 1)) AS `has_governance_rule`, ");
     } else {
-        sql.push_str("0 AS `has_pr`, 0 AS `has_tax_tpl`, 0 AS `has_item_group_tax`, ");
+        sql.push_str(
+            "0 AS `has_pr`, 0 AS `has_tax_tpl`, 0 AS `has_item_group_tax`, \
+             (EXISTS(SELECT 1 FROM `tabCost Center Allocation` WHERE `company` = ",
+        );
+        push_sql_str(sql, company);
+        sql.push_str(" AND `docstatus` = 1 AND `valid_from` <= ");
+        push_sql_date(sql, posting_date);
+        sql.push_str(" LIMIT 1) OR EXISTS(SELECT 1 FROM `tabBudget` WHERE `company` = ");
+        push_sql_str(sql, company);
+        sql.push_str(" AND `docstatus` = 1 LIMIT 1) OR EXISTS(SELECT 1 FROM `tabPutaway Rule` WHERE `company` = ");
+        push_sql_str(sql, company);
+        sql.push_str(" AND `disable` = 0 LIMIT 1)) AS `has_governance_rule`, ");
     }
     sql.push_str("(EXISTS(SELECT 1 FROM `tabProperty Setter` WHERE `doc_type` = ");
     push_sql_str(sql, target_doctype);
@@ -2653,9 +2726,20 @@ fn append_company_and_guards_rs10(
     push_sql_date(sql, posting_date);
     sql.push_str(" AND cd.`document_type` = ");
     push_sql_str(sql, target_doctype);
+    sql.push_str(
+        " AND cd.`closed` = 1 LIMIT 1) AS `accounting_period_closed`, \
+         (EXISTS(SELECT 1 FROM `tabPeriod Closing Voucher` WHERE `company` = ",
+    );
+    push_sql_str(sql, company);
+    sql.push_str(" AND `docstatus` = 1 AND `period_end_date` >= ");
+    push_sql_date(sql, posting_date);
+    sql.push_str(" LIMIT 1) OR EXISTS(SELECT 1 FROM `tabStock Closing Entry` WHERE `company` = ");
+    push_sql_str(sql, company);
+    sql.push_str(" AND `docstatus` = 1 AND `to_date` >= ");
+    push_sql_date(sql, posting_date);
     let _ = write!(
         sql,
-        " AND cd.`closed` = 1 LIMIT 1) AS `accounting_period_closed`, \
+        " LIMIT 1)) AS `period_or_stock_closing_exists`, \
          EXISTS(SELECT 1 FROM `{TAB_STOCK_RESERVATION_ENTRY}` \
                 WHERE `docstatus` = 1 AND `status` NOT IN ('Delivered', 'Cancelled') LIMIT 1) AS `has_any_sre` \
          FROM `{TAB_COMPANY}` AS c \
@@ -2666,10 +2750,15 @@ fn append_company_and_guards_rs10(
     let _ = writeln!(sql, " LIMIT 1{lock_suffix};");
     let _ = write!(
         sql,
-        "SELECT 26 AS `__rs`, `name` FROM `{TAB_ACCOUNT}` WHERE `company` = "
+        "SELECT 26 AS `__rs`, `name`, `disabled`, `freeze_account`, `is_group`, \
+                `account_currency`, `balance_must_be`, `account_type`, `report_type` \
+         FROM `{TAB_ACCOUNT}` WHERE `company` = "
     );
     push_sql_str(sql, company);
-    sql.push_str(" AND (`disabled` = 1 OR `freeze_account` = 'Yes');\n");
+    sql.push_str(";\n");
+    sql.push_str("SELECT 27 AS `__rs`, `name` FROM `tabCost Center` WHERE `company` = ");
+    push_sql_str(sql, company);
+    sql.push_str(" AND `disabled` = 0 AND `is_group` = 0;\n");
 }
 
 fn append_common_item_uom_sle_rtt2(
@@ -2764,10 +2853,13 @@ fn build_sale_rtt2_sql(
     let _ = write!(
         sql,
         "SELECT 11 AS `__rs`, c.`name`, c.`customer_name`, c.`customer_group`, c.`territory`, \
-                c.`default_currency`, c.`disabled`, c.`is_frozen`, c.`is_internal_customer`, \
+                c.`default_currency`, c.`disabled`, c.`is_frozen`, c.`on_hold`, \
+                NULLIF(CAST(c.`release_date` AS CHAR), '0000-00-00') AS `release_date`, \
+                c.`is_internal_customer`, \
                 c.`represents_company`, c.`loyalty_program`, \
                 COALESCE(NULLIF(c.`payment_terms`, ''), NULLIF(cg.`payment_terms`, '')) AS `payment_terms`, \
-                c.`default_sales_partner`, c.`tax_category`, c.`language`, \
+                c.`default_sales_partner`, c.`tax_category`, \
+                c.`tax_withholding_category`, c.`tax_withholding_group`, c.`language`, \
                 EXISTS(SELECT 1 FROM `tabCustomer Credit Limit` cl \
                        WHERE ((cl.`parent` = c.`name` AND cl.`parenttype` = 'Customer') \
                            OR (cl.`parent` = c.`customer_group` AND cl.`parenttype` = 'Customer Group')) \
@@ -2784,7 +2876,14 @@ fn build_sale_rtt2_sql(
     push_sql_str(&mut sql, company);
     let _ = write!(
         sql,
-        " LIMIT 1) AS `has_party_acct` FROM `{TAB_CUSTOMER}` AS c \
+        " LIMIT 1) AS `has_party_acct`, \
+          EXISTS(SELECT 1 FROM `tabParty Specific Item` psi \
+                 WHERE psi.`party_type` = 'Customer' AND psi.`party` = c.`name` LIMIT 1) AS `has_party_specific_item`, \
+          EXISTS(SELECT 1 FROM `tabAllowed To Transact With` att \
+                 WHERE att.`parent` = c.`name` AND att.`parenttype` = 'Customer' LIMIT 1) AS `has_allowed_company`, \
+          EXISTS(SELECT 1 FROM `tabSales Team` st \
+                 WHERE st.`parent` = c.`name` AND st.`parenttype` = 'Customer' LIMIT 1) AS `has_sales_team` \
+          FROM `{TAB_CUSTOMER}` AS c \
           LEFT JOIN `tabCustomer Group` AS cg ON cg.`name` = c.`customer_group` \
           WHERE c.`name` = "
     );
@@ -2871,7 +2970,7 @@ fn build_sale_rtt2_sql(
             let _ = write!(
                 sql,
                 "SELECT 21 AS `__rs`, `item_code`, `uom`, `customer`, `packing_unit`, \
-                        `price_list_rate`, `modified` \
+                        `price_list_rate`, NULLIF(CAST(`valid_from` AS CHAR), '0000-00-00') AS `valid_from`, `modified` \
                  FROM `{TAB_ITEM_PRICE}` WHERE `price_list` = "
             );
             push_sql_str(&mut sql, price_list);
@@ -2883,6 +2982,7 @@ fn build_sale_rtt2_sql(
             push_sql_date(&mut sql, posting_date);
             sql.push_str(
                 ") AND (`batch_no` IS NULL OR `batch_no` = '') \
+                  AND (`supplier` IS NULL OR `supplier` = '') \
                   AND (`customer` IS NULL OR `customer` = '' OR `customer` = ",
             );
             push_sql_str(&mut sql, customer);
@@ -3027,7 +3127,9 @@ fn parse_company_rs10_row(
     let company_payment_terms: Option<String> = r.try_get("company_payment_terms")?;
     let has_custom_naming: i64 = r.try_get("has_custom_naming")?;
     let has_active_hooks_or_workflow: i64 = r.try_get("has_active_hooks_or_workflow")?;
+    let has_governance_rule: i64 = r.try_get("has_governance_rule")?;
     let accounting_period_closed: i64 = r.try_get("accounting_period_closed")?;
+    let period_or_stock_closing_exists: i64 = r.try_get("period_or_stock_closing_exists")?;
     let has_any_sre: i64 = r.try_get("has_any_sre")?;
 
     Ok((
@@ -3048,10 +3150,20 @@ fn parse_company_rs10_row(
             round_off_cost_center: r.try_get("round_off_cost_center")?,
             cost_center: r.try_get("cost_center")?,
             default_letter_head: r.try_get("default_letter_head")?,
+            sample_retention_warehouse: r.try_get("sample_retention_warehouse")?,
+            reporting_currency: r.try_get("reporting_currency")?,
             currency_fraction,
             currency_fraction_units,
             allow_negative_stock: singles.allow_negative_stock,
             auto_insert_price_list_rate_if_missing: singles.auto_insert_price_list_rate_if_missing,
+            update_existing_price_list_rate: singles.update_existing_price_list_rate,
+            stock_frozen_upto_days: singles.stock_frozen_upto_days,
+            allow_multiple_items: singles.allow_multiple_items,
+            validate_selling_price: singles.validate_selling_price,
+            so_required: singles.so_required,
+            dn_required: singles.dn_required,
+            enable_discount_accounting: singles.enable_discount_accounting,
+            sales_update_each_transaction: singles.sales_update_each_transaction,
             disable_rounded_total: singles.disable_rounded_total,
             smallest_currency_fraction_value: smallest_fraction,
             currency_precision,
@@ -3062,7 +3174,10 @@ fn parse_company_rs10_row(
             acc_frozen_upto: singles.acc_frozen_upto,
             stock_frozen_upto: singles.stock_frozen_upto,
             accounting_period_closed: accounting_period_closed != 0,
+            period_or_stock_closing_exists: period_or_stock_closing_exists != 0,
             disabled_or_frozen_accounts: BTreeSet::new(),
+            company_accounts: None,
+            valid_cost_centers: None,
             fiscal_year,
             active_pricing_rules_exist: check_sale_guards && has_pr != 0,
             active_accounting_dimensions_exist: has_dims != 0,
@@ -3076,6 +3191,7 @@ fn parse_company_rs10_row(
             },
             naming_series_customized: has_custom_naming != 0,
             active_server_script_or_workflow_exists: has_active_hooks_or_workflow != 0,
+            governance_or_allocation_rule_exists: has_governance_rule != 0,
         },
         has_any_sre != 0,
     ))
@@ -3121,9 +3237,12 @@ fn parse_sale_rtt2_rows(
     let mut payment_mode = None;
     let mut overridden_groups_or_brands: BTreeSet<String> = BTreeSet::new();
     let mut disabled_or_frozen_accounts: BTreeSet<String> = BTreeSet::new();
+    let mut company_accounts: BTreeMap<String, AccountSnapshot> = BTreeMap::new();
+    let mut valid_cost_centers: BTreeSet<String> = BTreeSet::new();
     let mut uom_conversions = BTreeMap::new();
     let mut uom_whole_number = BTreeMap::new();
-    let mut raw_prices: Vec<(Option<NaiveDateTime>, ItemPriceCandidate)> = Vec::new();
+    let mut raw_prices: Vec<(Option<NaiveDate>, Option<NaiveDateTime>, ItemPriceCandidate)> =
+        Vec::new();
     let mut series_before: BTreeMap<String, i64> = parity_prefixes
         .map(|ps| ps.iter().map(|p| ((*p).to_string(), 0)).collect())
         .unwrap_or_default();
@@ -3150,15 +3269,25 @@ fn parse_sale_rtt2_rows(
                     default_currency: r.try_get("default_currency")?,
                     disabled: r.try_get::<i8, _>("disabled")? != 0,
                     is_frozen: r.try_get::<i8, _>("is_frozen")? != 0,
+                    on_hold: r.try_get::<Option<i8>, _>("on_hold")?.unwrap_or(0) != 0,
+                    release_date: r
+                        .try_get::<Option<String>, _>("release_date")?
+                        .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok()),
                     is_internal_customer: r.try_get::<i8, _>("is_internal_customer")? != 0,
                     represents_company: r.try_get("represents_company")?,
                     loyalty_program: r.try_get("loyalty_program")?,
                     payment_terms: r.try_get("payment_terms")?,
                     default_sales_partner: r.try_get("default_sales_partner")?,
                     tax_category: r.try_get("tax_category")?,
+                    tax_withholding_category: r.try_get("tax_withholding_category")?,
+                    tax_withholding_group: r.try_get("tax_withholding_group")?,
                     language: r.try_get("language")?,
                     has_credit_limit: r.try_get::<i64, _>("has_credit_limit")? != 0,
                     has_party_account_override: r.try_get::<i64, _>("has_party_acct")? != 0,
+                    has_party_specific_item: r.try_get::<i64, _>("has_party_specific_item")? != 0,
+                    has_allowed_company_restriction: r.try_get::<i64, _>("has_allowed_company")?
+                        != 0,
+                    has_sales_team: r.try_get::<i64, _>("has_sales_team")? != 0,
                 });
             }
             12 => {
@@ -3223,8 +3352,12 @@ fn parse_sale_rtt2_rows(
                 uom_whole_number.insert(name, whole != 0);
             }
             21 => {
+                let valid_from = r
+                    .try_get::<Option<String>, _>("valid_from")?
+                    .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok());
                 let modified: Option<NaiveDateTime> = r.try_get("modified")?;
                 raw_prices.push((
+                    valid_from,
                     modified,
                     ItemPriceCandidate {
                         item_code: r.try_get("item_code")?,
@@ -3232,6 +3365,8 @@ fn parse_sale_rtt2_rows(
                         customer: r.try_get("customer")?,
                         packing_unit: r.try_get("packing_unit")?,
                         price_list_rate: r.try_get("price_list_rate")?,
+                        valid_from,
+                        modified,
                     },
                 ));
             }
@@ -3252,7 +3387,38 @@ fn parse_sale_rtt2_rows(
             }
             26 => {
                 let acct: String = r.try_get("name")?;
-                disabled_or_frozen_accounts.insert(acct);
+                let disabled = r.try_get::<Option<i8>, _>("disabled")?.unwrap_or(0) != 0;
+                let freeze_account: String = r
+                    .try_get::<Option<String>, _>("freeze_account")?
+                    .unwrap_or_default();
+                let is_frozen = freeze_account.eq_ignore_ascii_case("yes");
+                if disabled || is_frozen {
+                    disabled_or_frozen_accounts.insert(acct.clone());
+                }
+                company_accounts.insert(
+                    acct,
+                    AccountSnapshot {
+                        account_type: r
+                            .try_get::<Option<String>, _>("account_type")?
+                            .unwrap_or_default(),
+                        report_type: r
+                            .try_get::<Option<String>, _>("report_type")?
+                            .unwrap_or_default(),
+                        is_group: r.try_get::<Option<i8>, _>("is_group")?.unwrap_or(0) != 0,
+                        disabled,
+                        is_frozen,
+                        account_currency: r
+                            .try_get::<Option<String>, _>("account_currency")?
+                            .unwrap_or_default(),
+                        balance_must_be: r
+                            .try_get::<Option<String>, _>("balance_must_be")?
+                            .unwrap_or_default(),
+                    },
+                );
+            }
+            27 => {
+                let cc: String = r.try_get("name")?;
+                valid_cost_centers.insert(cc);
             }
             _ => {}
         }
@@ -3260,6 +3426,8 @@ fn parse_sale_rtt2_rows(
 
     if let Some(ref mut gs) = global_snap {
         gs.disabled_or_frozen_accounts = disabled_or_frozen_accounts;
+        gs.company_accounts = Some(company_accounts);
+        gs.valid_cost_centers = Some(valid_cost_centers);
     }
 
     if !overridden_groups_or_brands.is_empty() {
@@ -3278,9 +3446,8 @@ fn parse_sale_rtt2_rows(
         }
     }
 
-    // Match SQL `ORDER BY modified DESC` in Rust (eliminates MariaDB `Using filesort`!)
-    raw_prices.sort_by(|a, b| b.0.cmp(&a.0));
-    let item_prices = raw_prices.into_iter().map(|(_, p)| p).collect();
+    raw_prices.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let item_prices = raw_prices.into_iter().map(|(_, _, p)| p).collect();
 
     Ok(SaleRtt2Parsed {
         global_snap,
@@ -3309,6 +3476,8 @@ fn parse_transfer_rtt2_rows(
     let mut has_any_sre = false;
     let mut overridden_groups_or_brands: BTreeSet<String> = BTreeSet::new();
     let mut disabled_or_frozen_accounts: BTreeSet<String> = BTreeSet::new();
+    let mut company_accounts: BTreeMap<String, AccountSnapshot> = BTreeMap::new();
+    let mut valid_cost_centers: BTreeSet<String> = BTreeSet::new();
     let mut uom_conversions = BTreeMap::new();
     let mut uom_whole_number = BTreeMap::new();
     let mut series_before: BTreeMap<String, i64> = parity_prefixes
@@ -3362,7 +3531,38 @@ fn parse_transfer_rtt2_rows(
             }
             26 => {
                 let acct: String = r.try_get("name")?;
-                disabled_or_frozen_accounts.insert(acct);
+                let disabled = r.try_get::<Option<i8>, _>("disabled")?.unwrap_or(0) != 0;
+                let freeze_account: String = r
+                    .try_get::<Option<String>, _>("freeze_account")?
+                    .unwrap_or_default();
+                let is_frozen = freeze_account.eq_ignore_ascii_case("yes");
+                if disabled || is_frozen {
+                    disabled_or_frozen_accounts.insert(acct.clone());
+                }
+                company_accounts.insert(
+                    acct,
+                    AccountSnapshot {
+                        account_type: r
+                            .try_get::<Option<String>, _>("account_type")?
+                            .unwrap_or_default(),
+                        report_type: r
+                            .try_get::<Option<String>, _>("report_type")?
+                            .unwrap_or_default(),
+                        is_group: r.try_get::<Option<i8>, _>("is_group")?.unwrap_or(0) != 0,
+                        disabled,
+                        is_frozen,
+                        account_currency: r
+                            .try_get::<Option<String>, _>("account_currency")?
+                            .unwrap_or_default(),
+                        balance_must_be: r
+                            .try_get::<Option<String>, _>("balance_must_be")?
+                            .unwrap_or_default(),
+                    },
+                );
+            }
+            27 => {
+                let cc: String = r.try_get("name")?;
+                valid_cost_centers.insert(cc);
             }
             _ => {}
         }
@@ -3370,6 +3570,8 @@ fn parse_transfer_rtt2_rows(
 
     if let Some(ref mut gs) = global_snap {
         gs.disabled_or_frozen_accounts = disabled_or_frozen_accounts;
+        gs.company_accounts = Some(company_accounts);
+        gs.valid_cost_centers = Some(valid_cost_centers);
     }
 
     if !overridden_groups_or_brands.is_empty() {
@@ -4286,10 +4488,21 @@ fn env_flag_truthy(var: &str) -> bool {
         .unwrap_or(false)
 }
 
+async fn resolve_rounding_method_pool(pool: &MySqlPool) -> Result<RoundingMethod, EngineError> {
+    let raw: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT `value` FROM `tabSingles` \
+         WHERE `doctype` = 'System Settings' AND `field` = 'rounding_method' LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(RoundingMethod::from_erpnext_str(raw.flatten().as_deref()))
+}
+
 fn legacy_sale_response_matches(
     resp: &SubmitSaleResponse,
     req: &SubmitSaleRequest,
     currency_precision: i32,
+    rounding_method: RoundingMethod,
 ) -> bool {
     if resp.items.len() != req.items.len() {
         return false;
@@ -4309,7 +4522,10 @@ fn legacy_sale_response_matches(
         }
         if req.override_rate
             && let Some(rate) = row.rate
-            && (existing.rate - python_round_f64(rate, Some(currency_precision))).abs() > 1e-9
+            && (existing.rate
+                - decimal_to_clean_f64(flt(rate, Some(currency_precision), rounding_method)))
+            .abs()
+                > 1e-9
         {
             return false;
         }
@@ -4815,7 +5031,10 @@ mod tests {
         assert!(sql.contains("SELECT 24 AS `__rs`"));
         assert!(sql.contains("SELECT 25 AS `__rs`"));
         assert!(sql.contains("AS `accounting_period_closed`"));
-        assert!(sql.contains("SELECT 26 AS `__rs`, `name` FROM `tabAccount`"));
+        assert!(sql.contains("AS `period_or_stock_closing_exists`"));
+        assert!(sql.contains("SELECT 26 AS `__rs`, `name`, `disabled`, `freeze_account`"));
+        assert!(sql.contains("SELECT 27 AS `__rs`, `name` FROM `tabCost Center`"));
+        assert!(sql.contains("AND (`supplier` IS NULL OR `supplier` = '')"));
         assert!(sql.contains("INNER JOIN `tabWarehouse` AS w ON w.`name` = b.`warehouse`"));
         assert!(sql.contains("GROUP BY b.`item_code`"));
     }
@@ -4844,8 +5063,10 @@ mod tests {
         );
 
         assert!(sql.contains("AS `accounting_period_closed`"));
+        assert!(sql.contains("AS `period_or_stock_closing_exists`"));
         assert!(sql.contains("cd.`document_type` = 'Stock Entry'"));
-        assert!(sql.contains("SELECT 26 AS `__rs`, `name` FROM `tabAccount`"));
+        assert!(sql.contains("SELECT 26 AS `__rs`, `name`, `disabled`, `freeze_account`"));
+        assert!(sql.contains("SELECT 27 AS `__rs`, `name` FROM `tabCost Center`"));
         assert!(sql.contains("SELECT 15 AS `__rs`, `parent`, `income_account`, `expense_account`, `selling_cost_center`, `buying_cost_center`"));
         assert!(sql.contains("SELECT DISTINCT 18 AS `__rs`, `parent` FROM `tabItem Default`"));
     }

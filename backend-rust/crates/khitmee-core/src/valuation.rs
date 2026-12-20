@@ -497,6 +497,7 @@ fn finalize_sle_state(
     let stock_value_difference = clean_zero(decimal_from_python_f64(
         decimal_to_clean_f64(rounded_stock_value) - decimal_to_clean_f64(state.prev_stock_value),
     ));
+    state.qty_after_transaction = qty_after;
     state.stock_value = rounded_stock_value;
     state.prev_stock_value = rounded_stock_value;
 

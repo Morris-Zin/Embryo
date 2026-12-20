@@ -245,15 +245,20 @@ impl ReadEngine for DirectReadEngine {
                 Vec::new()
             };
 
-            // Zero-clone borrowed `(&str, &str)` slices directly from `CatalogArena`!
-            let lookup_keys: Vec<(&str, &str)> = if let Some(ref a) = arena {
-                selected_indices
-                    .iter()
-                    .map(|&idx| (a.item_code(idx), a.stock_uom(idx)))
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let requested_uom_trimmed = req.uom.as_deref().map(str::trim).filter(|u| !u.is_empty());
+            let lookup_keys: Vec<(&str, &str, Option<rust_decimal::Decimal>)> =
+                if let Some(ref a) = arena {
+                    selected_indices
+                        .iter()
+                        .map(|&idx| {
+                            let cf = requested_uom_trimmed
+                                .and_then(|u| a.uom_conversion_factor(idx, u));
+                            (a.item_code(idx), a.stock_uom(idx), cf)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
 
             let include_db_watermark = arena
                 .as_ref()
@@ -261,7 +266,7 @@ impl ReadEngine for DirectReadEngine {
 
             // ONE SINGLE text-protocol (`COM_QUERY`) MariaDB roundtrip: validates warehouse +
             // price list + live tabItem Price + live tabBin (FORCE INDEX) with 0 PREPARE/CLOSE!
-            let batch = fetch_search_items_combined_batch(
+            let batch = match fetch_search_items_combined_batch(
                 &self.pool,
                 &lookup_keys,
                 warehouse,
@@ -275,7 +280,11 @@ impl ReadEngine for DirectReadEngine {
                 req.uom.as_deref(),
                 include_db_watermark,
             )
-            .await?;
+            .await?
+            {
+                EngineOutcome::Handled(batch) => batch,
+                EngineOutcome::Fallback(reason) => return Ok(EngineOutcome::fallback(reason)),
+            };
 
             // Exact validation & permission error precedence matching `search.py`.
             if !batch.warehouse_exists {

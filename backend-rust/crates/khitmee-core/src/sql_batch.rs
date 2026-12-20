@@ -460,7 +460,8 @@ pub fn append_lock_and_load_items(
                     `brand`, `stock_uom`, `disabled`, NULLIF(CAST(`end_of_life` AS CHAR), '0000-00-00') AS `end_of_life`, `has_variants`, `is_stock_item`, \
                     `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, \
                     `allow_negative_stock`, `enable_deferred_revenue`, `valuation_method`, \
-                    `grant_commission`, `image` \
+                    `grant_commission`, `image`, `max_discount`, `delivered_by_supplier`, \
+                    `inspection_required_before_delivery`, `is_customer_provided_item` \
              FROM `{TAB_ITEM}` WHERE `name` IN ("
         );
         push_sql_str_list(sql, chunk.iter().map(String::as_str));
