@@ -95,14 +95,18 @@ def run_level(output, seed, count, users, rate, single, reports):
         env["RELIABILITY_LANE"] = str(LANE)
     proc = subprocess.run(command, check=False, cwd=Path(__file__).parent, env=env)
     result = collect(output)
-    invariant_exit = int(bool(
-        result.get("missing")
-        or result.get("invariant_errors")
-        or result.get("duplicate_acknowledgments")
-        or result.get("distinct") != count
-    ))
+    exactly_once = bool(
+        result.get("planned") is not None
+        and not result.get("missing")
+        and not result.get("invariant_errors")
+        and not result.get("duplicate_acknowledgments")
+        and result.get("distinct") == count
+    )
+    invariant_exit = int(not exactly_once)
     result.update(
         users=users,
+        seed=seed,
+        exactly_once=exactly_once,
         load_exit=proc.returncode,
         exit=int(bool(proc.returncode or invariant_exit)),
         wall_time=time.time() - started,
@@ -114,11 +118,12 @@ def run(log, seed, count, levels, rate, single, reports, reset=True):
     if not LANE:
         raise RuntimeError("requires a disposable reliability lane")
     rows = []
-    for users in levels:
+    for index, users in enumerate(levels):
         if reset:
             reset_lane.reset_pair(LANE)
+        level_seed = seed if reset else seed + index * 1000
         output = log.root / f"users-{users}"
-        rows.append(run_level(output, seed, count, users, rate, single, reports))
+        rows.append(run_level(output, level_seed, count, users, rate, single, reports))
         log.save("matrix", {"levels": rows})
     failures = [
         row["users"]
@@ -160,6 +165,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.count < 1 or len(set(args.levels)) != len(args.levels):
         parser.error("positive count and unique levels required")
+    if args.count < max(args.levels):
+        parser.error("count must be at least the largest requested session level")
     raise SystemExit(
         run(
             Log(args.output),

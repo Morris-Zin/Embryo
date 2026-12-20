@@ -46,15 +46,14 @@ def run(log, key, code):
             posting_time=earlier.strftime("%H:%M:%S"),
         )
         ref = buyer.call("late-receipt", INSERT, {"doc": receipt})["name"]
-        docs = snapshot(arm, [transfer, ref])
-        log.save(arm, docs)
+        immediate_docs = snapshot(arm, [transfer, ref])
+        log.save(arm + "-immediate", immediate_docs)
         sql = f"""SELECT actual_qty,stock_value FROM tabBin WHERE item_code={quote(code)} AND warehouse={quote(SHOP)};
         SELECT SUM(actual_qty),SUM(stock_value_difference) FROM `tabStock Ledger Entry`
           WHERE is_cancelled=0 AND item_code={quote(code)} AND warehouse={quote(SHOP)};
         SELECT status FROM `tabRepost Item Valuation` WHERE item_code={quote(code)} AND warehouse={quote(SHOP)}"""
         immediate = rows(arm, sql)
-        errors = audit(arm, start, docs)
-        errors.extend(check_movements(docs, transfer, ref, code))
+        errors = []
         expected_qty = start[SHOP, code][0] + 4
 
         def consistent(data):
@@ -82,6 +81,10 @@ def run(log, key, code):
         while not consistent(final) and time.monotonic() < deadline:
             time.sleep(0.5)
             final = rows(arm, sql)
+        docs = snapshot(arm, [transfer, ref])
+        log.save(arm, docs)
+        errors.extend(audit(arm, start, docs))
+        errors.extend(check_movements(docs, transfer, ref, code))
         if not consistent(final):
             errors.append("final Bin differs from expected net receipt or cumulative SLE after repost wait")
         return {

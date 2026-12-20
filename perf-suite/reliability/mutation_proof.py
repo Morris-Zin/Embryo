@@ -2,7 +2,6 @@ import argparse
 import difflib
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -23,15 +22,13 @@ MUTATION = NEEDLE + (
     "\t\tif getattr(row, 'stock_qty', None) is not None:\n"
     "\t\t\trow.stock_qty = float(row.stock_qty) * 2\n"
 )
-DETECTION_MARKERS = (
-    r'"Sales Invoice Item",\s+"qty"',
-    r'"Sales Invoice Item",\s+"stock_qty"',
-    r'"Stock Ledger Entry",\s+"actual_qty"',
-    r'"Stock Ledger Entry",\s+"qty_after_transaction"',
-    r"item/SLE quantity",
-    r'"Bin"',
-    r'"Sales Invoice Item",\s+"amount"',
-    r'"Purchase Receipt Item",\s+"qty"',
+DETECTION_FIELDS = (
+    ("Sales Invoice Item", "qty"),
+    ("Sales Invoice Item", "stock_qty"),
+    ("Sales Invoice Item", "amount"),
+    ("Purchase Receipt Item", "qty"),
+    ("Stock Ledger Entry", "actual_qty"),
+    ("Stock Ledger Entry", "qty_after_transaction"),
 )
 
 
@@ -63,7 +60,7 @@ def mutant_copy(directory):
 
 def start_mutant_lane(lane, mutation):
     reset_lane.clear_pair(lane)
-    extra = {"backend": {"volumes": [f"{mutation}:{TARGET}:ro"]}}
+    extra = {"backend": {"volumes": [f"{Path(mutation).resolve()}:{TARGET}:ro"]}}
     with ThreadPoolExecutor(2) as pool:
         stock = pool.submit(lanes.start, (lane, "stock"))
         edge = pool.submit(lanes.start, (lane, "edge"), extra)
@@ -71,13 +68,38 @@ def start_mutant_lane(lane, mutation):
         edge.result()
 
 
+def _iter_field_diffs(node):
+    if isinstance(node, list):
+        if len(node) >= 2 and isinstance(node[0], str) and isinstance(node[1], str):
+            yield (node[0], node[1])
+        for item in node:
+            yield from _iter_field_diffs(item)
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from _iter_field_diffs(value)
+
+
 def detection_evidence(run_directory):
-    text = ""
+    hits = []
+    texts = []
     for pattern in ("checkpoint-*.json", "comparison.json", "summary.json"):
         for path in sorted(Path(run_directory).glob(pattern)):
-            text += path.read_text()
-    hits = [marker for marker in DETECTION_MARKERS if re.search(marker, text)]
-    return hits, text
+            raw = path.read_text()
+            texts.append(raw)
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(data, dict):
+                continue
+            found_pairs = set(_iter_field_diffs(data.get("errors", [])))
+            for table, field in DETECTION_FIELDS:
+                marker = f"{table}.{field}"
+                if (table, field) in found_pairs and marker not in hits:
+                    hits.append(marker)
+            if data.get("bin_mismatches") and "differential.Bin" not in hits:
+                hits.append("differential.Bin")
+    return hits, "".join(texts)
 
 
 def run(log, lane, seed):

@@ -29,7 +29,7 @@ def down(project, profile):
     if project not in {f"reliability-{arm}-{lane}" for lane in LANES for arm in ("edge", "stock")}:
         raise ValueError(f"not a disposable reliability project: {project}")
     subprocess.run(
-        [*lanes.compose(project, profile), "down", "-v", "--remove-orphans", "-t", "15"],
+        [*lanes.compose(project, profile), "down", "--remove-orphans", "-t", "15"],
         check=True,
         stdout=subprocess.DEVNULL,
     )

@@ -21,8 +21,25 @@ class CampaignReportTests(unittest.TestCase):
             }))
             (root / "concurrency").mkdir()
             (root / "concurrency" / "summary.json").write_text(json.dumps({
-                "levels": [{"users": 1, "missing": 0, "invariant_errors": 0, "duplicate_acknowledgments": 0}],
-                "latency_ms": {"1": {"p95": 3}},
+                "levels": [
+                    {
+                        "users": 1,
+                        "planned": 10,
+                        "distinct": 10,
+                        "missing": 0,
+                        "invariant_errors": 0,
+                        "duplicate_acknowledgments": 0,
+                    },
+                    {
+                        "users": 5,
+                        "planned": 10,
+                        "distinct": 9,
+                        "missing": 0,
+                        "invariant_errors": 0,
+                        "duplicate_acknowledgments": 0,
+                    },
+                ],
+                "latency_ms": {"1": {"p95": 3}, "5": {"p95": 8}},
                 "failures": [],
             }))
             result = campaign_report.collect(root)
@@ -31,6 +48,7 @@ class CampaignReportTests(unittest.TestCase):
             self.assertIn("candidate native read-back requests were rate-limited during paired replay while oracle reads were not", titles)
             self.assertTrue(any("exactly-once" in row for row in result["positive_evidence"]))
             self.assertTrue(result["runners"]["concurrency-1"]["exactly_once"])
+            self.assertFalse(result["runners"]["concurrency-5"]["exactly_once"])
             self.assertFalse(any("GL balanced" in row or "FIFO replay matched" in row for row in result["positive_evidence"]))
 
     def test_collect_reports_shared_invariant_and_fifo_failures(self):

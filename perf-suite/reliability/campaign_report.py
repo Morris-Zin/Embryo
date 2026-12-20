@@ -225,10 +225,20 @@ def collect(root):
         latency = concurrency.get("latency_ms", {})
         for row in concurrency.get("levels", []):
             users = str(row.get("users"))
+            if "exactly_once" in row:
+                exactly_once = bool(row["exactly_once"])
+            else:
+                planned = row.get("planned")
+                distinct = row.get("distinct")
+                exactly_once = bool(
+                    planned is not None
+                    and distinct == planned
+                    and not row.get("missing")
+                    and not row.get("invariant_errors")
+                    and not row.get("duplicate_acknowledgments")
+                )
             runners[f"concurrency-{users}"] = {
-                "exactly_once": not (
-                    row.get("missing") or row.get("invariant_errors") or row.get("duplicate_acknowledgments")
-                ),
+                "exactly_once": exactly_once,
                 "latency_ms": latency.get(users),
                 "load_exit": row.get("load_exit"),
                 "report_complete": row.get("report_complete"),

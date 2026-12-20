@@ -113,7 +113,7 @@ def run_campaign(output, seed, paired_count, stateful_seeds, parallel, skip=()):
         "nonzero_steps": failures,
     }
     (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    return int(not results)
+    return int(bool(failures) or not results)
 
 
 if __name__ == "__main__":

@@ -42,6 +42,8 @@ class ResetLaneTests(unittest.TestCase):
             reset_lane.reset_pair(2)
 
         self.assertEqual(len(downs), 2)
+        for command in downs:
+            self.assertNotIn("-v", command)
         self.assertNotIn("reliability-stock-1-perf-db-data", removed)
         self.assertIn("reliability-edge-2-perf-db-data", removed)
         self.assertIn("reliability-stock-2-perf-sites", removed)

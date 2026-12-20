@@ -24,9 +24,13 @@ class MutationProofTests(unittest.TestCase):
                 "errors": [["sale", {}, [["Sales Invoice Item", "qty", 0, "1", "2"]]]]
             }))
             hits, _ = mutation_proof.detection_evidence(root)
-            self.assertIn(r'"Sales Invoice Item",\s+"qty"', hits)
+            self.assertIn("Sales Invoice Item.qty", hits)
             (root / "checkpoint-0.json").write_text(json.dumps({
-                "errors": [["sale", {}, [["Sales Invoice", "title", 0, None, "x"]]]]
+                "errors": [["sale", {}, [["Sales Invoice", "title", 0, None, "x"]]]],
+                "audit_errors": {
+                    "stock": [["Bin", "SHOP-A", "ITEM-A"]],
+                    "edge": [["Bin", "SHOP-A", "ITEM-A"]],
+                },
             }))
             hits, _ = mutation_proof.detection_evidence(root)
             self.assertEqual(hits, [])

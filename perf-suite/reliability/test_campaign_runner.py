@@ -30,6 +30,20 @@ class CampaignRunnerTests(unittest.TestCase):
             self.assertIn(2, resets)
             self.assertIn(6, resets)
 
+    def test_campaign_returns_nonzero_when_any_step_fails(self):
+        def fake_command_log(path, command, env):
+            return 1 if path.name == "paired.log" else 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "run"
+            with patch.object(campaign_runner, "command_log", fake_command_log), patch.object(
+                campaign_runner.reset_lane, "reset_pair", lambda lane: 0
+            ):
+                rc = campaign_runner.run_campaign(root, 7, 2, [11], 2, skip=["concurrency", "stateful"])
+            self.assertEqual(rc, 1)
+            summary = json.loads((root / "summary.json").read_text())
+            self.assertIn("paired", summary["nonzero_steps"])
+
 
 if __name__ == "__main__":
     unittest.main()
