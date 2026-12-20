@@ -363,13 +363,22 @@ pub async fn authorize_profit_request_for_report(
         return Ok(ProfitAuthOutcome::Unrestricted);
     }
 
-    if !require_export && link_filters.is_empty() && is_strictly_single_company_permission(auth, company) {
+    if !require_export
+        && link_filters_only_match_company(link_filters, company)
+        && is_strictly_single_company_permission(auth, company)
+    {
         return Ok(ProfitAuthOutcome::CompanyOnlySafe);
     }
 
     Ok(ProfitAuthOutcome::Fallback(
         FallbackReason::RestrictedUserPermissions,
     ))
+}
+
+fn link_filters_only_match_company(link_filters: &[(&str, String)], company: &str) -> bool {
+    link_filters
+        .iter()
+        .all(|(doctype, value)| *doctype == "Company" && value == company)
 }
 
 fn has_docshare_on(auth: &AuthContext, doctypes: &BTreeSet<&str>) -> bool {
@@ -518,5 +527,25 @@ mod tests {
             missing_export_grant(&roles).unwrap(),
             ProfitAuthOutcome::Fallback(FallbackReason::RestrictedUserPermissions)
         );
+    }
+
+    #[test]
+    fn single_company_link_filter_guard_allows_matching_company_only() {
+        assert!(link_filters_only_match_company(&[], "Demo"));
+        assert!(link_filters_only_match_company(
+            &[("Company", "Demo".to_string())],
+            "Demo"
+        ));
+        assert!(!link_filters_only_match_company(
+            &[("Company", "Other".to_string())],
+            "Demo"
+        ));
+        assert!(!link_filters_only_match_company(
+            &[
+                ("Company", "Demo".to_string()),
+                ("Warehouse", "Shop 1".to_string()),
+            ],
+            "Demo"
+        ));
     }
 }
