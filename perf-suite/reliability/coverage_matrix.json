@@ -1,0 +1,2074 @@
+{
+  "schema_version": 1,
+  "name": "Embryo differential behavioral coverage matrix",
+  "scope": {
+    "oracle": "unmodified frappe/erpnext v16.60.0",
+    "candidate": "Embryo khitmee_ops plus optimized service topology",
+    "site": "bench-loadtest.localhost disposable reliability lanes",
+    "company": "Khit Me Distribution",
+    "business_timezone": "Asia/Yangon",
+    "principle": "compare business outcomes and independent invariants, not intentional interface geometry"
+  },
+  "status_vocabulary": {
+    "support": [
+      "supported",
+      "unsupported",
+      "partial",
+      "unknown"
+    ],
+    "verification": [
+      "covered",
+      "partial",
+      "missing",
+      "not_applicable"
+    ]
+  },
+  "workflows": [
+    {
+      "id": "catalog.item-search-barcode",
+      "area": "catalog",
+      "workflow": "Product search and barcode scanning",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "frappe.client.get_value Item",
+        "candidate": "khitmee_ops.api.search.search_items"
+      },
+      "documents": [
+        "Item",
+        "Item Barcode",
+        "Bin",
+        "Item Price"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [
+        "cashier requires item read permission"
+      ],
+      "business_checks": [
+        "returned item identity",
+        "visible quantity"
+      ],
+      "runners": [
+        "paired.py",
+        "scans.py",
+        "freshness.py"
+      ],
+      "browser_journey": false,
+      "stateful": true,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "catalog.customer-search",
+      "area": "catalog",
+      "workflow": "Customer search at the counter",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext customer quick entry/search",
+        "candidate": "khitmee_ops.api.search.search_customers"
+      },
+      "documents": [
+        "Customer"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "extended.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Candidate endpoint pagination, filtering and ordering are independently verified against fixture data; ERPNext has no identical endpoint for direct oracle replay.",
+      "residual_risks": [
+        "customer creation and permission-shape parity remain untested"
+      ]
+    },
+    {
+      "id": "catalog.counter-context",
+      "area": "catalog",
+      "workflow": "Counter context bootstrap",
+      "actors": [
+        "cashier",
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "counter page bootstrapping",
+        "candidate": "khitmee_ops.api.search.get_counter_context"
+      },
+      "documents": [
+        "Warehouse",
+        "Price List",
+        "Customer",
+        "Item"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "perf-suite/browser/run_experiment.mjs"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Browser suite covers the counter fixture; no document-state differential checkpoint.",
+      "residual_risks": []
+    },
+    {
+      "id": "catalog.catalog-sync",
+      "area": "catalog",
+      "workflow": "Incremental catalog synchronization",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext item/catalog reads",
+        "candidate": "khitmee_ops.api.catalog.sync_catalog"
+      },
+      "documents": [
+        "Item",
+        "Item Price",
+        "Item Barcode"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "apps/khitmee_ops/khitmee_ops/tests/test_catalog_unit.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Catalog cache invalidation has unit coverage; live differential breadth is limited.",
+      "residual_risks": []
+    },
+    {
+      "id": "sales.cash-pos-sale",
+      "area": "sales",
+      "workflow": "Cash sale with immediate payment",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "frappe.client.insert Sales Invoice",
+        "candidate": "khitmee_ops.api.vouchers.submit_sale"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Sales Invoice Item",
+        "Sales Invoice Payment",
+        "Stock Ledger Entry",
+        "GL Entry",
+        "Payment Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "document totals",
+        "payments",
+        "SLE quantities",
+        "GL balance",
+        "Bin delta",
+        "invoice series"
+      ],
+      "runners": [
+        "paired.py",
+        "journeys.py",
+        "large.py",
+        "load.py"
+      ],
+      "browser_journey": false,
+      "stateful": true,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "sales.credit-sale",
+      "area": "sales",
+      "workflow": "Credit sale and outstanding balance",
+      "actors": [
+        "cashier",
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "frappe.client.insert Sales Invoice",
+        "candidate": "khitmee_ops.api.vouchers.submit_sale"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Sales Invoice Item",
+        "Stock Ledger Entry",
+        "GL Entry",
+        "Payment Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "outstanding amount",
+        "payment allocation",
+        "ledger parity"
+      ],
+      "runners": [
+        "paired.py",
+        "journeys.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "sales.large-basket",
+      "area": "sales",
+      "workflow": "Large invoice read-back",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "frappe.client.insert Sales Invoice",
+        "candidate": "khitmee_ops.api.vouchers.submit_sale"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Sales Invoice Item",
+        "Stock Ledger Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "all lines persist",
+        "document read-back",
+        "ledger parity"
+      ],
+      "runners": [
+        "large.py",
+        "load.py",
+        "paired.py --wide"
+      ],
+      "browser_journey": false,
+      "stateful": true,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "sales.manual-rate-discount",
+      "area": "sales",
+      "workflow": "Manual rate, discount and overridden price",
+      "actors": [
+        "cashier",
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext pricing and discount validation",
+        "candidate": "khitmee_ops.api.vouchers.submit_sale"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Sales Invoice Item"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "invoice totals"
+      ],
+      "runners": [
+        "tools/verify run --pack verify.packs.erpnext --tier edit"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Kernel generators cover discounts offline; live paired sale generation does not yet vary discounts or rate overrides.",
+      "residual_risks": []
+    },
+    {
+      "id": "sales.taxes-additional-charges",
+      "area": "sales",
+      "workflow": "Taxes, additional charges and rounding",
+      "actors": [
+        "cashier",
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext tax calculation",
+        "candidate": "Sales Invoice through native or counter path"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Sales Taxes and Charges"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "extended.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Live differential journey covers 10% VAT with additional discounting; explicit additional charge types and inclusive tax rounding remain untested.",
+      "residual_risks": [
+        "tax-inclusive totals and additional charge allocation differences would not be found"
+      ]
+    },
+    {
+      "id": "sales.rounding-precision",
+      "area": "sales",
+      "workflow": "Precision-boundary amounts",
+      "actors": [
+        "cashier",
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext currency precision rules",
+        "candidate": "khitmee_ops.api.vouchers.submit_sale"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Sales Invoice Item",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "tools/verify run --pack verify.packs.erpnext --tier edit"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Offline Hypothesis coverage exists; live campaign has isolated valuation boundary coverage only.",
+      "residual_risks": []
+    },
+    {
+      "id": "sales.reopen-after-submit",
+      "area": "sales",
+      "workflow": "User-visible invoice consistency immediately after submission",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "frappe.client.get Sales Invoice",
+        "candidate": "frappe.client.get Sales Invoice"
+      },
+      "documents": [
+        "Sales Invoice"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "immediate read-back",
+        "submitted docstatus"
+      ],
+      "runners": [
+        "paired.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "sales.duplicate-submit-retry",
+      "area": "sales",
+      "workflow": "Duplicate submission, repeated click and retry",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext duplicate document behavior",
+        "candidate": "khitmee_ops.api.vouchers.submit_sale"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Khitmee Idempotency Log"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "single financial effect",
+        "same voucher reference",
+        "no duplicate rows"
+      ],
+      "runners": [
+        "paired.py",
+        "races.py",
+        "retry.py",
+        "faults.py"
+      ],
+      "browser_journey": false,
+      "stateful": true,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "sales.status-recovery",
+      "area": "sales",
+      "workflow": "Sale status inquiry after retry or interruption",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "document read-back",
+        "candidate": "khitmee_ops.api.vouchers.get_sale_status"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Khitmee Sale Posting Request"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "no duplicate posting",
+        "recovery completion"
+      ],
+      "runners": [
+        "faults.py",
+        "retry.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "",
+      "residual_risks": [
+        "status API response shape is candidate-specific and not oracle-comparable"
+      ]
+    },
+    {
+      "id": "sales.cancel-amend",
+      "area": "sales",
+      "workflow": "Cancel and amend a submitted sales document",
+      "actors": [
+        "branch manager",
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "frappe.client.cancel and amended insert",
+        "candidate": "native ERPNext document operations"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Stock Ledger Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "cancel reversal",
+        "amended relationship"
+      ],
+      "runners": [
+        "journeys.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Purchase amendment is covered directly; sales amendment is narrower.",
+      "residual_risks": []
+    },
+    {
+      "id": "sales.partial-return",
+      "area": "sales",
+      "workflow": "Partial sales return",
+      "actors": [
+        "cashier",
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "make_sales_return plus submit",
+        "candidate": "native ERPNext return path"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Stock Ledger Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "extended.py",
+        "stateful_campaign.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "Live differential journeys exercise partial returns directly and inside dependent Hypothesis sequences.",
+      "residual_risks": []
+    },
+    {
+      "id": "sales.full-return",
+      "area": "sales",
+      "workflow": "Full sales return and zero-profit inverse",
+      "actors": [
+        "cashier",
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "make_sales_return plus submit",
+        "candidate": "native ERPNext return path"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Stock Ledger Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "stock restoration",
+        "ledger reversal",
+        "profit inverse"
+      ],
+      "runners": [
+        "journeys.py"
+      ],
+      "browser_journey": false,
+      "stateful": true,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "payments.partial-payment",
+      "area": "payments",
+      "workflow": "Partial customer or supplier payment",
+      "actors": [
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "get_payment_entry plus Payment Entry",
+        "candidate": "native ERPNext payment operations"
+      },
+      "documents": [
+        "Payment Entry",
+        "Payment Entry Reference",
+        "Payment Ledger Entry",
+        "Sales Invoice",
+        "Purchase Invoice"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "extended.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "Live differential journey creates two partial allocations and verifies outstanding amounts, payment references, GL and payment ledger outcomes.",
+      "residual_risks": []
+    },
+    {
+      "id": "payments.full-payment-reconciliation",
+      "area": "payments",
+      "workflow": "Full payment and outstanding reconciliation",
+      "actors": [
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "get_payment_entry plus Payment Entry",
+        "candidate": "native ERPNext payment operations"
+      },
+      "documents": [
+        "Payment Entry",
+        "Payment Entry Reference",
+        "Payment Ledger Entry",
+        "Sales Invoice",
+        "Purchase Invoice"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "outstanding becomes zero",
+        "allocation target",
+        "payment ledger parity"
+      ],
+      "runners": [
+        "journeys.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "payments.payment-reversal-repayment",
+      "area": "payments",
+      "workflow": "Cancel a payment and repay the invoice",
+      "actors": [
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "frappe.client.cancel Payment Entry",
+        "candidate": "native ERPNext payment operations"
+      },
+      "documents": [
+        "Payment Entry",
+        "Payment Ledger Entry",
+        "Sales Invoice"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "outstanding restoration",
+        "amended repayment",
+        "no duplicate allocation"
+      ],
+      "runners": [
+        "journeys.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "payments.concurrent-payments",
+      "area": "payments",
+      "workflow": "Concurrent payments against the same invoice",
+      "actors": [
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext payment serialization",
+        "candidate": "native ERPNext payment operations"
+      },
+      "documents": [
+        "Payment Entry",
+        "Payment Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "missing",
+      "notes": "No controlled interleaving currently covers competing payment allocations.",
+      "residual_risks": [
+        "over-allocation or lost update under concurrency"
+      ]
+    },
+    {
+      "id": "purchases.receipt-submit-cancel-amend",
+      "area": "purchases",
+      "workflow": "Purchase receipt draft, submit, cancel and amend",
+      "actors": [
+        "purchasing staff",
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "frappe.client Purchase Receipt operations",
+        "candidate": "native ERPNext Purchase Receipt operations"
+      },
+      "documents": [
+        "Purchase Receipt",
+        "Purchase Receipt Item",
+        "Stock Ledger Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "draft-submit transition",
+        "cancel reversal",
+        "amended quantities"
+      ],
+      "runners": [
+        "journeys.py",
+        "receiving.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "purchases.partial-receipt",
+      "area": "purchases",
+      "workflow": "Partial receipt against a purchase order",
+      "actors": [
+        "purchasing staff",
+        "warehouse staff"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext purchase-order receipt mapping",
+        "candidate": "native ERPNext purchase operations"
+      },
+      "documents": [
+        "Purchase Order",
+        "Purchase Receipt",
+        "Stock Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "extended.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "Live differential journey creates a purchase order and two partial mapped receipts, including remaining-quantity validation.",
+      "residual_risks": []
+    },
+    {
+      "id": "purchases.invoice-payment",
+      "area": "purchases",
+      "workflow": "Purchase invoice, update-stock and supplier payment",
+      "actors": [
+        "purchasing staff",
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "frappe.client Purchase Invoice operations",
+        "candidate": "native ERPNext Purchase Invoice operations"
+      },
+      "documents": [
+        "Purchase Invoice",
+        "Purchase Invoice Item",
+        "Payment Entry",
+        "Payment Ledger Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "outstanding amount",
+        "supplier allocation",
+        "ledger parity"
+      ],
+      "runners": [
+        "journeys.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "purchases.backdated-receipt",
+      "area": "purchases",
+      "workflow": "Backdated purchase receipt and valuation reposting",
+      "actors": [
+        "purchasing staff",
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext backdated posting and reposting",
+        "candidate": "native ERPNext purchase operations"
+      },
+      "documents": [
+        "Purchase Receipt",
+        "Stock Ledger Entry",
+        "Repost Item Valuation"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "valuation ordering",
+        "repost completion",
+        "ledger parity"
+      ],
+      "runners": [
+        "journeys.py",
+        "late_receipt.py"
+      ],
+      "browser_journey": false,
+      "stateful": true,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "purchases.supplier-permissions",
+      "area": "purchases",
+      "workflow": "Supplier create/edit permission boundary",
+      "actors": [
+        "purchasing staff",
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext role permission checks",
+        "candidate": "same ERPNext role permission checks"
+      },
+      "documents": [
+        "Supplier"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "purchase user denied create",
+        "manager edit visible"
+      ],
+      "runners": [
+        "receiving.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "purchases.invalid-input-rollback",
+      "area": "purchases",
+      "workflow": "Invalid purchase input leaves no writes",
+      "actors": [
+        "purchasing staff"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext validation failure",
+        "candidate": "same validation surface"
+      },
+      "documents": [
+        "Purchase Receipt",
+        "Stock Ledger Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "rollback canary",
+        "no unintended writes"
+      ],
+      "runners": [
+        "faults.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Generic validation breadth remains limited.",
+      "residual_risks": []
+    },
+    {
+      "id": "transfers.direct",
+      "area": "stock",
+      "workflow": "Direct warehouse transfer",
+      "actors": [
+        "warehouse staff"
+      ],
+      "surfaces": {
+        "oracle": "frappe.client.insert Stock Entry",
+        "candidate": "khitmee_ops.api.vouchers.submit_transfer"
+      },
+      "documents": [
+        "Stock Entry",
+        "Stock Entry Detail",
+        "Stock Ledger Entry",
+        "Bin"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "stock conservation",
+        "source/target Bin parity"
+      ],
+      "runners": [
+        "journeys.py",
+        "overlap.py"
+      ],
+      "browser_journey": false,
+      "stateful": true,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "transfers.transit-dispatch",
+      "area": "stock",
+      "workflow": "Dispatch stock into transit",
+      "actors": [
+        "warehouse staff"
+      ],
+      "surfaces": {
+        "oracle": "Stock Entry add_to_transit",
+        "candidate": "khitmee_ops.api.vouchers.submit_transfer"
+      },
+      "documents": [
+        "Stock Entry",
+        "Stock Entry Detail",
+        "Stock Ledger Entry",
+        "Bin"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "transit quantity",
+        "source deduction",
+        "retry identity"
+      ],
+      "runners": [
+        "receiving.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "transfers.partial-receive",
+      "area": "stock",
+      "workflow": "Partial and final transfer receipt",
+      "actors": [
+        "warehouse staff"
+      ],
+      "surfaces": {
+        "oracle": "make_stock_in_entry",
+        "candidate": "khitmee_ops.api.vouchers.submit_transfer"
+      },
+      "documents": [
+        "Stock Entry",
+        "Stock Entry Detail",
+        "Stock Ledger Entry",
+        "Bin"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "transferred_qty accumulation",
+        "partial then final receipt",
+        "stock conservation"
+      ],
+      "runners": [
+        "receiving.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "transfers.repeat-submit",
+      "area": "stock",
+      "workflow": "Repeated transfer submission",
+      "actors": [
+        "warehouse staff"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext duplicate submit behavior",
+        "candidate": "khitmee_ops.api.vouchers.submit_transfer"
+      },
+      "documents": [
+        "Stock Entry",
+        "Khitmee Idempotency Log"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "same reference",
+        "single stock movement"
+      ],
+      "runners": [
+        "receiving.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "transfers.receipt-overlap",
+      "area": "stock",
+      "workflow": "Receipt versus transfer overlap",
+      "actors": [
+        "warehouse staff",
+        "purchasing staff"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext stock serialization",
+        "candidate": "khitmee_ops.api.vouchers.submit_transfer"
+      },
+      "documents": [
+        "Stock Ledger Entry",
+        "Bin"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "permitted serialization",
+        "Bin reconciliation"
+      ],
+      "runners": [
+        "overlap.py",
+        "races.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "transfers.late-receipt-backdating",
+      "area": "stock",
+      "workflow": "Transfer followed by a receipt dated seconds earlier",
+      "actors": [
+        "warehouse staff",
+        "purchasing staff"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext posting-time valuation ordering",
+        "candidate": "khitmee_ops.api.vouchers.submit_transfer"
+      },
+      "documents": [
+        "Purchase Receipt",
+        "Stock Entry",
+        "Stock Ledger Entry",
+        "Repost Item Valuation"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "valuation rate parity",
+        "repost behavior"
+      ],
+      "runners": [
+        "late_receipt.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "stock.stock-reconciliation",
+      "area": "stock",
+      "workflow": "Stock reconciliation submission and cancellation",
+      "actors": [
+        "warehouse staff",
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext Stock Reconciliation",
+        "candidate": "native ERPNext stock reconciliation"
+      },
+      "documents": [
+        "Stock Reconciliation",
+        "Stock Ledger Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "extended.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "Live differential journey submits and cancels a stock reconciliation and compares SLE, GL, Bin and reconciliation item state.",
+      "residual_risks": []
+    },
+    {
+      "id": "stock.last-unit-race",
+      "area": "stock",
+      "workflow": "Simultaneous sales of the same final unit",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext negative-stock rejection",
+        "candidate": "khitmee_ops.api.vouchers.submit_sale"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Stock Ledger Entry",
+        "Bin"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "exactly one winner",
+        "three valid negative-stock rejections"
+      ],
+      "runners": [
+        "races.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "stock.stale-edit-race",
+      "area": "stock",
+      "workflow": "Concurrent stale document edits",
+      "actors": [
+        "purchasing staff"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext timestamp conflict",
+        "candidate": "same ERPNext document save"
+      },
+      "documents": [
+        "Purchase Receipt"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "one winner",
+        "one TimestampMismatchError",
+        "final value serialization"
+      ],
+      "runners": [
+        "races.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "stock.mixed-sale-transfer-receipt",
+      "area": "stock",
+      "workflow": "Concurrent sale, transfer and receipt serialization",
+      "actors": [
+        "cashier",
+        "warehouse staff",
+        "purchasing staff"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext stock ordering",
+        "candidate": "khitmee_ops.api.vouchers.submit_sale / khitmee_ops.api.vouchers.submit_transfer"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Stock Entry",
+        "Purchase Receipt",
+        "Stock Ledger Entry",
+        "Bin"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "observed quantities match some serial order",
+        "independent Bin audit"
+      ],
+      "runners": [
+        "races.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "stock.valuation-fifo",
+      "area": "stock",
+      "workflow": "FIFO valuation independent replay",
+      "actors": [
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext FIFO valuation",
+        "candidate": "candidate FIFO valuation"
+      },
+      "documents": [
+        "Stock Ledger Entry",
+        "Bin"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "layer consumption",
+        "remaining book value",
+        "rounding boundary detection"
+      ],
+      "runners": [
+        "fifo.py"
+      ],
+      "browser_journey": false,
+      "stateful": true,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "reports.stock-balance",
+      "area": "reports",
+      "workflow": "Stock Balance report before/during/after writes",
+      "actors": [
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "frappe.desk.query_report.run Stock Balance",
+        "candidate": "same report API"
+      },
+      "documents": [
+        "Report",
+        "Stock Ledger Entry",
+        "Bin"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "exact before/after parity",
+        "during state belongs to permitted boundary"
+      ],
+      "runners": [
+        "reports.py",
+        "load.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "reports.stock-ledger-export",
+      "area": "reports",
+      "workflow": "Stock Ledger CSV export",
+      "actors": [
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "frappe.desk.query_report.export_query",
+        "candidate": "same export API"
+      },
+      "documents": [
+        "Report",
+        "Stock Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "CSV bytes/content parity",
+        "historical filter consistency"
+      ],
+      "runners": [
+        "reports.py",
+        "freshness.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "reports.gross-profit",
+      "area": "reports",
+      "workflow": "Gross Profit report parity",
+      "actors": [
+        "branch manager",
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext Gross Profit",
+        "candidate": "Fast Gross Profit / ERPNext report surface"
+      },
+      "documents": [
+        "Report",
+        "Sales Invoice",
+        "Stock Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "exact row parity",
+        "invoice/warehouse grouping",
+        "return inclusion"
+      ],
+      "runners": [
+        "reports.py",
+        "tools/perf_parity.py",
+        "verification kernel profit laws"
+      ],
+      "browser_journey": false,
+      "stateful": true,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "reports.profit-export",
+      "area": "reports",
+      "workflow": "Profit CSV export lifecycle",
+      "actors": [
+        "branch manager",
+        "accountant"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext export behavior",
+        "candidate": "khitmee_ops profit export APIs"
+      },
+      "documents": [
+        "Khitmee Profit Export Log",
+        "Report"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "completed CSV parity where exercised"
+      ],
+      "runners": [
+        "apps/khitmee_ops/khitmee_ops/tests/test_profit_export_unit.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "",
+      "residual_risks": [
+        "prepared-report worker absence is a known residual risk in radical topology"
+      ]
+    },
+    {
+      "id": "reports.prepared-report-worker",
+      "area": "reports",
+      "workflow": "Desk prepared report generation and download",
+      "actors": [
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext prepared report worker",
+        "candidate": "candidate service topology"
+      },
+      "documents": [
+        "Prepared Report",
+        "Report"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": true,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "README defines a live browser gate; issue #506 records a known radical-worker gap.",
+      "residual_risks": []
+    },
+    {
+      "id": "concurrency.session-matrix",
+      "area": "concurrency",
+      "workflow": "1, 5, 10, 20 and 30 concurrent cashier sessions",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "permitted serial outcomes",
+        "candidate": "candidate admission/posting topology"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Stock Ledger Entry",
+        "GL Entry",
+        "Bin"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "independent ledger invariants",
+        "duplicate detection",
+        "resource samples"
+      ],
+      "runners": [
+        "concurrency_matrix.py",
+        "load.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "Executes exact 1/5/10/20/30-session levels and aggregates exactly-once, invariant, latency and resource evidence.",
+      "residual_risks": []
+    },
+    {
+      "id": "concurrency.reports-during-posting",
+      "area": "concurrency",
+      "workflow": "Reports while vouchers are posting",
+      "actors": [
+        "branch manager",
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "report read isolation",
+        "candidate": "candidate concurrent read path"
+      },
+      "documents": [
+        "Report",
+        "Sales Invoice",
+        "Stock Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "no empty report",
+        "before/after boundary parity"
+      ],
+      "runners": [
+        "reports.py",
+        "load.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "concurrency.cancel-during-operation",
+      "area": "concurrency",
+      "workflow": "Cancellation racing another stock operation",
+      "actors": [
+        "branch manager",
+        "warehouse staff"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext cancellation serialization",
+        "candidate": "candidate lock protocol"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Stock Entry",
+        "Stock Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "apps/khitmee_ops/khitmee_ops/tests/test_stock_locks_unit.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Cancel hooks are protected and mixed operations are covered, but a controlled cancellation race matrix is absent.",
+      "residual_risks": []
+    },
+    {
+      "id": "faults.interrupted-posting",
+      "area": "faults",
+      "workflow": "Interrupted posting under database/edge kill",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "transaction rollback behavior",
+        "candidate": "candidate edge/native posting path"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Stock Ledger Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "no partial writes",
+        "recovery without duplicate"
+      ],
+      "runners": [
+        "faults.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": true,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "faults.restart-retry-lost-response",
+      "area": "faults",
+      "workflow": "Restart after a committed response is lost",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "client retry semantics",
+        "candidate": "candidate idempotency path"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Khitmee Idempotency Log"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "same voucher after retry",
+        "exactly-once financial effect"
+      ],
+      "runners": [
+        "faults.py",
+        "retry.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "faults.failed-transaction-rollback",
+      "area": "faults",
+      "workflow": "Failed transaction rollback and recovery",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext transaction rollback",
+        "candidate": "candidate rollback"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Stock Ledger Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "rollback canary detected",
+        "database unchanged after rolled-back mutation"
+      ],
+      "runners": [
+        "faults.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "",
+      "residual_risks": []
+    },
+    {
+      "id": "faults.comparator-mutation-proof",
+      "area": "faults",
+      "workflow": "Comparator detects deliberate behavioral mutations",
+      "actors": [
+        "verification operator"
+      ],
+      "surfaces": {
+        "oracle": "clean oracle behavior",
+        "candidate": "mutated isolated candidate copy"
+      },
+      "documents": [
+        "GL Entry",
+        "Stock Ledger Entry",
+        "Sales Invoice"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "unbalanced GL kill",
+        "missing stock kill",
+        "fingerprint canaries"
+      ],
+      "runners": [
+        "mutation_proof.py",
+        "faults.py",
+        "verification kernel canaries"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "Isolated live candidate file-mount mutation doubles stock-posting quantities; the differential comparator must detect quantity, SLE, GL and Bin evidence before the lane is restored.",
+      "residual_risks": []
+    },
+    {
+      "id": "permissions.unauthorized-operations",
+      "area": "permissions",
+      "workflow": "Unauthorized operation rejection",
+      "actors": [
+        "cashier",
+        "purchasing staff",
+        "warehouse staff"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext role permission errors",
+        "candidate": "same role permission errors"
+      },
+      "documents": [
+        "User",
+        "Role",
+        "Supplier",
+        "Sales Invoice",
+        "Stock Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "HTTP 403 and PermissionError shape"
+      ],
+      "runners": [
+        "receiving.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "",
+      "residual_risks": [
+        "permission matrix breadth is narrow"
+      ]
+    },
+    {
+      "id": "permissions.item-restriction",
+      "area": "permissions",
+      "workflow": "Item permission restrictions in search and sale",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext item permission enforcement",
+        "candidate": "khitmee_ops permission-checked search/sale"
+      },
+      "documents": [
+        "Item",
+        "User Permission"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [
+        "apps/khitmee_ops/khitmee_ops/tests/test_search_unit.py",
+        "apps/khitmee_ops/khitmee_ops/tests/test_vouchers_unit.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Unit coverage exists; no broad live randomized permission matrix.",
+      "residual_risks": []
+    },
+    {
+      "id": "browser.counter-sales",
+      "area": "browser",
+      "workflow": "Real browser counter sales journey",
+      "actors": [
+        "cashier"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext/khitmee counter web UI",
+        "candidate": "khitmee_sales web UI"
+      },
+      "documents": [
+        "Sales Invoice"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": true,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Playwright browser suite exists; business-state differential checkpoints are API-based rather than visual.",
+      "residual_risks": []
+    },
+    {
+      "id": "browser.desk-prepared-report",
+      "area": "browser",
+      "workflow": "Desk prepared-report browser journey",
+      "actors": [
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext Desk UI",
+        "candidate": "same Desk UI in candidate topology"
+      },
+      "documents": [
+        "Prepared Report"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": true,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Manual/automatable gate documented; known worker gap #506.",
+      "residual_risks": []
+    },
+    {
+      "id": "browser.native-desktop",
+      "area": "browser",
+      "workflow": "Native desktop user journey",
+      "actors": [
+        "cashier",
+        "branch manager"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext web behavior as business oracle",
+        "candidate": "Slint native desktop"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Stock Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": true,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Slint MCP and desktop verification exist separately; not yet fused into this paired ledger campaign.",
+      "residual_risks": []
+    },
+    {
+      "id": "admin.user-provisioning",
+      "area": "administration",
+      "workflow": "Administrator user and role provisioning",
+      "actors": [
+        "administrator"
+      ],
+      "surfaces": {
+        "oracle": "ERPNext user/role management",
+        "candidate": "same ERPNext management"
+      },
+      "documents": [
+        "User",
+        "Role",
+        "User Permission"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [
+        "50-role fixture provisioning"
+      ],
+      "runners": [
+        "employees.py"
+      ],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "partial",
+      "notes": "Used as fixture setup, not differentially tested as a business workflow.",
+      "residual_risks": []
+    },
+    {
+      "id": "unsupported.manufacturing",
+      "area": "unsupported",
+      "workflow": "Manufacturing, BOM production and subcontracting",
+      "actors": [],
+      "surfaces": {
+        "oracle": "ERPNext manufacturing",
+        "candidate": null
+      },
+      "documents": [
+        "BOM",
+        "Work Order",
+        "Production Plan"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "unsupported",
+      "verification": "not_applicable",
+      "notes": "Outside the supported retail distribution scope; not silently omitted.",
+      "residual_risks": []
+    },
+    {
+      "id": "unsupported.serial-batch",
+      "area": "unsupported",
+      "workflow": "Serial-number and batch-specific lifecycle",
+      "actors": [],
+      "surfaces": {
+        "oracle": "ERPNext serial/batch stock",
+        "candidate": null
+      },
+      "documents": [
+        "Serial No",
+        "Batch",
+        "Stock Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "unsupported",
+      "verification": "not_applicable",
+      "notes": "The seeded retail catalog does not exercise serial or batch items.",
+      "residual_risks": []
+    },
+    {
+      "id": "unsupported.multi-currency",
+      "area": "unsupported",
+      "workflow": "Multi-currency conversion and exchange revaluation",
+      "actors": [],
+      "surfaces": {
+        "oracle": "ERPNext multi-currency accounting",
+        "candidate": null
+      },
+      "documents": [
+        "Sales Invoice",
+        "Payment Entry",
+        "GL Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "unsupported",
+      "verification": "not_applicable",
+      "notes": "Fixture uses USD with conversion rate 1; multi-currency is explicitly untested.",
+      "residual_risks": []
+    },
+    {
+      "id": "unsupported.alternate-uom",
+      "area": "unsupported",
+      "workflow": "Alternate sales/purchase UOM conversion lifecycle",
+      "actors": [],
+      "surfaces": {
+        "oracle": "ERPNext UOM conversion",
+        "candidate": null
+      },
+      "documents": [
+        "Sales Invoice Item",
+        "Purchase Receipt Item",
+        "UOM Conversion Detail",
+        "Stock Ledger Entry"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "unsupported",
+      "verification": "not_applicable",
+      "notes": "Seeded items expose only whole-number Nos with conversion factor 1; alternate UOM conversion is explicitly untested.",
+      "residual_risks": []
+    },
+    {
+      "id": "unsupported.pos-profile",
+      "area": "unsupported",
+      "workflow": "ERPNext POS profile and POS invoice UI",
+      "actors": [],
+      "surfaces": {
+        "oracle": "ERPNext POS",
+        "candidate": null
+      },
+      "documents": [
+        "POS Invoice",
+        "POS Profile"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "unsupported",
+      "verification": "not_applicable",
+      "notes": "Khitmee counter is a separate retail surface.",
+      "residual_risks": []
+    },
+    {
+      "id": "unsupported.assets-payroll-projects",
+      "area": "unsupported",
+      "workflow": "Assets, payroll, projects and non-retail ERPNext modules",
+      "actors": [],
+      "surfaces": {
+        "oracle": "ERPNext non-retail modules",
+        "candidate": null
+      },
+      "documents": [
+        "Asset",
+        "Payroll Entry",
+        "Project"
+      ],
+      "validation_rules": [],
+      "permission_boundaries": [],
+      "business_checks": [],
+      "runners": [],
+      "browser_journey": false,
+      "stateful": false,
+      "concurrency": false,
+      "support": "unsupported",
+      "verification": "not_applicable",
+      "notes": "Outside supported application scope for this campaign.",
+      "residual_risks": []
+    },
+    {
+      "id": "stateful.dependent-sequences",
+      "area": "stateful",
+      "workflow": "Long dependent sale-receipt-return-cancel sequences",
+      "actors": [
+        "manager"
+      ],
+      "surfaces": {
+        "oracle": "native timestamped ERPNext API",
+        "candidate": "native timestamped ERPNext API with Embryo hooks"
+      },
+      "documents": [
+        "Sales Invoice",
+        "Purchase Receipt",
+        "Stock Ledger Entry",
+        "GL Entry",
+        "Bin"
+      ],
+      "validation_rules": [
+        "stock availability",
+        "return quantities",
+        "cancellation linkage",
+        "posting chronology"
+      ],
+      "permission_boundaries": [
+        "manager role required for cross-doctype sequence"
+      ],
+      "business_checks": [
+        "document parity",
+        "GL/SLE parity",
+        "Bin reconciliation",
+        "independent accounting invariants",
+        "automatic shrinking of failing sequences"
+      ],
+      "runners": [
+        "stateful_generate.py",
+        "stateful_campaign.py",
+        "stateful.py",
+        "stateful_minimize.py"
+      ],
+      "browser_journey": false,
+      "stateful": true,
+      "concurrency": false,
+      "support": "supported",
+      "verification": "covered",
+      "notes": "Hypothesis generates valid dependent sequences with deterministic replay artifacts; live lanes replay them in lockstep and the minimizer removes independent operations while preserving the failure fingerprint.",
+      "residual_risks": []
+    }
+  ],
+  "normalization": {
+    "generated_identifiers": "document names are mapped to logical per-run indexes before comparison",
+    "timestamps": "creation/modification timestamps are outside the compared business-field projections",
+    "company_total_stock": "paired concurrent replay compares zero versus nonzero presence rather than exact historical snapshot value because ERPNext records a global stock snapshot whose value depends on permitted transaction ordering; serial journeys and large-invoice checks still compare exact values"
+  }
+}

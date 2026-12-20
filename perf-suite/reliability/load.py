@@ -214,10 +214,36 @@ def wave(
     return names
 
 
-def observe(manager, stop):
+REPORT_KINDS = {"Stock Balance", "Gross Profit"}
+
+
+def report_outcome(events):
+    successful = {
+        event["step"]
+        for event in events
+        if event.get("status") == 200 and event.get("step") in REPORT_KINDS
+    }
+    failed = any("failure" in event for event in events)
+    gross_profit_reports = [
+        event
+        for event in events
+        if event.get("status") == 200 and event.get("step") == "Gross Profit"
+    ]
+    gross_profit_native = bool(gross_profit_reports) and all(
+        event.get("handler") == "rust" and not event.get("fallback")
+        for event in gross_profit_reports
+    )
+    return {
+        "complete": REPORT_KINDS <= successful,
+        "failed": failed,
+        "gross_profit_native": gross_profit_native,
+    }
+
+
+def observe(manager, stop, interval=20):
     today = datetime.datetime.now(ZoneInfo("Asia/Yangon")).date()
     index = 0
-    while not stop.wait(20):
+    while not stop.is_set():
         filters = {
             "company": COMPANY,
             "from_date": str(today - datetime.timedelta(days=30)),
@@ -245,6 +271,8 @@ def observe(manager, stop):
         except (KeyError, ValueError, RuntimeError, TypeError) as exc:
             manager.log.write({"step": kind, "failure": str(exc)[:400]})
         index += 1
+        if stop.wait(interval):
+            break
 
 
 def run(args, after_wave=None):
@@ -270,11 +298,11 @@ def run(args, after_wave=None):
     observer = None
     if args.reports:
         manager = Employee("edge", "manager0", Log(log.root / "manager"))
-        observer = threading.Thread(target=observe, args=(manager, stop))
+        observer = threading.Thread(target=observe, args=(manager, stop, args.report_interval))
     for i in range(args.users):
         if i >= (6 if observer else 7):
             time.sleep(2.6)
-        users.append(Employee("edge", f"cashier{i}", log))
+        users.append(Employee("edge", f"cashier{i % 24}", log))
     pool = [ThreadPoolExecutor(1) for user in users]
     names = []
     baseline = sample()
@@ -298,11 +326,20 @@ def run(args, after_wave=None):
             if after_wave:
                 after_wave()
     finally:
+        if observer:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                outcome = report_outcome(manager.log.events)
+                if outcome["failed"] or outcome["complete"]:
+                    break
+                time.sleep(0.1)
         stop.set()
         if observer:
             observer.join()
         for worker in pool:
             worker.shutdown()
+    if observer:
+        log.save("reports", report_outcome(manager.log.events))
     docs = snapshot("edge", names, True)
     errors = audit("edge", before, docs)
     missing = sorted(
@@ -328,27 +365,15 @@ def run(args, after_wave=None):
             ),
         },
     )
-    successful_reports = (
-        [e for e in manager.log.events if e.get("status") == 200]
-        if observer
-        else []
-    )
-    gross_profit_reports = [
-        e for e in successful_reports if e.get("step") == "Gross Profit"
-    ]
-    gross_profit_native = bool(gross_profit_reports) and all(
-        e.get("handler") == "rust" and not e.get("fallback")
-        for e in gross_profit_reports
-    )
-    report_failure = bool(
-        observer
-        and (
-            any("failure" in e for e in manager.log.events)
-            or not {"Stock Balance", "Gross Profit"}
-            <= {e["step"] for e in successful_reports}
-            or not gross_profit_native
+    report_failure = False
+    if observer:
+        outcome = report_outcome(manager.log.events)
+        report_failure = (
+            outcome["failed"]
+            or not outcome["complete"]
+            or not outcome["gross_profit_native"]
         )
-    )
+
     if not LANE:
         resources = sample()
         failed = any(resources[k] > baseline[k] for k in ("oom", "oom_kill"))
@@ -369,9 +394,10 @@ if __name__ == "__main__":
     parser.add_argument("seed", type=int)
     parser.add_argument("count", type=int)
     parser.add_argument("rates", type=int, nargs="+")
-    parser.add_argument("--users", type=int, choices=range(1, 25), default=20)
+    parser.add_argument("--users", type=int, choices=range(1, 31), default=20)
     parser.add_argument("--single", action="store_true")
     parser.add_argument("--reports", action="store_true")
+    parser.add_argument("--report-interval", type=float, default=20)
     args = parser.parse_args()
     if min(args.rates) < 0 or args.count < 1 or (not LANE and not min(args.rates)):
         parser.error("positive count, rate 0 only for unconstrained lanes")

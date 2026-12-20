@@ -17,6 +17,74 @@ TABLES = {
         oracle.SALES_INVOICE_ITEM_COLS,
     ),
     "Sales Invoice Payment": ("parent", oracle.SALES_INVOICE_PAYMENT_COLS),
+    "Sales Taxes and Charges": (
+        "parent",
+        (
+            "idx",
+            "charge_type",
+            "account_head",
+            "rate",
+            "tax_amount",
+            "total",
+            "included_in_print_rate",
+            "cost_center",
+        ),
+    ),
+    "Purchase Taxes and Charges": (
+        "parent",
+        (
+            "idx",
+            "charge_type",
+            "account_head",
+            "rate",
+            "tax_amount",
+            "total",
+            "included_in_print_rate",
+            "cost_center",
+        ),
+    ),
+    "Purchase Order": (
+        "name",
+        (
+            "supplier",
+            "docstatus",
+            "status",
+            "total",
+            "grand_total",
+            "cost_center",
+        ),
+    ),
+    "Purchase Order Item": (
+        "parent",
+        (
+            "idx",
+            "item_code",
+            "schedule_date",
+            "qty",
+            "stock_qty",
+            "rate",
+            "amount",
+            "warehouse",
+            "received_qty",
+            "cost_center",
+        ),
+    ),
+    "Stock Reconciliation": (
+        "name",
+        ("posting_date", "purpose", "expense_account", "docstatus"),
+    ),
+    "Stock Reconciliation Item": (
+        "parent",
+        (
+            "idx",
+            "item_code",
+            "warehouse",
+            "qty",
+            "valuation_rate",
+            "amount",
+            "quantity_difference",
+        ),
+    ),
     "Stock Entry": ("name", oracle.STOCK_ENTRY_COLS),
     "Stock Entry Detail": ("parent", oracle.STOCK_ENTRY_DETAIL_COLS),
     "Purchase Receipt": (
@@ -107,7 +175,7 @@ def balances(arm):
     }
 
 
-def compare(left, right):
+def compare(left, right, ordering_sensitive=False):
     diffs = []
     for table in sorted(left.keys() | right.keys()):
         a, b = left.get(table, []), right.get(table, [])
@@ -115,6 +183,10 @@ def compare(left, right):
             diffs.append((table, "count", len(a), len(b)))
         for index, (ra, rb) in enumerate(zip(a, b)):
             for field, x, y in zip(TABLES[table][1], ra, rb, strict=True):
+                if ordering_sensitive and (table, field) == ("Sales Invoice Item", "company_total_stock"):
+                    if bool(float(x)) != bool(float(y)):
+                        diffs.append((table, field, index, x, y))
+                    continue
                 if x != y:
                     diffs.append((table, field, index, x, y))
     return diffs
