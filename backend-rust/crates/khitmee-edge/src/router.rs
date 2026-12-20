@@ -44,7 +44,8 @@ use crate::auth::{AuthResolution, extract_raw_sid, load_auth_context_for_user, r
 use crate::config::EdgeConfig;
 use crate::metrics::EdgeMetrics;
 use crate::oracle_admission::{
-    AdmissionRejection, OracleAdmission, OracleAdmissionClass, fallback_admission_class,
+    AdmissionRejection, OracleAdmission, OracleAdmissionClass,
+    fallback_admission_class_for_request,
 };
 use crate::proxy::forward_to_oracle;
 
@@ -352,21 +353,192 @@ fn is_multipart_form_data(headers: &HeaderMap) -> bool {
         })
 }
 
+fn extract_multipart_boundary(content_type: &str) -> Option<String> {
+    let mut parts = content_type.split(';');
+    let media_type = parts.next()?.trim();
+    if !media_type.eq_ignore_ascii_case("multipart/form-data") {
+        return None;
+    }
+    let mut boundary: Option<String> = None;
+    for param in parts {
+        let param = param.trim();
+        if param.is_empty() {
+            return None;
+        }
+        let Some((k, v)) = param.split_once('=') else {
+            return None;
+        };
+        if !k.trim().eq_ignore_ascii_case("boundary") {
+            return None;
+        }
+        if boundary.is_some() {
+            return None;
+        }
+        let raw = v.trim();
+        let unquoted = if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+            &raw[1..raw.len() - 1]
+        } else {
+            raw
+        };
+        if unquoted.is_empty()
+            || unquoted.len() > 128
+            || !unquoted
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
+        {
+            return None;
+        }
+        boundary = Some(unquoted.to_string());
+    }
+    boundary
+}
+
+fn parse_multipart_form_fields(content_type: &str, body: &[u8]) -> Option<Map<String, Value>> {
+    let boundary = extract_multipart_boundary(content_type)?;
+    let text = std::str::from_utf8(body).ok()?;
+    if text.as_bytes().windows(2).any(|w| w[0] == b'\r' && w[1] != b'\n') || text.ends_with('\r') {
+        return None;
+    }
+    let dash_boundary = format!("--{boundary}");
+    let closing = format!("--{boundary}--");
+
+    let mut rest = text.strip_prefix(&dash_boundary)?;
+    let mut out = Map::new();
+
+    loop {
+        if let Some(after_close) = rest.strip_prefix("--") {
+            if after_close.trim().is_empty() {
+                return Some(out);
+            }
+            return None;
+        }
+        rest = rest.strip_prefix("\r\n").or_else(|| rest.strip_prefix('\n'))?;
+        let (header_block, after_headers) = match (rest.find("\r\n\r\n"), rest.find("\n\n")) {
+            (Some(c), Some(l)) if c <= l => (&rest[..c], &rest[c + 4..]),
+            (Some(_), Some(l)) => (&rest[..l], &rest[l + 2..]),
+            (Some(c), None) => (&rest[..c], &rest[c + 4..]),
+            (None, Some(l)) => (&rest[..l], &rest[l + 2..]),
+            (None, None) => return None,
+        };
+
+        let mut field_name: Option<String> = None;
+        let mut saw_disposition = false;
+        for line in header_block.lines() {
+            let line = line.trim_end_matches('\r');
+            if line.starts_with(' ') || line.starts_with('\t') {
+                return None;
+            }
+            let Some((hname, hval)) = line.split_once(':') else {
+                return None;
+            };
+            let hname_lc = hname.trim().to_ascii_lowercase();
+            let hval = hval.trim();
+            if hname_lc == "content-transfer-encoding" {
+                let enc = hval.to_ascii_lowercase();
+                if !matches!(enc.as_str(), "7bit" | "8bit" | "binary") {
+                    return None;
+                }
+            } else if hname_lc == "content-type" {
+                let ct_lc = hval.to_ascii_lowercase();
+                if !matches!(
+                    ct_lc.as_str(),
+                    "text/plain" | "text/plain; charset=utf-8" | "text/plain; charset=\"utf-8\""
+                ) {
+                    return None;
+                }
+            } else if hname_lc == "content-disposition" {
+                if saw_disposition {
+                    return None;
+                }
+                saw_disposition = true;
+                let mut disp_parts = hval.split(';');
+                if !disp_parts
+                    .next()
+                    .is_some_and(|d| d.trim().eq_ignore_ascii_case("form-data"))
+                {
+                    return None;
+                }
+                for dp in disp_parts {
+                    let dp = dp.trim();
+                    if dp.is_empty() {
+                        return None;
+                    }
+                    let Some((dk, dv)) = dp.split_once('=') else {
+                        return None;
+                    };
+                    if !dk.trim().eq_ignore_ascii_case("name") {
+                        return None;
+                    }
+                    let raw = dv.trim();
+                    let val = if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+                        &raw[1..raw.len() - 1]
+                    } else {
+                        raw
+                    };
+                    if val.is_empty()
+                        || field_name.is_some()
+                        || !val
+                            .bytes()
+                            .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\' && b != b';')
+                    {
+                        return None;
+                    }
+                    field_name = Some(val.to_string());
+                }
+            } else {
+                return None;
+            }
+        }
+        let field_name = field_name?;
+
+        let crlf_delim = format!("\r\n{dash_boundary}");
+        let lf_delim = format!("\n{dash_boundary}");
+        let (part_value, next_rest) =
+            match (after_headers.find(&crlf_delim), after_headers.find(&lf_delim)) {
+                (Some(c), Some(l)) if c < l => {
+                    (&after_headers[..c], &after_headers[c + 2 + dash_boundary.len()..])
+                }
+                (Some(_), Some(l)) => {
+                    (&after_headers[..l], &after_headers[l + 1 + dash_boundary.len()..])
+                }
+                (Some(c), None) => {
+                    (&after_headers[..c], &after_headers[c + 2 + dash_boundary.len()..])
+                }
+                (None, Some(l)) => {
+                    (&after_headers[..l], &after_headers[l + 1 + dash_boundary.len()..])
+                }
+                (None, None) if after_headers.starts_with(&closing) => {
+                    ("", &after_headers[dash_boundary.len()..])
+                }
+                (None, None) => return None,
+            };
+        if part_value.contains(&dash_boundary) {
+            return None;
+        }
+        if out.contains_key(&field_name) {
+            return None;
+        }
+        out.insert(field_name, Value::String(part_value.to_string()));
+        rest = next_rest;
+    }
+}
+
 fn report_body_is_uninspectable(headers: &HeaderMap, body: &Bytes) -> bool {
     if body.is_empty() {
         return false;
     }
     let mut content_types = headers.get_all(http::header::CONTENT_TYPE).iter();
-    let content_type = match (content_types.next(), content_types.next()) {
+    let raw_content_type = match (content_types.next(), content_types.next()) {
         (Some(value), None) => match value.to_str() {
-            Ok(content_type) => content_type.to_ascii_lowercase(),
+            Ok(content_type) => content_type,
             Err(_) => return true,
         },
-        (None, None) => String::new(),
+        (None, None) => "",
         _ => return true,
     };
+    let content_type = raw_content_type.to_ascii_lowercase();
     if content_type.contains("multipart/form-data") {
-        return true;
+        return parse_multipart_form_fields(raw_content_type, body).is_none();
     }
     if content_type.contains("application/json") {
         return !matches!(
@@ -893,10 +1065,12 @@ async fn dispatch_request(State(state): State<AppState>, req: Request) -> Respon
     let (resp, handled_by, fallback_reason) = if route == HotRoute::DirectProxy {
         let mut response_permit = None;
         let mut admission_rejection = None;
-        if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
+        if let Some(class) =
+            fallback_admission_class_for_request(&method, &uri, &headers, &body_bytes)
             && state.oracle_admission.is_enabled(class)
         {
-            let authenticated = verified_stock_write_auth(&state, &method, &headers);
+            let authenticated =
+                verified_stock_write_auth(&state, &method, &uri, &headers, &body_bytes, None);
             match state.oracle_admission.acquire(class, authenticated).await {
                 Ok(permit) => response_permit = Some(permit),
                 Err(rejection) => {
@@ -1309,19 +1483,23 @@ async fn execute_hot_route(
             }
         }
         HotRoute::PurchaseRecovery => {
-            let query = parse_purchase_recovery_query(uri.path(), &params);
-            state.read.purchase_recovery(&auth, &query).await.map(|o| {
-                map_outcome(o, |data| {
-                    let body = json!({"data": data}).to_string();
-                    Response::builder()
-                        .status(StatusCode::OK)
-                        .header(http::header::CONTENT_TYPE, "application/json")
-                        .header("X-Khitmee-Handled-By", "khitmee-edge")
-                        .header("X-Khitmee-Edge-Handler", "rust")
-                        .body(Body::from(body))
-                        .unwrap()
+            if uri.path().contains('+') || purchase_recovery_has_unsupported_params(&params) {
+                Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint))
+            } else {
+                let query = parse_purchase_recovery_query(uri.path(), &params);
+                state.read.purchase_recovery(&auth, &query).await.map(|o| {
+                    map_outcome(o, |data| {
+                        let body = json!({"data": data}).to_string();
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .header(http::header::CONTENT_TYPE, "application/json")
+                            .header("X-Khitmee-Handled-By", "khitmee-edge")
+                            .header("X-Khitmee-Edge-Handler", "rust")
+                            .body(Body::from(body))
+                            .unwrap()
+                    })
                 })
-            })
+            }
         }
         HotRoute::DirectProxy => Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint)),
     };
@@ -1356,26 +1534,68 @@ where
     }
 }
 
-async fn verified_stock_write_auth(state: &AppState, method: &Method, headers: &HeaderMap) -> bool {
+async fn verified_stock_write_auth(
+    state: &AppState,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body_bytes: &Bytes,
+    authenticated_auth: Option<&AuthContext>,
+) -> bool {
+    if authenticated_auth.is_some() {
+        return true;
+    }
     let site = &state.config.site_name;
     if headers.get("x-frappe-site-name").is_some_and(|value| {
-        !value.to_str().is_ok_and(|name| name.trim().eq_ignore_ascii_case(site))
+        !value
+            .to_str()
+            .is_ok_and(|name| name.trim().eq_ignore_ascii_case(site))
     }) {
         return false;
     }
-    matches!(
+    let mut params = extract_frappe_params(uri, headers, body_bytes);
+    if is_multipart_form_data(headers)
+        && let Some(raw_ct) = headers
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+        && let Some(mp_fields) = parse_multipart_form_fields(raw_ct, body_bytes)
+    {
+        for (k, v) in mp_fields {
+            params.insert(k, v);
+        }
+    }
+    let param_sid = param_nonempty_str(&params, "sid");
+    let param_csrf = param_nonempty_str(&params, "csrf_token");
+    if matches!(
         resolve_auth_context(
             &state.pool,
             headers,
             method,
             site,
-            None,
-            None,
+            param_sid.as_deref(),
+            param_csrf.as_deref(),
             state.config.ignore_csrf,
         )
         .await,
         AuthResolution::Authenticated(_)
-    )
+    ) {
+        return true;
+    }
+    if has_non_session_auth_credentials(headers) {
+        return matches!(
+            oracle_logged_user(state, headers, param_sid.as_deref()).await,
+            OracleLoggedUser::User(_)
+        );
+    }
+    if is_multipart_form_data(headers)
+        && extract_raw_sid(headers, param_sid.as_deref()).is_some_and(|sid| sid != "Guest")
+    {
+        return matches!(
+            oracle_logged_user(state, headers, param_sid.as_deref()).await,
+            OracleLoggedUser::User(_)
+        );
+    }
+    false
 }
 
 async fn proxy_fallback(
@@ -1422,10 +1642,17 @@ async fn proxy_fallback(
         return (response, "edge-capacity", Some(reason));
     }
     let mut response_permit = None;
-    if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
+    if let Some(class) = fallback_admission_class_for_request(method, uri, headers, &body_bytes)
         && state.oracle_admission.is_enabled(class)
     {
-        let authenticated = verified_stock_write_auth(state, method, headers);
+        let authenticated = verified_stock_write_auth(
+            state,
+            method,
+            uri,
+            headers,
+            &body_bytes,
+            authenticated_auth,
+        );
         match state.oracle_admission.acquire(class, authenticated).await {
             Ok(permit) => response_permit = Some(permit),
             Err(rejection) => {
@@ -1711,7 +1938,27 @@ async fn gross_profit_fallback_capacity(
             GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON,
         ));
     }
-    let params = extract_frappe_params(uri, headers, body_bytes);
+    let mut params = extract_frappe_params(uri, headers, body_bytes);
+    if is_multipart_form_data(headers) && !body_bytes.is_empty() {
+        let Some(raw_ct) = headers
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+        else {
+            return Some((
+                gross_profit_capacity_response(state.oracle_admission.retry_after_seconds(), true),
+                GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON,
+            ));
+        };
+        let Some(mp_fields) = parse_multipart_form_fields(raw_ct, body_bytes) else {
+            return Some((
+                gross_profit_capacity_response(state.oracle_admission.retry_after_seconds(), true),
+                GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON,
+            ));
+        };
+        for (k, v) in mp_fields {
+            params.insert(k, v);
+        }
+    }
     let report_name = params.get("report_name").and_then(Value::as_str)?;
     if !matches!(report_name, "Gross Profit" | "Fast Gross Profit") {
         return None;
@@ -1814,6 +2061,21 @@ fn oracle_admission_rejection_response(
         .header("X-Khitmee-Edge-Handler", "edge-admission")
         .body(Body::from(body.to_string()))
         .unwrap()
+}
+
+fn purchase_recovery_has_unsupported_params(params: &Map<String, Value>) -> bool {
+    const UNSUPPORTED_KEYS: &[&str] = &[
+        "limit_start",
+        "order_by",
+        "or_filters",
+        "limit",
+        "as_dict",
+        "group_by",
+        "expand",
+        "debug",
+        "parent",
+    ];
+    UNSUPPORTED_KEYS.iter().any(|k| params.contains_key(*k))
 }
 
 fn parse_purchase_recovery_query(path: &str, params: &Map<String, Value>) -> PurchaseRecoveryQuery {
@@ -2461,12 +2723,12 @@ mod tests {
         let uri: Uri = "/api/method/frappe.desk.query_report.run?report_name=Some%20Other%20Report"
             .parse()
             .unwrap();
-        let body = Bytes::from_static(b"------abc--");
+        let malformed_body = Bytes::from_static(b"not-a-valid-multipart-payload");
 
         let Some((response, reason)) =
-            gross_profit_fallback_capacity(&state, &uri, &headers, &body, None).await
+            gross_profit_fallback_capacity(&state, &uri, &headers, &malformed_body, None).await
         else {
-            panic!("multipart report request must not reach the oracle uninspected");
+            panic!("malformed multipart report request must not reach the oracle uninspected");
         };
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(reason, GROSS_PROFIT_PREFLIGHT_CAPACITY_REASON);
@@ -2487,11 +2749,85 @@ mod tests {
             HeaderValue::from_static("token invalid:invalid"),
         );
         let Some((response, _)) =
-            gross_profit_fallback_capacity(&state, &uri, &headers, &body, None).await
+            gross_profit_fallback_capacity(&state, &uri, &headers, &malformed_body, None).await
         else {
-            panic!("multipart report request must not depend on credential validity");
+            panic!("malformed multipart report request must not depend on credential validity");
         };
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let unrelated_multipart = Bytes::from_static(
+            b"------abc\r\nContent-Disposition: form-data; name=\"report_name\"\r\n\r\nGeneral Ledger\r\n------abc--\r\n",
+        );
+        assert!(
+            gross_profit_fallback_capacity(&state, &uri, &headers, &unrelated_multipart, None)
+                .await
+                .is_none(),
+            "valid multipart request for unrelated report must pass through to oracle"
+        );
+
+        let disguised_gp_multipart = Bytes::from_static(
+            b"------abc\r\nContent-Disposition: form-data; name=\"report_name\"\r\n\r\nGross Profit\r\n------abc\r\nContent-Disposition: form-data; name=\"filters\"\r\n\r\n{\"company\":\"Demo\"}\r\n------abc--\r\n",
+        );
+        let Some((gp_response, _)) = gross_profit_fallback_capacity(
+            &state,
+            &uri,
+            &headers,
+            &disguised_gp_multipart,
+            None,
+        )
+        .await
+        else {
+            panic!("multipart Gross Profit overriding query report_name must not bypass preflight");
+        };
+        assert_eq!(gp_response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let duplicate_field_multipart = Bytes::from_static(
+            b"------abc\r\nContent-Disposition: form-data; name=\"report_name\"\r\n\r\nGross Profit\r\n------abc\r\nContent-Disposition: form-data; name=\"report_name\"\r\n\r\nGeneral Ledger\r\n------abc--\r\n",
+        );
+        let Some((dup_response, _)) = gross_profit_fallback_capacity(
+            &state,
+            &uri,
+            &headers,
+            &duplicate_field_multipart,
+            None,
+        )
+        .await
+        else {
+            panic!("duplicate multipart fields must fail closed as uninspectable");
+        };
+        assert_eq!(dup_response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let rfc5987_multipart = Bytes::from_static(
+            b"------abc\r\nContent-Disposition: form-data; name=\"other\"; name*=UTF-8''report_name\r\n\r\nGross Profit\r\n------abc--\r\n",
+        );
+        let Some((ext_response, _)) = gross_profit_fallback_capacity(
+            &state,
+            &uri,
+            &headers,
+            &rfc5987_multipart,
+            None,
+        )
+        .await
+        else {
+            panic!("extended disposition parameters must fail closed as uninspectable");
+        };
+        assert_eq!(ext_response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let mixed_newline_gp = Bytes::from_static(
+            b"------abc\r\nContent-Disposition: form-data; name=\"report_name\"\r\n\r\nGross Profit\n------abc\r\nContent-Disposition: form-data; name=\"filters\"\r\n\r\n{\"company\":\"Demo\"}\r\n------abc--\r\n",
+        );
+        let Some((mixed_response, _)) = gross_profit_fallback_capacity(
+            &state,
+            &uri,
+            &headers,
+            &mixed_newline_gp,
+            None,
+        )
+        .await
+        else {
+            panic!("mixed LF/CRLF multipart Gross Profit must not bypass preflight");
+        };
+        assert_eq!(mixed_response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]

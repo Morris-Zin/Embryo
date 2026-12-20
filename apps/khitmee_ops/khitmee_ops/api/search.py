@@ -494,18 +494,40 @@ def _cached_user_permissions(user):
 	return perms if isinstance(perms, dict) else None
 
 
+_ITEM_LINK_PERMISSION_DOCTYPES = (
+	"Item",
+	"Item Group",
+	"Brand",
+	"UOM",
+	"Country",
+	"Asset Category",
+	"Quality Inspection Template",
+	"Customs Tariff Number",
+	"Tax Withholding Category",
+	"Manufacturer",
+)
+
+
 def _user_has_restricted_item_permissions(user):
 	if not user or user == "Administrator":
 		return False
 	cached_perms = _cached_user_permissions(user)
 	if cached_perms is not None:
-		return any(cached_perms.get(doctype) for doctype in ("Item", "Item Group", "Brand"))
+		if any(cached_perms.get(doctype) for doctype in _ITEM_LINK_PERMISSION_DOCTYPES):
+			return True
+		for entries in cached_perms.values():
+			for entry in entries or ():
+				if isinstance(entry, dict) and (entry.get("applicable_for") or "") == "Item":
+					return True
+		return False
 	return bool(
 		frappe.db.sql(
 			"""
 			SELECT 1
 			FROM `tabUser Permission`
-			WHERE `user` = %s AND `allow` IN ('Item', 'Item Group', 'Brand')
+			WHERE `user` = %s
+				AND (`allow` IN ('Item', 'Item Group', 'Brand', 'UOM', 'Country', 'Asset Category', 'Quality Inspection Template', 'Customs Tariff Number', 'Tax Withholding Category', 'Manufacturer')
+					OR `applicable_for` = 'Item')
 			LIMIT 1
 			""",
 			(user,),
@@ -517,13 +539,31 @@ def _item_permission_restrictions_active():
 	user = getattr(frappe.session, "user", None)
 	if user == "Administrator":
 		return False
-	get_hook = getattr(frappe, "get_hook", None) or frappe.get_hooks
-	try:
-		hooks = get_hook("permission_query_conditions", {}) or {}
-	except TypeError:
-		hooks = get_hook("permission_query_conditions") or {}
-	if hooks.get("Item"):
+	if not user:
 		return True
+	get_hook = getattr(frappe, "get_hook", None) or frappe.get_hooks
+	for hook_name in ("permission_query_conditions", "has_permission"):
+		try:
+			hooks = get_hook(hook_name, {}) or {}
+		except TypeError:
+			hooks = get_hook(hook_name) or {}
+		if isinstance(hooks, dict) and hooks.get("Item"):
+			return True
+	permissions_mod = getattr(frappe, "permissions", None)
+	get_role_permissions = getattr(permissions_mod, "get_role_permissions", None)
+	if callable(get_role_permissions):
+		try:
+			role_perms = get_role_permissions("Item", user=user)
+		except Exception:
+			return True
+		if not isinstance(role_perms, dict) or not role_perms.get("read"):
+			return True
+		if_owner = role_perms.get("if_owner")
+		if isinstance(if_owner, dict):
+			if "read" in if_owner or any(if_owner.values()):
+				return True
+		elif if_owner:
+			return True
 	return _user_has_restricted_item_permissions(user)
 
 

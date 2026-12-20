@@ -38,8 +38,6 @@ struct DbCatalogRow {
     stock_uom: Option<String>,
     item_group: Option<String>,
     brand: Option<String>,
-    barcode: Option<String>,
-    barcode_text: Option<String>,
 }
 
 #[derive(Debug, FromRow)]
@@ -1068,19 +1066,8 @@ async fn load_catalog_rows_from_db(pool: &MySqlPool) -> Result<Vec<CatalogSource
             item.item_name,
             item.stock_uom,
             item.item_group,
-            item.brand,
-            COALESCE(barcode.barcode, '') AS barcode,
-            COALESCE(barcode.barcode_text, '') AS barcode_text
+            item.brand
         FROM `tabItem` AS item
-        LEFT JOIN (
-            SELECT
-                parent,
-                MIN(barcode) AS barcode,
-                GROUP_CONCAT(barcode ORDER BY barcode SEPARATOR ' ') AS barcode_text
-            FROM `tabItem Barcode`
-            WHERE parentfield = 'barcodes'
-            GROUP BY parent
-        ) AS barcode ON barcode.parent = item.name
         WHERE item.disabled = 0 AND item.has_variants = 0
         ORDER BY item.name ASC
         "#,
@@ -1133,6 +1120,8 @@ async fn load_catalog_rows_from_db(pool: &MySqlPool) -> Result<Vec<CatalogSource
     for row in item_rows {
         let uom_conversions = uom_map.remove(&row.name).unwrap_or_default();
         let barcodes = barcode_map.remove(&row.name).unwrap_or_default();
+        let barcode = barcodes.first().cloned().unwrap_or_default();
+        let barcode_text = barcodes.join(" ");
         let item_code = row.item_code.unwrap_or_else(|| row.name.clone());
         out.push(CatalogSourceRow {
             name: row.name,
@@ -1141,8 +1130,8 @@ async fn load_catalog_rows_from_db(pool: &MySqlPool) -> Result<Vec<CatalogSource
             stock_uom: row.stock_uom.unwrap_or_default(),
             item_group: row.item_group.unwrap_or_default(),
             brand: row.brand.unwrap_or_default(),
-            barcode: row.barcode.unwrap_or_default(),
-            barcode_text: row.barcode_text.unwrap_or_default(),
+            barcode,
+            barcode_text,
             barcodes,
             uom_conversions,
         });

@@ -785,6 +785,32 @@ class TestPass3SearchOptimizations(unittest.TestCase):
 		):
 			self.assertTrue(search._item_permission_restrictions_active())
 
+		uom_mod = SimpleNamespace(get_user_permissions=lambda user: {"UOM": [{"doc": "Nos"}]})
+		with (
+			patch.object(search.frappe, "permissions", uom_mod, create=True),
+			patch.object(search.frappe.db, "sql", side_effect=AssertionError("must not query DB")),
+		):
+			self.assertTrue(search._item_permission_restrictions_active())
+
+		applicable_mod = SimpleNamespace(
+			get_user_permissions=lambda user: {"Warehouse": [{"doc": "WH-1", "applicable_for": "Item"}]}
+		)
+		with (
+			patch.object(search.frappe, "permissions", applicable_mod, create=True),
+			patch.object(search.frappe.db, "sql", side_effect=AssertionError("must not query DB")),
+		):
+			self.assertTrue(search._item_permission_restrictions_active())
+
+		owner_mod = SimpleNamespace(
+			get_role_permissions=lambda doctype, user=None: {"read": 1, "if_owner": {"read": 1}},
+			get_user_permissions=lambda user: {},
+		)
+		with (
+			patch.object(search.frappe, "permissions", owner_mod, create=True),
+			patch.object(search.frappe.db, "sql", side_effect=AssertionError("must not query DB")),
+		):
+			self.assertTrue(search._item_permission_restrictions_active())
+
 	def test_fetch_rates_and_quantities_uses_single_combined_sql_roundtrip(self):
 		queries = []
 		rows = [

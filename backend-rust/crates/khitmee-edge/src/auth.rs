@@ -11,8 +11,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::NaiveDateTime;
+use chrono::{Duration, NaiveDateTime};
 use http::{HeaderMap, Method};
+use khitmee_core::sql_batch::fixed_iana_offset_minutes;
 use khitmee_proto::{
     AuthContext, DocShareGrant, EngineError, FallbackReason, UserPermissionRule,
     schema::SessionRow,
@@ -156,6 +157,27 @@ fn percent_decode(input: &str) -> String {
 /// - **2 queries** (~0.52 ms) for non-Admin users (Q1 session+user + Q2 single `UNION ALL`
 ///   covering `tabHas Role`/`tabRole`, `tabUser Permission` + `modified`, `tabDocShare`,
 ///   and `tabDocPerm`/`tabCustom DocPerm` `if_owner = 1`).
+fn has_authorization_header(headers: &HeaderMap) -> bool {
+    headers
+        .get(http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| !v.trim().is_empty())
+}
+
+fn resolve_session_expiry_secs(
+    live_system_expiry: Option<&str>,
+    sessiondata_expiry: Option<&str>,
+) -> i64 {
+    let live = live_system_expiry.and_then(parse_session_expiry_secs);
+    let session = sessiondata_expiry.and_then(parse_session_expiry_secs);
+    match (live, session) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => 21_600,
+    }
+}
+
 pub async fn resolve_auth_context(
     pool: &MySqlPool,
     headers: &HeaderMap,
@@ -165,6 +187,9 @@ pub async fn resolve_auth_context(
     param_csrf: Option<&str>,
     ignore_csrf: bool,
 ) -> AuthResolution {
+    if has_authorization_header(headers) {
+        return AuthResolution::Fallback(FallbackReason::UnauthenticatedOrSessionMiss);
+    }
     let Some(raw_sid) = extract_raw_sid(headers, param_sid) else {
         return AuthResolution::Fallback(FallbackReason::UnauthenticatedOrSessionMiss);
     };
@@ -174,16 +199,22 @@ pub async fn resolve_auth_context(
 
     let sid_hash = hash_sid(&raw_sid);
 
-    // Query 1: Fresh indexed `tabSessions` + `tabUser.enabled` + DB NOW(6) in ONE round-trip (~0.17 ms).
+    #[allow(clippy::type_complexity)]
     let session_row: Option<(
         Option<String>,
         Option<String>,
         Option<NaiveDateTime>,
         NaiveDateTime,
         Option<i8>,
+        Option<String>,
+        Option<String>,
     )> = match sqlx::query_as(
         "SELECT s.`user`, s.`sessiondata`, s.`lastupdate`, \
-                CAST(NOW(6) AS DATETIME(6)), u.`enabled` \
+                CAST(UTC_TIMESTAMP(6) AS DATETIME(6)), u.`enabled`, \
+                (SELECT `value` FROM `tabSingles` \
+                 WHERE `doctype` = 'System Settings' AND `field` = 'time_zone' LIMIT 1), \
+                (SELECT `value` FROM `tabSingles` \
+                 WHERE `doctype` = 'System Settings' AND `field` = 'session_expiry' LIMIT 1) \
          FROM `tabSessions` AS s \
          LEFT JOIN `tabUser` AS u ON u.`name` = s.`user` \
          WHERE s.`sid` = ? AND s.`status` = 'Active' \
@@ -197,10 +228,16 @@ pub async fn resolve_auth_context(
         Err(err) => return AuthResolution::Error(EngineError::Db(err)),
     };
 
-    let Some((session_user_opt, sessiondata_opt, lastupdate_opt, db_now, user_enabled_opt)) =
-        session_row
+    let Some((
+        session_user_opt,
+        sessiondata_opt,
+        lastupdate_opt,
+        utc_now,
+        user_enabled_opt,
+        site_tz_opt,
+        live_expiry_opt,
+    )) = session_row
     else {
-        // Missing from tabSessions -> fail closed to backend Oracle (may be Redis-only or Guest).
         return AuthResolution::Fallback(FallbackReason::UnauthenticatedOrSessionMiss);
     };
 
@@ -223,30 +260,34 @@ pub async fn resolve_auth_context(
         return AuthResolution::Fallback(FallbackReason::UnauthenticatedOrSessionMiss);
     }
 
-    // Check session expiry conservatively: default to System Settings.session_expiry
-    // (fallback 06:00:00 = 21600s) only when sessiondata omits session_expiry (#32 §3a).
-    // If tabSessions.lastupdate appears stale, Frappe may have refreshed last_updated
-    // in Redis without flushing MariaDB yet (#22 §4) — always fail closed to Oracle!
-    if let Some(lastupdate) = lastupdate_opt {
-        let expiry_secs = match session_json
-            .get("session_expiry")
-            .and_then(Value::as_str)
-            .and_then(parse_session_expiry_secs)
-        {
-            Some(secs) => secs,
-            None => sqlx::query_scalar::<_, Option<String>>(
-                "SELECT `value` FROM `tabSingles` \
-                 WHERE `doctype` = 'System Settings' AND `field` = 'session_expiry' LIMIT 1",
+    let site_now = {
+        let tz = site_tz_opt.as_deref().map(str::trim).unwrap_or("");
+        if let Some(offset_min) = fixed_iana_offset_minutes(tz) {
+            utc_now + Duration::minutes(offset_min)
+        } else {
+            match sqlx::query_scalar::<_, Option<NaiveDateTime>>(
+                "SELECT CAST(CONVERT_TZ(?, 'UTC', ?) AS DATETIME(6))",
             )
-            .fetch_optional(pool)
+            .bind(utc_now)
+            .bind(tz)
+            .fetch_one(pool)
             .await
-            .ok()
-            .flatten()
-            .flatten()
-            .and_then(|s| parse_session_expiry_secs(&s))
-            .unwrap_or(21_600),
-        };
-        let elapsed = (db_now - lastupdate).num_seconds();
+            {
+                Ok(Some(dt)) => dt,
+                Ok(None) => {
+                    return AuthResolution::Fallback(FallbackReason::UnauthenticatedOrSessionMiss);
+                }
+                Err(err) => return AuthResolution::Error(EngineError::Db(err)),
+            }
+        }
+    };
+
+    if let Some(lastupdate) = lastupdate_opt {
+        let expiry_secs = resolve_session_expiry_secs(
+            live_expiry_opt.as_deref(),
+            session_json.get("session_expiry").and_then(Value::as_str),
+        );
+        let elapsed = (site_now - lastupdate).num_seconds();
         if elapsed > expiry_secs {
             return AuthResolution::Fallback(FallbackReason::UnauthenticatedOrSessionMiss);
         }
@@ -356,12 +397,12 @@ pub async fn load_auth_context_for_user(
          UNION ALL \
          SELECT 'O', dp.`role`, NULL, NULL, NULL, NULL, NULL, NULL \
          FROM `tabDocPerm` AS dp \
-         WHERE dp.`parent` IN ('Item', 'Sales Invoice', 'Stock Entry', 'Warehouse', 'Customer', 'Price List', 'Mode of Payment', 'Report') \
+         WHERE dp.`parent` IN ('Item', 'Sales Invoice', 'Stock Entry', 'Warehouse', 'Customer', 'Price List', 'Mode of Payment', 'Report', 'Stock Ledger Entry', 'GL Entry', 'Account', 'Company', 'Fiscal Year', 'Purchase Receipt', 'Purchase Invoice') \
            AND dp.`if_owner` = 1 \
          UNION ALL \
          SELECT 'O', cp.`role`, NULL, NULL, NULL, NULL, NULL, NULL \
          FROM `tabCustom DocPerm` AS cp \
-         WHERE cp.`parent` IN ('Item', 'Sales Invoice', 'Stock Entry', 'Warehouse', 'Customer', 'Price List', 'Mode of Payment', 'Report') \
+         WHERE cp.`parent` IN ('Item', 'Sales Invoice', 'Stock Entry', 'Warehouse', 'Customer', 'Price List', 'Mode of Payment', 'Report', 'Stock Ledger Entry', 'GL Entry', 'Account', 'Company', 'Fiscal Year', 'Purchase Receipt', 'Purchase Invoice') \
            AND cp.`if_owner` = 1",
     )
     .bind(user)
@@ -506,5 +547,29 @@ mod tests {
         assert_eq!(parse_session_expiry_secs("170:00"), Some(170 * 3600));
         assert_eq!(parse_session_expiry_secs("06:30:15"), Some(6 * 3600 + 30 * 60 + 15));
         assert_eq!(parse_session_expiry_secs("invalid"), None);
+    }
+
+    #[test]
+    fn live_system_expiry_tightens_stale_sessiondata_expiry() {
+        assert_eq!(
+            resolve_session_expiry_secs(Some("00:05:00"), Some("06:00:00")),
+            300
+        );
+        assert_eq!(
+            resolve_session_expiry_secs(Some("06:00:00"), Some("01:00:00")),
+            3600
+        );
+        assert_eq!(resolve_session_expiry_secs(None, None), 21_600);
+    }
+
+    #[test]
+    fn authorization_header_forces_fallback_even_with_cookie_sid() {
+        let mut headers = HeaderMap::new();
+        assert!(!has_authorization_header(&headers));
+        headers.insert(
+            http::header::AUTHORIZATION,
+            HeaderValue::from_static("token key:secret"),
+        );
+        assert!(has_authorization_header(&headers));
     }
 }

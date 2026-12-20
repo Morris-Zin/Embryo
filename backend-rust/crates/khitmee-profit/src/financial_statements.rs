@@ -2212,6 +2212,17 @@ async fn authorize_financial_statement(
         return Ok(Err(FallbackReason::RestrictedUserPermissions));
     }
 
+    let perm_query_scripts: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM `tabServer Script` \
+         WHERE `disabled` = 0 AND `script_type` = 'Permission Query' \
+           AND `reference_doctype` = 'GL Entry'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if perm_query_scripts > 0 {
+        return Ok(Err(FallbackReason::RestrictedUserPermissions));
+    }
+
     let allowed_roles = match role_rows_for_report(pool, report_name).await? {
         Ok(roles) => roles,
         Err(reason) => return Ok(Err(reason)),
