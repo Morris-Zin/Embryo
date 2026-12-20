@@ -3,7 +3,6 @@
 //! `apps/khitmee_ops/khitmee_ops/profit_summary/export_service.py`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt::Write as FmtWrite;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -36,6 +35,7 @@ use crate::invoice_detail::{
 };
 use crate::rounding::{
     SiteProfitFlags, format_python_float, load_site_profit_flags, resolve_site_now_fast, site_now,
+    write_python_float,
 };
 use crate::segment_store::{
     SegmentStamp, SegmentTotals, resolve_segment_dir, try_read_verified_segment,
@@ -337,14 +337,7 @@ fn write_csv_float_field<W: Write>(
     scratch: &mut String,
 ) -> std::io::Result<()> {
     scratch.clear();
-    let v = if value == 0.0 { 0.0 } else { value };
-    if !v.is_finite() {
-        return writer.write_all(b"0.0");
-    }
-    let _ = write!(scratch, "{v}");
-    if !scratch.contains('.') && !scratch.contains('e') && !scratch.contains('E') {
-        scratch.push_str(".0");
-    }
+    write_python_float(scratch, value);
     writer.write_all(scratch.as_bytes())
 }
 
@@ -568,22 +561,18 @@ async fn check_clean_set_a_export_window(
 
     let rows = raw_fetch_all_pool(pool, &sql).await?;
     let mut clean_days: i64 = 0;
-    let mut has_dirty_range = false;
     for row in rows {
         match row_rs_tag(&row) {
             1 => return Ok(Err(FallbackReason::BlockingRepostActive)),
             2 => clean_days = row_i64(&row, "clean_days"),
             3 => return Ok(Err(FallbackReason::ReturnOrDebitNote)),
             4 => return Ok(Err(FallbackReason::ProductBundle)),
-            5 => return Ok(Err(FallbackReason::SetBReplayRequired)),
-            6 => has_dirty_range = true,
+            5 | 6 => return Ok(Err(FallbackReason::SetBReplayRequired)),
             _ => {}
         }
     }
 
-    // If any day in `[from_date..=to_date]` is NOT yet certified clean in `tabKhitmee Profit Day State`
-    // (or a dirty range overlaps), verify uncertified days have no non-update-stock/debit/dropship/non-stock rows.
-    if clean_days < expected_days || has_dirty_range {
+    if clean_days < expected_days {
         let uncertified_sql = format!(
             "SELECT 1 AS `_rs`, 1 AS `hit` FROM `{tab_si}` AS `si` \
                LEFT JOIN `{tab_day}` AS `ds` \
@@ -605,6 +594,11 @@ async fn check_clean_set_a_export_window(
                      OR COALESCE(`sii`.`dn_detail`, '') != '' \
                      OR COALESCE(`sii`.`item_code`, '') = '' \
                      OR COALESCE(`sii`.`warehouse`, '') = '' \
+                     OR COALESCE(`item`.`has_serial_no`, 0) != 0 \
+                     OR COALESCE(`item`.`has_batch_no`, 0) != 0 \
+                     OR COALESCE(`sii`.`serial_and_batch_bundle`, '') != '' \
+                     OR COALESCE(`sii`.`serial_no`, '') != '' \
+                     OR COALESCE(`sii`.`batch_no`, '') != '' \
                      OR (COALESCE(`item`.`is_stock_item`, 1) != 1 AND NOT EXISTS ( \
                          SELECT 1 FROM `tabPacked Item` AS `pi` \
                          WHERE `pi`.`parent` = `si`.`name` \
@@ -1241,20 +1235,16 @@ pub async fn stream_export_to_tmp(
     heartbeat_failed: &AtomicBool,
 ) -> Result<u64, EngineError> {
     let flags: SiteProfitFlags = load_site_profit_flags(pool).await?;
-    let currency = match &filters.currency {
-        Some(c) => Some(c.clone()),
-        None => {
-            sqlx::query_scalar::<_, Option<String>>(&format!(
-                "SELECT `default_currency` FROM `{}` WHERE `name` = ? LIMIT 1",
-                schema_catalog::TAB_COMPANY
-            ))
-            .bind(&filters.company)
-            .fetch_optional(pool)
-            .await?
-            .flatten()
-            .filter(|s| !s.is_empty())
-        }
-    };
+    let company_currency = sqlx::query_scalar::<_, Option<String>>(&format!(
+        "SELECT `default_currency` FROM `{}` WHERE `name` = ? LIMIT 1",
+        schema_catalog::TAB_COMPANY
+    ))
+    .bind(&filters.company)
+    .fetch_optional(pool)
+    .await?
+    .flatten()
+    .filter(|s| !s.is_empty());
+    let currency = company_currency.or_else(|| filters.currency.clone());
 
     let mut conn = pool.acquire().await?;
     raw_execute_conn(
@@ -2054,5 +2044,19 @@ mod tests {
             .await
             .expect("transaction state");
         assert_eq!(in_tx, 0, "fallback admission must roll back, never hold the row lock");
+    }
+
+    #[test]
+    fn write_csv_float_field_matches_format_python_float_scientific_notation() {
+        let mut scratch = String::new();
+        for value in [0.0, -0.0, 40.0, 76.18, 1e-5, -1e-5, 1e16, f64::NAN] {
+            let mut out = Vec::new();
+            write_csv_float_field(&mut out, value, &mut scratch).unwrap();
+            let rendered = String::from_utf8(out).unwrap();
+            assert_eq!(rendered, format_python_float(value), "value={value:?}");
+        }
+        let mut out = Vec::new();
+        write_csv_float_field(&mut out, 1e-5, &mut scratch).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "1e-05");
     }
 }

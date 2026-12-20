@@ -77,6 +77,7 @@ struct ReportMeta {
     add_total_row: i64,
     disabled: bool,
     snapshot_report: bool,
+    custom_json: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -449,7 +450,7 @@ pub(crate) fn parse_cint(value: Option<&str>) -> i32 {
 
 async fn load_report_meta(pool: &Pool<MySql>) -> Result<Option<ReportMeta>, EngineError> {
     let row = sqlx::query(
-        "SELECT `ref_doctype`, `report_type`, `prepared_report`, `add_total_row`, `disabled`, `snapshot_report` \
+        "SELECT `ref_doctype`, `report_type`, `prepared_report`, `add_total_row`, `disabled`, `snapshot_report`, `json` \
          FROM `tabReport` WHERE `name` = ? LIMIT 1",
     )
     .bind(STOCK_BALANCE_REPORT_NAME)
@@ -462,6 +463,7 @@ async fn load_report_meta(pool: &Pool<MySql>) -> Result<Option<ReportMeta>, Engi
         add_total_row: row_i64(&row, "add_total_row"),
         disabled: row_i64(&row, "disabled") != 0,
         snapshot_report: row_i64(&row, "snapshot_report") != 0,
+        custom_json: row.try_get::<Option<String>, _>("json").ok().flatten(),
     }))
 }
 
@@ -2606,6 +2608,10 @@ async fn execute_stock_balance(
         || meta.report_type != "Script Report"
         || meta.disabled
         || meta.snapshot_report
+        || meta
+            .custom_json
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
         || (meta.prepared_report && !req.ignore_prepared_report)
     {
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));

@@ -386,6 +386,24 @@ class TestStockLocks(unittest.TestCase):
 			[("BUNDLE-1", "Shop 1 - KMD"), ("BUNDLE-1", "Shop 2 - KMD"), ("COMP-1", "Shop 1 - KMD"), ("COMP-1", "Shop 2 - KMD")],
 		)
 
+	def test_hooks_register_landed_cost_and_subcontracting_receipt_invalidation(self):
+		self.assertEqual(
+			hooks.doc_events["Landed Cost Voucher"]["on_submit"],
+			"khitmee_ops.profit_summary.store.on_stock_voucher_change",
+		)
+		self.assertEqual(
+			hooks.doc_events["Landed Cost Voucher"]["on_cancel"],
+			"khitmee_ops.profit_summary.store.on_stock_voucher_change",
+		)
+		self.assertEqual(
+			hooks.doc_events["Subcontracting Receipt"]["on_submit"],
+			"khitmee_ops.profit_summary.store.on_stock_voucher_change",
+		)
+		self.assertEqual(
+			hooks.doc_events["Subcontracting Receipt"]["before_submit"],
+			"khitmee_ops.api.stock_locks.lock_stock_voucher_before_submit",
+		)
+
 
 if __name__ == "__main__":
 	unittest.main()

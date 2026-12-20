@@ -2775,8 +2775,11 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		) or frappe.db.get_single_value("Stock Settings", "valuation_method") or "FIFO"
 		item_meta = self._fetch_item_valuation_metadata(item_code for _row, item_code in pairs)
 
+		non_stock_items = getattr(self, "non_stock_items", None) or ()
 		candidates_by_key = {}
 		for row, item_code in pairs:
+			if item_code in non_stock_items:
+				continue
 			if (
 				row.get("serial_and_batch_bundle")
 				or row.get("serial_no")
@@ -2845,7 +2848,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				elif prev_sle:
 					in_rate = prev_sle.get("valuation_rate")
 
-				if in_rate is not None:
+				if flt(in_rate):
 					self.average_buying_rate[candidate["key"]] = flt(in_rate)
 				else:
 					unresolved.append(candidate)
@@ -2858,7 +2861,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				for row in frappe.db.sql(sql, params, as_dict=True) or []
 			}
 			for idx, candidate in enumerate(chunk_list):
-				if idx in last_vr_by_idx and last_vr_by_idx[idx] is not None:
+				if idx in last_vr_by_idx and flt(last_vr_by_idx[idx]):
 					self.average_buying_rate[candidate["key"]] = flt(last_vr_by_idx[idx])
 					continue
 				meta = candidate["meta"]

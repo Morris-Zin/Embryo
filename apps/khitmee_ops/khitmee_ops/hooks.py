@@ -70,6 +70,16 @@ doc_events = {
 		"on_submit": _profit_stock_voucher_hook,
 		"on_cancel": _profit_stock_voucher_hook,
 	},
+	"Landed Cost Voucher": {
+		"on_submit": _profit_stock_voucher_hook,
+		"on_cancel": _profit_stock_voucher_hook,
+	},
+	"Subcontracting Receipt": {
+		"before_submit": "khitmee_ops.api.stock_locks.lock_stock_voucher_before_submit",
+		"before_cancel": "khitmee_ops.api.stock_locks.lock_stock_voucher_before_cancel",
+		"on_submit": _profit_stock_voucher_hook,
+		"on_cancel": _profit_stock_voucher_hook,
+	},
 	"Repost Item Valuation": {
 		"on_trash": "khitmee_ops.profit_summary.store.on_repost_trash",
 	},

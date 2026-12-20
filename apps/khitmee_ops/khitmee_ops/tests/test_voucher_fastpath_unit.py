@@ -1001,6 +1001,28 @@ class TestVoucherTransactionReadCache(unittest.TestCase):
 		self.assertEqual(ctx.skipped_count, 1)
 		update.assert_not_called()
 
+	def test_sre_prefetch_subtracts_transferred_and_consumed_and_skips_stale_snapshot(self):
+		captured_sql = []
+
+		def fake_sql(sql, params=None, **kwargs):
+			captured_sql.append(sql)
+			return [("ITEM-1", "WH-1", 2.0)]
+
+		doc = _sale_doc([{"item_code": "ITEM-1", "warehouse": "WH-1"}])
+		with patch.object(voucher_fastpath.frappe.db, "sql", side_effect=fake_sql):
+			with voucher_fastpath.voucher_transaction_read_cache(
+				doc, locked_pairs=[("ITEM-1", "WH-1")], fresh_snapshot=False
+			) as ctx:
+				self.assertEqual(ctx.prefetched_sre_pairs, frozenset())
+			self.assertEqual(captured_sql, [])
+
+			with voucher_fastpath.voucher_transaction_read_cache(
+				doc, locked_pairs=[("ITEM-1", "WH-1")], fresh_snapshot=True
+			) as ctx:
+				self.assertEqual(ctx.sre_reserved_qty, {("ITEM-1", "WH-1"): 2.0})
+			self.assertEqual(len(captured_sql), 1)
+			self.assertIn("reserved_qty - delivered_qty - transferred_qty - consumed_qty", captured_sql[0])
+
 
 if __name__ == "__main__":
 	unittest.main()

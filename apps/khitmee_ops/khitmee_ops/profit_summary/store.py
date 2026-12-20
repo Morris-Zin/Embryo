@@ -914,6 +914,15 @@ def _doc_value(doc, fieldname, default=None):
 	return getattr(doc, fieldname, default)
 
 
+def _today_date_string() -> str:
+	try:
+		from frappe.utils import nowdate
+
+		return _as_date_string(nowdate()) or date.today().isoformat()
+	except Exception:  # pragma: no cover - offline fallback
+		return date.today().isoformat()
+
+
 def on_sales_invoice_change(doc, method=None) -> None:
 	"""Unconditionally invalidate invoice day and a linked original's day in sorted order."""
 	company = _doc_value(doc, "company")
@@ -928,6 +937,10 @@ def on_sales_invoice_change(doc, method=None) -> None:
 			keys.add((company, original_date))
 	if keys:
 		bump_dirty_days_ordered(keys)
+	if company and posting_date and _doc_value(doc, "update_stock") and posting_date < _today_date_string():
+		name = _doc_value(doc, "name")
+		if name:
+			record_dirty_range(company, posting_date, "Sales Invoice", name)
 
 
 def on_stock_voucher_change(doc, method=None) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from contextlib import contextmanager
 
@@ -27,6 +28,7 @@ LINK_FILTER_DOCTYPES = {
 	"project": "Project",
 	"territory": "Territory",
 }
+MULTI_SELECT_LINK_FILTERS = frozenset({"cost_center", "project"})
 
 
 def _require_frappe():
@@ -130,13 +132,26 @@ def _report_role_permitted(user=None) -> bool:
 	return bool(allowed.intersection(get_roles(user) or []))
 
 
-def _iter_filter_values(value):
+def _iter_filter_values(value, *, multi_select=False):
 	if isinstance(value, (list, tuple, set)):
 		for item in value:
 			yield item
-	elif isinstance(value, str) and "," in value:
-		for item in value.split(","):
-			yield item.strip()
+	elif multi_select and isinstance(value, str):
+		stripped = value.strip()
+		if stripped.startswith("["):
+			try:
+				parsed = json.loads(stripped)
+			except ValueError:
+				parsed = None
+			if isinstance(parsed, list):
+				for item in parsed:
+					yield item
+				return
+		if "," in value:
+			for item in value.split(","):
+				yield item.strip()
+		else:
+			yield value
 	else:
 		yield value
 
@@ -189,7 +204,7 @@ def _validate_link_filters(filters, user):
 		value = (filters or {}).get(fieldname)
 		if value in (None, "", False):
 			continue
-		for linked_name in _iter_filter_values(value):
+		for linked_name in _iter_filter_values(value, multi_select=fieldname in MULTI_SELECT_LINK_FILTERS):
 			if not linked_name:
 				continue
 			allowed = (

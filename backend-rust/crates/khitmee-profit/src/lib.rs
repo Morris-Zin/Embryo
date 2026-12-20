@@ -33,7 +33,7 @@ use khitmee_proto::{
         QueryReportResponse, QueryReportSpool,
     },
 };
-use sqlx::MySqlPool;
+use sqlx::{MySqlPool, Row};
 use tokio::sync::Mutex;
 
 use crate::scheduler::SchedulerState;
@@ -130,6 +130,50 @@ pub fn desk_gross_profit_shape_supported(
     matches!(group_by, "Warehouse" | "Invoice")
 }
 
+pub(crate) fn profit_report_meta_row_allows_native(
+    disabled: i64,
+    prepared_report: i64,
+    snapshot_report: i64,
+    custom_json: Option<&str>,
+    ignore_prepared_report: bool,
+) -> bool {
+    disabled == 0
+        && snapshot_report == 0
+        && !(prepared_report != 0 && !ignore_prepared_report)
+        && !custom_json.is_some_and(|s| !s.trim().is_empty())
+}
+
+async fn profit_report_meta_allows_native(
+    pool: &MySqlPool,
+    report_name: &str,
+    ignore_prepared_report: bool,
+) -> Result<bool, EngineError> {
+    let row = sqlx::query(
+        "SELECT `disabled`, `prepared_report`, `snapshot_report`, `json` \
+         FROM `tabReport` WHERE `name` = ? LIMIT 1",
+    )
+    .bind(report_name)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let disabled = sql_batch::row_i64(&row, "disabled");
+    let prepared_report = sql_batch::row_i64(&row, "prepared_report");
+    let snapshot_report = sql_batch::row_i64(&row, "snapshot_report");
+    let custom_json = row
+        .try_get::<Option<String>, _>("json")
+        .ok()
+        .flatten();
+    Ok(profit_report_meta_row_allows_native(
+        disabled,
+        prepared_report,
+        snapshot_report,
+        custom_json.as_deref(),
+        ignore_prepared_report,
+    ))
+}
+
 /// Production `ProfitEngine` backed directly by MariaDB + Tokio streaming export & scheduler.
 #[derive(Clone)]
 pub struct DirectProfitEngine {
@@ -180,6 +224,9 @@ impl ProfitEngine for DirectProfitEngine {
         if !is_native_profit_report(&req.report_name) {
             return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
         }
+        if !profit_report_meta_allows_native(&self.pool, &req.report_name, req.ignore_prepared_report).await? {
+            return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+        }
 
         let filter_map = normalize_filter_map(&req.filters)?;
         let filter_map = if req.report_name == authz::STOCK_GROSS_PROFIT_REPORT_NAME {
@@ -226,6 +273,9 @@ impl ProfitEngine for DirectProfitEngine {
         }
         if !is_native_profit_report(&req.report_name) {
             return Ok(EngineOutcome::handled(None));
+        }
+        if !profit_report_meta_allows_native(&self.pool, &req.report_name, req.ignore_prepared_report).await? {
+            return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
         }
         let filter_map = normalize_filter_map(&req.filters)?;
         let filter_map = if req.report_name == authz::STOCK_GROSS_PROFIT_REPORT_NAME {
@@ -283,5 +333,21 @@ impl ProfitEngine for DirectProfitEngine {
         )
         .await?;
         Ok(report.total_work_units())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::profit_report_meta_row_allows_native;
+
+    #[test]
+    fn profit_report_meta_gate_respects_disabled_prepared_snapshot_and_custom_json() {
+        assert!(profit_report_meta_row_allows_native(0, 0, 0, None, false));
+        assert!(profit_report_meta_row_allows_native(0, 0, 0, Some("  "), false));
+        assert!(!profit_report_meta_row_allows_native(1, 0, 0, None, true));
+        assert!(!profit_report_meta_row_allows_native(0, 1, 0, None, false));
+        assert!(profit_report_meta_row_allows_native(0, 1, 0, None, true));
+        assert!(!profit_report_meta_row_allows_native(0, 0, 1, None, true));
+        assert!(!profit_report_meta_row_allows_native(0, 0, 0, Some("{\"columns\":[]}"), true));
     }
 }

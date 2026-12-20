@@ -1856,6 +1856,55 @@ class TestPr12ReviewFixes(unittest.TestCase):
 			result = reconcile.reconcile_with_coverage("C", "2026-01-01", "2026-01-03")
 		self.assertEqual(result["clean_days"], 1)
 
+	def test_link_filter_validation_preserves_commas_in_single_link_values(self):
+		from khitmee_ops.profit_summary import eligibility
+
+		checked = []
+
+		def fake_has_perm(doctype, ptype="read", user=None, doc=None):
+			checked.append((doctype, doc))
+			return True
+
+		with patch.object(eligibility, "_has_permission", side_effect=fake_has_perm):
+			eligibility._validate_link_filters(
+				{
+					"customer": "Acme, Inc.",
+					"cost_center": "Main - C, Sales - C",
+					"project": '["PRJ-1", "PRJ-2"]',
+				},
+				"u@example.com",
+			)
+		self.assertEqual(
+			checked,
+			[
+				("Customer", "Acme, Inc."),
+				("Cost Center", "Main - C"),
+				("Cost Center", "Sales - C"),
+				("Project", "PRJ-1"),
+				("Project", "PRJ-2"),
+			],
+		)
+
+	def test_backdated_stock_sales_invoice_records_dirty_range(self):
+		recorded = []
+		bumped = []
+		with (
+			patch.object(store, "_today_date_string", return_value="2026-01-10"),
+			patch.object(store, "bump_dirty_days_ordered", side_effect=lambda keys: bumped.extend(keys)),
+			patch.object(store, "record_dirty_range", side_effect=lambda *args: recorded.append(args)),
+		):
+			store.on_sales_invoice_change(
+				{"doctype": "Sales Invoice", "name": "SI-BACK", "company": "C", "posting_date": "2026-01-05", "update_stock": 1}
+			)
+			store.on_sales_invoice_change(
+				{"doctype": "Sales Invoice", "name": "SI-TODAY", "company": "C", "posting_date": "2026-01-10", "update_stock": 1}
+			)
+			store.on_sales_invoice_change(
+				{"doctype": "Sales Invoice", "name": "SI-NOSTOCK", "company": "C", "posting_date": "2026-01-05", "update_stock": 0}
+			)
+		self.assertEqual(recorded, [("C", "2026-01-05", "Sales Invoice", "SI-BACK")])
+		self.assertEqual(set(bumped), {("C", "2026-01-05"), ("C", "2026-01-10")})
+
 
 if __name__ == "__main__":
 	unittest.main()

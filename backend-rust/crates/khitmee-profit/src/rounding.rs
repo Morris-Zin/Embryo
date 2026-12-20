@@ -524,24 +524,35 @@ pub fn is_rounding_ambiguous(amount: f64, precision: Option<i32>) -> bool {
     (distance_units / scale) < ROUNDING_AMBIGUITY_MARGIN
 }
 
+/// Write a `f64` identically to Python's `str(float)` into `buf`.
+pub fn write_python_float(buf: &mut String, value: f64) {
+    use std::fmt::Write as _;
+
+    let v = normalize_zero(value);
+    if !v.is_finite() {
+        buf.push_str("0.0");
+        return;
+    }
+    let start = buf.len();
+    let _ = write!(buf, "{v:?}");
+    let slice = &buf[start..];
+    if let Some(rel_pos) = slice.find('e') {
+        let exponent: i32 = slice[rel_pos + 1..].parse().expect("Rust float exponent");
+        let sign = if exponent < 0 { '-' } else { '+' };
+        let abs_exp = exponent.abs();
+        buf.truncate(start + rel_pos);
+        let _ = write!(buf, "e{sign}{abs_exp:02}");
+    } else if !slice.contains('.') {
+        buf.push_str(".0");
+    }
+}
+
 /// Format a `f64` identically to Python's `str(float)` for CSV output
 /// (e.g., `40.0` -> `"40.0"`, `0.0` -> `"0.0"`, `76.18` -> `"76.18"`).
 pub fn format_python_float(value: f64) -> String {
-    let v = normalize_zero(value);
-    if !v.is_finite() {
-        return "0.0".to_string();
-    }
-    let s = format!("{v:?}");
-    if let Some((mantissa, exponent)) = s.split_once('e') {
-        let exponent: i32 = exponent.parse().expect("Rust float exponent");
-        let sign = if exponent < 0 { '-' } else { '+' };
-        return format!("{mantissa}e{sign}{:02}", exponent.abs());
-    }
-    if !s.contains('.') {
-        format!("{s}.0")
-    } else {
-        s
-    }
+    let mut out = String::new();
+    write_python_float(&mut out, value);
+    out
 }
 
 /// Parse `SiteProfitFlags` from pre-fetched `tabDefaultValue` and `tabSingles` (`System Settings`)

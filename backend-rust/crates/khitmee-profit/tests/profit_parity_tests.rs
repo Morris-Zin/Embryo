@@ -987,8 +987,9 @@ fn large_mmk_totals_rounding_never_overflows_f64_mantissa() {
 fn collect_link_filters_extracts_all_active_link_doctypes() {
     let fm = normalize_filter_map(&json!({
         "company": "Khit Me Distribution",
-        "warehouse": "Shop 1 - KMD, Shop 2 - KMD",
-        "customer": "KM-CUST-0001",
+        "warehouse": "Shop 1 - KMD",
+        "customer": "Acme, Inc.",
+        "cost_center": "Main - KMD, Retail - KMD",
         "item_code": "",
         "brand": "Angkor Best",
         "sales_invoice": null
@@ -997,8 +998,9 @@ fn collect_link_filters_extracts_all_active_link_doctypes() {
     let links = collect_link_filters(&fm);
     assert!(links.contains(&("Company", "Khit Me Distribution".to_string())));
     assert!(links.contains(&("Warehouse", "Shop 1 - KMD".to_string())));
-    assert!(links.contains(&("Warehouse", "Shop 2 - KMD".to_string())));
-    assert!(links.contains(&("Customer", "KM-CUST-0001".to_string())));
+    assert!(links.contains(&("Customer", "Acme, Inc.".to_string())));
+    assert!(links.contains(&("Cost Center", "Main - KMD".to_string())));
+    assert!(links.contains(&("Cost Center", "Retail - KMD".to_string())));
     assert!(links.contains(&("Brand", "Angkor Best".to_string())));
     assert!(!links.iter().any(|(dt, _)| *dt == "Item" || *dt == "Sales Invoice"));
 }

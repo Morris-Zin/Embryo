@@ -566,7 +566,7 @@ def _prefetch_sre_reserved_qty(locked_pairs):
 				params.append(warehouse)
 			rows = frappe.db.sql(
 				f"""
-				SELECT item_code, warehouse, SUM(reserved_qty - delivered_qty) AS reserved_qty
+				SELECT item_code, warehouse, SUM(reserved_qty - delivered_qty - transferred_qty - consumed_qty) AS reserved_qty
 				FROM `tabStock Reservation Entry`
 				WHERE docstatus = 1
 					AND status NOT IN ('Delivered', 'Cancelled')
@@ -903,7 +903,7 @@ def voucher_transaction_read_cache(
 		else (frozenset(), frozenset())
 	)
 	prefetched_sre_pairs, sre_reserved_qty = (
-		_prefetch_sre_reserved_qty(locked_pairs) if locked_pairs else (frozenset(), {})
+		_prefetch_sre_reserved_qty(locked_pairs) if (fresh_snapshot and locked_pairs) else (frozenset(), {})
 	)
 
 	ctx = VoucherReadCacheContext(

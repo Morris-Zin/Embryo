@@ -41,6 +41,10 @@ pub enum ProfitAuthOutcome {
     Fallback(FallbackReason),
 }
 
+fn is_multi_select_link_filter(fieldname: &str) -> bool {
+    matches!(fieldname, "cost_center" | "project")
+}
+
 /// Collect `(linked_doctype, value)` pairs for every non-empty link filter present in `filter_map`.
 pub fn collect_link_filters(filter_map: &Map<String, Value>) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
@@ -51,11 +55,28 @@ pub fn collect_link_filters(filter_map: &Map<String, Value>) -> Vec<(&'static st
         match val {
             Value::Null | Value::Bool(false) => {}
             Value::String(s) if !s.trim().is_empty() => {
-                for part in s.split(',') {
-                    let trimmed = part.trim();
-                    if !trimmed.is_empty() {
-                        out.push((doctype, trimmed.to_string()));
+                let trimmed = s.trim();
+                if is_multi_select_link_filter(fieldname) {
+                    if trimmed.starts_with('[')
+                        && let Ok(parsed) = serde_json::from_str::<Vec<Value>>(trimmed)
+                    {
+                        for item in parsed {
+                            if let Some(entry) = item.as_str()
+                                && !entry.trim().is_empty()
+                            {
+                                out.push((doctype, entry.trim().to_string()));
+                            }
+                        }
+                        continue;
                     }
+                    for part in trimmed.split(',') {
+                        let part_trimmed = part.trim();
+                        if !part_trimmed.is_empty() {
+                            out.push((doctype, part_trimmed.to_string()));
+                        }
+                    }
+                } else {
+                    out.push((doctype, trimmed.to_string()));
                 }
             }
             Value::Array(items) => {
@@ -547,5 +568,27 @@ mod tests {
             ],
             "Demo"
         ));
+    }
+
+    #[test]
+    fn collect_link_filters_preserves_commas_in_single_link_names() {
+        let map = serde_json::json!({
+            "customer": "Acme, Inc.",
+            "company": "Demo, Co.",
+            "cost_center": "Main - D, Sales - D",
+            "project": "[\"PRJ-1\", \"PRJ-2\"]"
+        });
+        let collected = collect_link_filters(map.as_object().unwrap());
+        assert_eq!(
+            collected,
+            vec![
+                ("Company", "Demo, Co.".to_string()),
+                ("Customer", "Acme, Inc.".to_string()),
+                ("Cost Center", "Main - D".to_string()),
+                ("Cost Center", "Sales - D".to_string()),
+                ("Project", "PRJ-1".to_string()),
+                ("Project", "PRJ-2".to_string()),
+            ]
+        );
     }
 }
