@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +10,7 @@ class ResetLaneTests(unittest.TestCase):
         removed = []
         downs = []
         started = []
+        waited = []
         volumes = {
             "reliability-edge-2-perf-db-data",
             "reliability-edge-2-perf-sites",
@@ -32,22 +34,27 @@ class ResetLaneTests(unittest.TestCase):
                 return ""
             raise AssertionError(args)
 
-        def fake_run(command, check, stdout=None):
-            downs.append(command)
-            return None
+        def fake_run(command, check, stdout=None, input=None, text=None):
+            downs.append((command, json.loads(input)))
 
         with patch.object(reset_lane, "docker", side_effect=fake_docker), patch.object(
             reset_lane.subprocess, "run", side_effect=fake_run
-        ), patch.object(reset_lane.lanes, "start", side_effect=started.append):
+        ), patch.object(reset_lane.lanes, "start", side_effect=started.append), patch.object(
+            reset_lane, "wait_pair_ready", side_effect=waited.append
+        ):
             reset_lane.reset_pair(2)
 
         self.assertEqual(len(downs), 2)
-        for command in downs:
-            self.assertNotIn("-v", command)
+        for command, overlay in downs:
+            self.assertIn("-v", command)
+            self.assertEqual(overlay["volumes"]["perf-db-data"]["external"], True)
+            self.assertEqual(overlay["volumes"]["perf-sites"]["external"], True)
+            self.assertNotEqual(overlay["volumes"]["perf-redis-queue-data"]["name"], "perf-redis-queue-data")
         self.assertNotIn("reliability-stock-1-perf-db-data", removed)
         self.assertIn("reliability-edge-2-perf-db-data", removed)
         self.assertIn("reliability-stock-2-perf-sites", removed)
         self.assertEqual(set(started), {(2, "edge"), (2, "stock")})
+        self.assertEqual(waited, [2])
 
     def test_rejects_non_lane_project_reset(self):
         with self.assertRaises(ValueError):
