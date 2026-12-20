@@ -240,16 +240,12 @@ def _planned_lock_issues(functions, reachable, queries, parent_map):
         node for node in ast.walk(planner)
         if isinstance(node, ast.Return) and enclosing(node, parent_map, SCOPE) is planner
     ] if planner else []
-    canonical_forms = {
-        ("tuple(sorted(set(item_aliases.values())))", "tuple(sorted(set(aliases.values())))"),
-        ("tuple(ordered_item_codes(item_aliases.values()))", "tuple(ordered_bin_pairs(aliases.values()))"),
-        ("()", "()"),
-    }
+    canonical = ("tuple(sorted(set(item_aliases.values())))", "tuple(sorted(set(aliases.values())))")
     for node in returns:
         value = node.value
         if not (
             isinstance(value, ast.Call) and dotted(value.func) == "StockLockPlan"
-            and tuple(ast.unparse(arg) for arg in value.args[:2]) in canonical_forms
+            and tuple(ast.unparse(arg) for arg in value.args[:2]) in {canonical, ("()", "()")}
         ):
             issues.append(violation(STOCK_LOCKS, node, "return stock plans in canonical ascending Item and Bin order"))
     if not returns or not isinstance(planner.body[-1], ast.Return):
@@ -330,16 +326,6 @@ def rule_stock_locks(file_map):
             for call in sequence:
                 if parent_map[call] not in coordinator.body:
                     issues.append(violation(path, call, "keep both lock phases together, outside conditional or repeated blocks"))
-            allowed_sorter_returns = {
-                "ordered_item_codes": {
-                    "sorted(cleaned)",
-                    "sorted(cleaned, key=lambda code: (code.casefold(), code))",
-                },
-                "ordered_bin_pairs": {
-                    "sorted(cleaned)",
-                    "sorted(cleaned, key=lambda pair: (pair[0].casefold(), pair[0], pair[1].casefold(), pair[1]))",
-                },
-            }
             for name, sorter in (("lock_items", "ordered_item_codes"), ("lock_existing_bins", "ordered_bin_pairs")):
                 helper = functions.get(name)
                 sorter_def = functions.get(sorter)
@@ -349,10 +335,7 @@ def rule_stock_locks(file_map):
                 ] if sorter_def else []
                 if (
                     helper is None or not list(calls(helper, sorter)) or not returns
-                    or any(
-                        node.value is None or ast.unparse(node.value) not in allowed_sorter_returns[sorter]
-                        for node in returns
-                    )
+                    or any(node.value is None or ast.unparse(node.value) != "sorted(cleaned)" for node in returns)
                 ):
                     issues.append(violation(path, helper, f"{name} must sort its lock inputs via {sorter}"))
     return issues

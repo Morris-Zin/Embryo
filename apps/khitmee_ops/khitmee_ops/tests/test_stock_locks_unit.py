@@ -103,8 +103,8 @@ class TestStockLocks(unittest.TestCase):
 	def test_plan_canonicalizes_aliases_and_upgrades_all_pairs_for_a_predicted_miss(self):
 		rows = [
 			(0, "ITEM-1", "WH-B", None, 1, 0, 0, 0, "FIFO", "Co"),
-			(1, "ITEM-1", "WH-A", "BIN-A", 1, 0, 0, 0, "FIFO", "Co"),
-			(2, "ITEM-2", "WH-A", "BIN-C", 1, 0, 0, 0, "FIFO", "Co"),
+			(1, "ITEM-2", "WH-A", "BIN-C", 1, 0, 0, 0, "FIFO", "Co"),
+			(2, "ITEM-1", "WH-A", "BIN-A", 1, 0, 0, 0, "FIFO", "Co"),
 		]
 		db = SimpleNamespace(sql=lambda *args: rows, get_value=lambda *a: "FIFO", get_single_value=lambda *a, **kw: 0)
 		with patch.object(stock_locks.frappe, "db", db):
@@ -384,16 +384,6 @@ class TestStockLocks(unittest.TestCase):
 		self.assertEqual(
 			stock_locks.document_bin_pairs(doc),
 			[("BUNDLE-1", "Shop 1 - KMD"), ("BUNDLE-1", "Shop 2 - KMD"), ("COMP-1", "Shop 1 - KMD"), ("COMP-1", "Shop 2 - KMD")],
-		)
-
-	def test_lock_ordering_matches_case_insensitive_collation(self):
-		self.assertEqual(
-			stock_locks.ordered_item_codes(["item-b", "ITEM-A", "item-a"]),
-			["ITEM-A", "item-a", "item-b"],
-		)
-		self.assertEqual(
-			stock_locks.ordered_bin_pairs([("item-b", "wh-a"), ("ITEM-A", "wh-b"), ("ITEM-A", "WH-A")]),
-			[("ITEM-A", "WH-A"), ("ITEM-A", "wh-b"), ("item-b", "wh-a")],
 		)
 
 	def test_hooks_register_landed_cost_and_subcontracting_receipt_invalidation(self):

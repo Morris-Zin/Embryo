@@ -100,7 +100,7 @@ def ordered_item_codes(item_codes):
 		value = str(code or "").strip()
 		if value:
 			cleaned.add(value)
-	return sorted(cleaned, key=lambda code: (code.casefold(), code))
+	return sorted(cleaned)
 
 
 def ordered_bin_pairs(pairs):
@@ -111,7 +111,7 @@ def ordered_bin_pairs(pairs):
 		wh_value = str(warehouse or "").strip()
 		if item_value and wh_value:
 			cleaned.add((item_value, wh_value))
-	return sorted(cleaned, key=lambda pair: (pair[0].casefold(), pair[0], pair[1].casefold(), pair[1]))
+	return sorted(cleaned)
 
 
 def sale_bin_pairs(warehouse, cleaned_items, *, company, is_pos):
@@ -281,13 +281,8 @@ def plan_stock_locks(pairs, item_codes=(), *, ordinary_sale=False, company=None)
 				eligible[item] = False
 	shared = {item: method for item, method in eligible.items() if method is not False}
 	return StockLockPlan(
-		tuple(ordered_item_codes(item_aliases.values())),
-		tuple(ordered_bin_pairs(aliases.values())),
-		aliases,
-		item_aliases,
-		shared,
-		company,
-		method,
+		tuple(sorted(set(item_aliases.values()))), tuple(sorted(set(aliases.values()))),
+		aliases, item_aliases, shared, company, method,
 	)
 
 

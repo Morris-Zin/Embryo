@@ -499,36 +499,6 @@ def _validate_terms(doc, payload):
 
 def _post(request, token, payload):
 	from khitmee_ops.api import vouchers
-
-	meta = vouchers._prepare_sale_metadata(
-		payload["warehouse"],
-		payload["customer"],
-		payload["price_list"],
-		payload["payment_mode"],
-		payload["items"],
-	)
-	frappe.db.rollback()
-	vouchers.clear_transaction_stock_locks()
-	frappe.set_user(request.cashier)
-	row = _locked(request.name)
-	if not row or row.status != "posting" or row.claim_token != token or _ready(row):
-		frappe.db.rollback()
-		return
-	if not _unbound(row, _binding(row)):
-		_needs_review(row)
-		return
-
-	def check_scope(posting_date):
-		if posting_date != str(get_datetime(row.business_date).date()):
-			raise PostingFailed("period_closed")
-		_verify_actor(row.cashier)
-		vouchers._check_sale_permissions(payload["override_rate"])
-		vouchers._validate_items(payload["items"])
-		warehouse = vouchers._validate_warehouse(payload["warehouse"])
-		vouchers._validate_sale_inputs(payload["customer"], payload["price_list"], payload["payment_mode"])
-		if warehouse.company != payload["company"]:
-			raise PostingFailed("terms_changed")
-
 	from khitmee_ops.api.stock_locks import set_stock_retry_items, stock_retry_items
 
 	previous_retry_items = stock_retry_items()
@@ -536,6 +506,35 @@ def _post(request, token, payload):
 	if retry_items:
 		set_stock_retry_items(previous_retry_items | frozenset(retry_items))
 	try:
+		meta = vouchers._prepare_sale_metadata(
+			payload["warehouse"],
+			payload["customer"],
+			payload["price_list"],
+			payload["payment_mode"],
+			payload["items"],
+		)
+		frappe.db.rollback()
+		vouchers.clear_transaction_stock_locks()
+		frappe.set_user(request.cashier)
+		row = _locked(request.name)
+		if not row or row.status != "posting" or row.claim_token != token or _ready(row):
+			frappe.db.rollback()
+			return
+		if not _unbound(row, _binding(row)):
+			_needs_review(row)
+			return
+
+		def check_scope(posting_date):
+			if posting_date != str(get_datetime(row.business_date).date()):
+				raise PostingFailed("period_closed")
+			_verify_actor(row.cashier)
+			vouchers._check_sale_permissions(payload["override_rate"])
+			vouchers._validate_items(payload["items"])
+			warehouse = vouchers._validate_warehouse(payload["warehouse"])
+			vouchers._validate_sale_inputs(payload["customer"], payload["price_list"], payload["payment_mode"])
+			if warehouse.company != payload["company"]:
+				raise PostingFailed("terms_changed")
+
 		doc = vouchers._create_sales_invoice(
 			payload["client_voucher_id"],
 			payload["warehouse"],
@@ -549,12 +548,12 @@ def _post(request, token, payload):
 			check_scope=check_scope,
 			allow_independent_series=False,
 		)
+		_validate_terms(doc, payload)
+		vouchers._bind_reservation(row.idempotency_key, "Sales Invoice", doc.name)
+		_update(row, "posted", invoice=doc.name, claim_token=None, claim_until=None)
+		frappe.db.commit()
 	finally:
 		set_stock_retry_items(previous_retry_items)
-	_validate_terms(doc, payload)
-	vouchers._bind_reservation(row.idempotency_key, "Sales Invoice", doc.name)
-	_update(row, "posted", invoice=doc.name, claim_token=None, claim_until=None)
-	frappe.db.commit()
 
 
 def _failure_code(error):

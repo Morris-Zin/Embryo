@@ -167,6 +167,36 @@ class TestSalePosting(unittest.TestCase):
 		self.assertEqual(updated["status"], "pending")
 		self.assertEqual(json.loads(updated["payload"])["stock_retry_items"], ["ITEM-1"])
 
+	def test_post_installs_stock_retry_items_before_prepare_sale_metadata(self):
+		from khitmee_ops.api import stock_locks
+
+		observed = []
+
+		def capture_prepare(*args, **kwargs):
+			observed.append(stock_locks.stock_retry_items())
+			return {}
+
+		request = SimpleNamespace(name="REQ-1", cashier="cashier@example.com")
+		payload = {
+			"warehouse": "Shop 1 - KMD",
+			"customer": "Cust",
+			"price_list": "Standard Selling",
+			"payment_mode": None,
+			"items": [{"item_code": "ITEM-1", "qty": 1}],
+			"stock_retry_items": ["ITEM-1"],
+		}
+		stock_locks.set_stock_retry_items(frozenset())
+		with (
+			patch.object(vouchers, "_prepare_sale_metadata", side_effect=capture_prepare),
+			patch.object(sale_posting.frappe.db, "rollback", create=True),
+			patch.object(vouchers, "clear_transaction_stock_locks"),
+			patch.object(sale_posting.frappe, "set_user", create=True),
+			patch.object(sale_posting, "_locked", return_value=None),
+		):
+			sale_posting._post(request, "tok-1", payload)
+		self.assertEqual(observed, [frozenset({"ITEM-1"})])
+		self.assertEqual(stock_locks.stock_retry_items(), frozenset())
+
 	def test_sync_status_reports_a_cancelled_invoice_without_a_receipt(self):
 		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-CANCELLED", docstatus=2)
 		binding = test_vouchers_unit.AttrDict(
