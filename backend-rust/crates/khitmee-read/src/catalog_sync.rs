@@ -384,7 +384,7 @@ pub async fn handle_sync_catalog(
     } else {
         Some(customer)
     };
-    let (rates, quantities) = fetch_live_rates_and_quantities(
+    let (rates, quantities) = match fetch_live_rates_and_quantities(
         pool,
         &price_inputs,
         warehouse,
@@ -392,7 +392,11 @@ pub async fn handle_sync_catalog(
         customer_opt,
         None,
     )
-    .await?;
+    .await?
+    {
+        EngineOutcome::Handled(res) => res,
+        EngineOutcome::Fallback(reason) => return Ok(EngineOutcome::fallback(reason)),
+    };
 
     let mut active_by_code: HashMap<String, CatalogSyncItem> =
         HashMap::with_capacity(active_rows.len());

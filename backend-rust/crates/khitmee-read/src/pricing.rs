@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use chrono::{Duration, NaiveDate, NaiveDateTime};
-use khitmee_proto::EngineError;
+use khitmee_proto::{EngineError, EngineOutcome, EngineResult, FallbackReason};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use sqlx::{FromRow, MySqlPool, QueryBuilder, Row};
@@ -36,10 +36,10 @@ async fn resolve_site_today_from_tz(
     pool: &MySqlPool,
     time_zone: Option<&str>,
     utc_now: NaiveDateTime,
-) -> Result<NaiveDate, EngineError> {
+) -> Result<Result<NaiveDate, FallbackReason>, EngineError> {
     let tz = time_zone.map(str::trim).unwrap_or("");
     if let Some(offset_min) = fixed_iana_offset_minutes(tz) {
-        return Ok((utc_now + Duration::minutes(offset_min)).date());
+        return Ok(Ok((utc_now + Duration::minutes(offset_min)).date()));
     }
     let converted: Option<NaiveDateTime> = sqlx::query_scalar(
         "SELECT CAST(CONVERT_TZ(?, 'UTC', ?) AS DATETIME(6))",
@@ -48,10 +48,15 @@ async fn resolve_site_today_from_tz(
     .bind(tz)
     .fetch_one(pool)
     .await?;
-    Ok(converted.unwrap_or(utc_now).date())
+    match converted {
+        Some(dt) => Ok(Ok(dt.date())),
+        None => Ok(Err(FallbackReason::UnknownEdgeCase(format!(
+            "unsupported_timezone:{tz}"
+        )))),
+    }
 }
 
-async fn resolve_site_today(pool: &MySqlPool) -> Result<NaiveDate, EngineError> {
+async fn resolve_site_today(pool: &MySqlPool) -> Result<Result<NaiveDate, FallbackReason>, EngineError> {
     let (tz, utc_now): (Option<String>, NaiveDateTime) = sqlx::query_as(
         "SELECT (SELECT `value` FROM `tabSingles` \
                  WHERE `doctype` = 'System Settings' AND `field` = 'time_zone' LIMIT 1), \
@@ -283,14 +288,17 @@ pub async fn fetch_live_rates_and_quantities(
     price_list: &str,
     customer: Option<&str>,
     requested_uom: Option<&str>,
-) -> Result<(HashMap<String, f64>, HashMap<String, f64>), EngineError> {
+) -> EngineResult<(HashMap<String, f64>, HashMap<String, f64>)> {
     let mut rates = HashMap::with_capacity(items.len());
     let mut quantities = HashMap::with_capacity(items.len());
     if items.is_empty() {
-        return Ok((rates, quantities));
+        return Ok(EngineOutcome::handled((rates, quantities)));
     }
 
-    let site_today = resolve_site_today(pool).await?;
+    let site_today = match resolve_site_today(pool).await? {
+        Ok(d) => d,
+        Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+    };
     let customer_bind = customer.map(str::trim).unwrap_or("");
     let mut price_candidates: HashMap<String, Vec<PriceCandidate>> = HashMap::new();
     let mut bin_qty: HashMap<String, Decimal> = HashMap::new();
@@ -379,7 +387,7 @@ pub async fn fetch_live_rates_and_quantities(
         quantities.insert(item_code.clone(), qty_dec.to_f64().unwrap_or(0.0));
     }
 
-    Ok((rates, quantities))
+    Ok(EngineOutcome::handled((rates, quantities)))
 }
 
 /// Combined single-roundtrip result for `search_items`: validates warehouse & price list,
@@ -519,7 +527,7 @@ pub async fn fetch_search_items_combined_batch(
     customer: Option<&str>,
     requested_uom: Option<&str>,
     include_db_watermark: bool,
-) -> Result<SearchItemsBatchResult, EngineError> {
+) -> EngineResult<SearchItemsBatchResult> {
     let sql_items: Vec<(&str, &str)> = items.iter().map(|&(c, u, _)| (c, u)).collect();
     let sql = build_search_items_combined_sql(
         &sql_items,
@@ -611,9 +619,13 @@ pub async fn fetch_search_items_combined_batch(
     }
 
     if include_rates && !price_candidates.is_empty() {
-        let site_today = match utc_now {
+        let site_today_res = match utc_now {
             Some(utc) => resolve_site_today_from_tz(pool, site_tz.as_deref(), utc).await?,
             None => resolve_site_today(pool).await?,
+        };
+        let site_today = match site_today_res {
+            Ok(d) => d,
+            Err(reason) => return Ok(EngineOutcome::fallback(reason)),
         };
         for cands in price_candidates.values_mut() {
             cands.retain(|c| candidate_active_on(c, site_today));
@@ -646,13 +658,13 @@ pub async fn fetch_search_items_combined_batch(
         quantities.insert(item_code.to_string(), qty_dec.to_f64().unwrap_or(0.0));
     }
 
-    Ok(SearchItemsBatchResult {
+    Ok(EngineOutcome::handled(SearchItemsBatchResult {
         warehouse_exists,
         price_list_valid,
         max_item_modified,
         rates,
         quantities,
-    })
+    }))
 }
 
 #[cfg(test)]

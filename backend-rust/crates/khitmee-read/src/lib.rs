@@ -266,7 +266,7 @@ impl ReadEngine for DirectReadEngine {
 
             // ONE SINGLE text-protocol (`COM_QUERY`) MariaDB roundtrip: validates warehouse +
             // price list + live tabItem Price + live tabBin (FORCE INDEX) with 0 PREPARE/CLOSE!
-            let batch = fetch_search_items_combined_batch(
+            let batch = match fetch_search_items_combined_batch(
                 &self.pool,
                 &lookup_keys,
                 warehouse,
@@ -280,7 +280,11 @@ impl ReadEngine for DirectReadEngine {
                 req.uom.as_deref(),
                 include_db_watermark,
             )
-            .await?;
+            .await?
+            {
+                EngineOutcome::Handled(batch) => batch,
+                EngineOutcome::Fallback(reason) => return Ok(EngineOutcome::fallback(reason)),
+            };
 
             // Exact validation & permission error precedence matching `search.py`.
             if !batch.warehouse_exists {
