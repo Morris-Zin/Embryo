@@ -396,6 +396,9 @@ fn extract_multipart_boundary(content_type: &str) -> Option<String> {
 fn parse_multipart_form_fields(content_type: &str, body: &[u8]) -> Option<Map<String, Value>> {
     let boundary = extract_multipart_boundary(content_type)?;
     let text = std::str::from_utf8(body).ok()?;
+    if text.as_bytes().windows(2).any(|w| w[0] == b'\r' && w[1] != b'\n') || text.ends_with('\r') {
+        return None;
+    }
     let dash_boundary = format!("--{boundary}");
     let closing = format!("--{boundary}--");
 
@@ -410,12 +413,12 @@ fn parse_multipart_form_fields(content_type: &str, body: &[u8]) -> Option<Map<St
             return None;
         }
         rest = rest.strip_prefix("\r\n").or_else(|| rest.strip_prefix('\n'))?;
-        let (header_block, after_headers) = if let Some(idx) = rest.find("\r\n\r\n") {
-            (&rest[..idx], &rest[idx + 4..])
-        } else if let Some(idx) = rest.find("\n\n") {
-            (&rest[..idx], &rest[idx + 2..])
-        } else {
-            return None;
+        let (header_block, after_headers) = match (rest.find("\r\n\r\n"), rest.find("\n\n")) {
+            (Some(c), Some(l)) if c <= l => (&rest[..c], &rest[c + 4..]),
+            (Some(_), Some(l)) => (&rest[..l], &rest[l + 2..]),
+            (Some(c), None) => (&rest[..c], &rest[c + 4..]),
+            (None, Some(l)) => (&rest[..l], &rest[l + 2..]),
+            (None, None) => return None,
         };
 
         let mut field_name: Option<String> = None;
@@ -490,15 +493,28 @@ fn parse_multipart_form_fields(content_type: &str, body: &[u8]) -> Option<Map<St
 
         let crlf_delim = format!("\r\n{dash_boundary}");
         let lf_delim = format!("\n{dash_boundary}");
-        let (part_value, next_rest) = if let Some(idx) = after_headers.find(&crlf_delim) {
-            (&after_headers[..idx], &after_headers[idx + 2 + dash_boundary.len()..])
-        } else if let Some(idx) = after_headers.find(&lf_delim) {
-            (&after_headers[..idx], &after_headers[idx + 1 + dash_boundary.len()..])
-        } else if after_headers.starts_with(&closing) {
-            ("", &after_headers[dash_boundary.len()..])
-        } else {
+        let (part_value, next_rest) =
+            match (after_headers.find(&crlf_delim), after_headers.find(&lf_delim)) {
+                (Some(c), Some(l)) if c < l => {
+                    (&after_headers[..c], &after_headers[c + 2 + dash_boundary.len()..])
+                }
+                (Some(_), Some(l)) => {
+                    (&after_headers[..l], &after_headers[l + 1 + dash_boundary.len()..])
+                }
+                (Some(c), None) => {
+                    (&after_headers[..c], &after_headers[c + 2 + dash_boundary.len()..])
+                }
+                (None, Some(l)) => {
+                    (&after_headers[..l], &after_headers[l + 1 + dash_boundary.len()..])
+                }
+                (None, None) if after_headers.starts_with(&closing) => {
+                    ("", &after_headers[dash_boundary.len()..])
+                }
+                (None, None) => return None,
+            };
+        if part_value.contains(&dash_boundary) {
             return None;
-        };
+        }
         if out.contains_key(&field_name) {
             return None;
         }
@@ -2796,6 +2812,22 @@ mod tests {
             panic!("extended disposition parameters must fail closed as uninspectable");
         };
         assert_eq!(ext_response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let mixed_newline_gp = Bytes::from_static(
+            b"------abc\r\nContent-Disposition: form-data; name=\"report_name\"\r\n\r\nGross Profit\n------abc\r\nContent-Disposition: form-data; name=\"filters\"\r\n\r\n{\"company\":\"Demo\"}\r\n------abc--\r\n",
+        );
+        let Some((mixed_response, _)) = gross_profit_fallback_capacity(
+            &state,
+            &uri,
+            &headers,
+            &mixed_newline_gp,
+            None,
+        )
+        .await
+        else {
+            panic!("mixed LF/CRLF multipart Gross Profit must not bypass preflight");
+        };
+        assert_eq!(mixed_response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]
