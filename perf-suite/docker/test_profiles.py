@@ -757,16 +757,30 @@ class ProfileBudgetTest(unittest.TestCase):
 
     def test_radical_savedocs_route_enters_edge_stock_write_admission_lane(self):
         template = (DOCKER_DIR / "nginx-radical.conf.template").read_text(encoding="utf-8")
-        block_match = re.search(
-            r"location = /api/method/frappe\.desk\.form\.save\.savedocs \{(?P<body>.*?)\n\t\}",
-            template,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(block_match)
-        body = block_match.group("body")
-        self.assertIn("limit_conn rad_oracle_savedocs 3;", body)
+        marker = "location ~ ^/api/method/frappe\\.desk\\.form\\.save\\.(savedocs|cancel)$ {"
+        self.assertIn(marker, template)
+        body = template.split(marker, 1)[1].split("\n\t}", 1)[0]
+        self.assertIn("limit_except POST PUT { deny all; }", body)
+        self.assertIn("limit_conn rad_oracle_savedocs 9;", body)
         self.assertIn("client_max_body_size 16m;", body)
         self.assertIn("proxy_pass http://edge-server;", body)
+
+    def test_radical_routes_generic_client_stock_writes_and_reads_through_edge(self):
+        template = (DOCKER_DIR / "nginx-radical.conf.template").read_text(encoding="utf-8")
+
+        write_marker = "location ~ ^/api/method/frappe\\.client\\.(insert|insert_many|submit|cancel)$ {"
+        self.assertIn(write_marker, template)
+        write_body = template.split(write_marker, 1)[1].split("\n\t}", 1)[0]
+        self.assertIn("limit_except POST PUT { deny all; }", write_body)
+        self.assertIn("limit_conn rad_oracle_savedocs 9;", write_body)
+        self.assertIn("client_max_body_size 16m;", write_body)
+        self.assertIn("proxy_pass http://edge-server;", write_body)
+
+        read_marker = "location = /api/method/frappe.client.get {"
+        self.assertIn(read_marker, template)
+        read_body = template.split(read_marker, 1)[1].split("\n\t}", 1)[0]
+        self.assertIn("limit_conn rad_edge_read 32;", read_body)
+        self.assertIn("proxy_pass http://edge-server;", read_body)
 
     def test_radical_frontend_bounds_client_socket_memory_for_export_downloads(self):
         template = (DOCKER_DIR / "nginx-radical.conf.template").read_text(encoding="utf-8")
@@ -789,7 +803,16 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertEqual(256.0, memory_mib(queue.get("mem_limit")))
         self.assertEqual(416, int(str(queue.get("cpu_shares"))))
         self.assertEqual(50, runc_132_cgroup_v2_weight(416))
-        self.assertEqual(["bench", "worker", "--queue", "long,default"], command_list(queue))
+        self.assertEqual(
+            [
+                "/home/frappe/frappe-bench/env/bin/python",
+                "-m",
+                "khitmee_ops.rq_worker",
+                "--queue",
+                "long,default",
+            ],
+            command_list(queue),
+        )
         self.assertEqual("/home/frappe/frappe-bench/apps/khitmee_ops", queue["environment"].get("PYTHONPATH"))
 
         steady_services = {
@@ -803,9 +826,9 @@ class ProfileBudgetTest(unittest.TestCase):
             "frontend",
         }
         steady_memory = sum(memory_mib(services[name].get("mem_limit")) or 0.0 for name in steady_services)
-        self.assertEqual(1136.0, steady_memory)
+        self.assertEqual(1232.0, steady_memory)
         self.assertLessEqual(steady_memory, STEADY_STATE_MEMORY_BUDGET_MIB)
-        self.assertEqual(432.0, STEADY_STATE_MEMORY_BUDGET_MIB - steady_memory)
+        self.assertEqual(336.0, STEADY_STATE_MEMORY_BUDGET_MIB - steady_memory)
 
         contents = (DOCKER_DIR / "profile-2gb-radical.yaml").read_text(encoding="utf-8")
         queue_block = contents.split("\n  queue:", 1)[1].split("\n  # Unified Rust Edge", 1)[0]

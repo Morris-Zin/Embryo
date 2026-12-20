@@ -1,14 +1,10 @@
 // Khitmee Desktop native Frappe rendering engine.
-#![allow(unused_imports, dead_code)]
 use crate::*;
-#[cfg(feature = "encrypted-catalog")]
-use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::counter_sale::{SaleTermSettings, SaleTerms};
 use khitmee_erp::sysdefaults::SysDefaults;
-use khitmee_erp::{ErpClient, SaleItem};
-use slint::{ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
+use khitmee_erp::ErpClient;
+use slint::{ModelRc, VecModel};
 use std::collections::HashMap;
 use std::env;
 use std::rc::Rc;
@@ -55,7 +51,6 @@ pub(crate) struct PilotState {
     pub(crate) warehouse_companies: HashMap<String, String>,
     pub(crate) sale_term_settings: SaleTermSettings,
     pub(crate) payment_modes: Vec<(String, String)>,
-    pub(crate) print_formats: Vec<String>,
     pub(crate) customer_search_generation: crate::runtime::RouteGeneration,
     pub(crate) warehouse: String,
     pub(crate) target_warehouse: String,
@@ -280,7 +275,6 @@ pub(crate) struct ErpRuntimeConfig {
     pub(crate) password: String,
     pub(crate) warehouse: String,
     pub(crate) price_list: String,
-    pub(crate) outcome_path: Option<String>,
 }
 
 impl ErpRuntimeConfig {
@@ -292,7 +286,6 @@ impl ErpRuntimeConfig {
             warehouse: env::var("KHITMEE_ERP_WAREHOUSE").unwrap_or_default(),
             price_list: env::var("KHITMEE_ERP_PRICE_LIST")
                 .unwrap_or_else(|_| "Standard Selling".into()),
-            outcome_path: env::var("KHITMEE_NATIVE_OUTCOME").ok(),
         }
     }
 
@@ -313,7 +306,6 @@ impl ErpRuntimeConfig {
             warehouse: env::var("KHITMEE_ERP_WAREHOUSE").unwrap_or_default(),
             price_list: env::var("KHITMEE_ERP_PRICE_LIST")
                 .unwrap_or_else(|_| "Standard Selling".into()),
-            outcome_path: env::var("KHITMEE_NATIVE_OUTCOME").ok(),
         })
     }
 }

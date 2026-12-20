@@ -1,5 +1,4 @@
 use super::desktop_test_support::*;
-use super::*;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 

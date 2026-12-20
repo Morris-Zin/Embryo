@@ -1,16 +1,9 @@
 // Khitmee Desktop native Frappe rendering engine.
-#![allow(unused_imports, dead_code)]
 use crate::*;
-#[cfg(feature = "encrypted-catalog")]
-use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
-use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::views::retry_when_busy;
-use khitmee_erp::{ErpClient, SaleItem};
-use slint::{Model, ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
+use khitmee_erp::ErpClient;
+use slint::{Model, SharedString};
 use std::collections::{HashMap, HashSet};
-use std::env;
-use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FrappeListJsConfig {

@@ -1,5 +1,4 @@
 // Khitmee Desktop native Frappe rendering engine.
-#![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{Display, Formatter};
@@ -151,6 +150,7 @@ impl RouteTables {
         }
     }
 
+    #[cfg(test)]
     pub fn from_routes(routes: &[Route]) -> Self {
         let mut tables = Self::new();
         for route in routes {
@@ -842,6 +842,7 @@ impl Router {
         self.history.iter().map(|entry| &entry.route)
     }
 
+    #[cfg(test)]
     pub fn alt_arrow(&mut self, alt: bool, right: bool) -> Option<&Route> {
         if !alt {
             return None;

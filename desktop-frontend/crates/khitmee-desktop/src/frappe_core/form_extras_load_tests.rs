@@ -5,9 +5,7 @@ use std::net::TcpListener;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-#[path = "slow_desk_test_support.rs"]
-mod slow_desk;
-use slow_desk::SlowDesk;
+use crate::frappe_core::slow_desk_test_support::SlowDesk;
 
 const NAME: &str = "CUST-0001";
 const TRANSACTIONS: [(&str, &[&str]); 7] = [

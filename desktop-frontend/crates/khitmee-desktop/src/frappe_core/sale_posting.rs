@@ -1,6 +1,7 @@
 use crate::*;
-use khitmee_erp::counter_sale::{SaleRequestError, SaleSubmission, SaleTerms};
+use khitmee_erp::counter_sale::{SaleRequestError, SaleSubmission};
 use serde_json::Value;
+use slint::Timer;
 
 pub(crate) struct PendingSale {
     submission: SaleSubmission,
@@ -272,6 +273,7 @@ fn arm_sale_check(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use khitmee_erp::counter_sale::SaleTerms;
     use serde_json::json;
 
     fn pending_with_printer_type(printer_type: &str) -> PendingSale {

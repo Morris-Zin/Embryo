@@ -1167,6 +1167,43 @@ class TestClaimCursorEligibilityAndHooks(unittest.TestCase):
 		self.assertEqual(count, 0)
 		self.assertEqual(advanced, [("DR-DONE", "2026-01-31", True)])
 
+	def test_current_day_dirty_range_is_closed_by_dirtying_that_day(self):
+		dirty_range = {
+			"name": "DR-TODAY",
+			"company": "C",
+			"from_date": "2026-02-01",
+			"cursor_date": None,
+			"processed": 0,
+			"source_doctype": "Stock Entry",
+			"source_docname": "SE-1",
+		}
+		bumped = []
+		advanced = []
+		with patch.object(rebuilder, "_today", return_value="2026-02-01"), patch.object(
+			store, "get_unprocessed_dirty_ranges", return_value=[dirty_range]
+		), patch.object(store, "bump_dirty_days_ordered", side_effect=lambda keys: bumped.extend(keys)), patch.object(
+			store, "advance_dirty_range_cursor", side_effect=lambda name, cursor, processed: advanced.append((name, cursor, processed))
+		):
+			count = rebuilder.expand_dirty_ranges(batch_days=30)
+		self.assertEqual(count, 1)
+		self.assertEqual(bumped, [("C", "2026-02-01")])
+		self.assertEqual(advanced, [("DR-TODAY", "2026-02-01", True)])
+
+	def test_future_dirty_range_remains_open(self):
+		dirty_range = {
+			"name": "DR-FUTURE",
+			"company": "C",
+			"from_date": "2026-02-02",
+			"cursor_date": None,
+			"processed": 0,
+		}
+		with patch.object(rebuilder, "_today", return_value="2026-02-01"), patch.object(
+			store, "get_unprocessed_dirty_ranges", return_value=[dirty_range]
+		), patch.object(store, "bump_dirty_days_ordered", side_effect=AssertionError("future range expanded")), patch.object(
+			store, "advance_dirty_range_cursor", side_effect=AssertionError("future range closed")
+		):
+			self.assertEqual(rebuilder.expand_dirty_ranges(batch_days=30), 0)
+
 	def test_company_only_match_condition_proof_is_strict(self):
 		self.assertTrue(company_only_match_conditions("", "C"))
 		self.assertTrue(company_only_match_conditions("`tabSales Invoice`.`company` = 'C'", "C"))
@@ -1215,6 +1252,38 @@ class TestClaimCursorEligibilityAndHooks(unittest.TestCase):
 			)
 		self.assertEqual(seen_users, ["requester@example.com"])
 		self.assertEqual(FRAPPE.session.user, "original@example.com")
+
+	def test_warehouse_restricted_user_is_not_blocked_on_company_link_filter(self):
+		def has_perm(doctype, ptype="read", doc=None, user=None):
+			if doctype == "Company" and doc == "Khit Me Distribution":
+				return False
+			return True
+
+		def get_user_perms(user=None):
+			return {"Warehouse": [{"doc": "Shop 1 - KMD", "applicable_for": ""}]}
+
+		with patch.object(FRAPPE, "has_permission", side_effect=has_perm), patch.object(
+			FRAPPE.permissions, "get_user_permissions", side_effect=get_user_perms, create=True
+		):
+			authorize_profit_request(
+				{"company": "Khit Me Distribution", "from_date": "2026-01-01", "to_date": "2026-01-31"},
+				user="wh-restricted@example.com",
+			)
+
+		def get_other_company_perms(user=None):
+			return {
+				"Company": [{"doc": "Other Co", "applicable_for": ""}],
+				"Warehouse": [{"doc": "Shop 1 - KMD", "applicable_for": ""}],
+			}
+
+		with patch.object(FRAPPE, "has_permission", side_effect=has_perm), patch.object(
+			FRAPPE.permissions, "get_user_permissions", side_effect=get_other_company_perms, create=True
+		):
+			with self.assertRaises(FRAPPE.PermissionError):
+				authorize_profit_request(
+					{"company": "Khit Me Distribution", "from_date": "2026-01-01", "to_date": "2026-01-31"},
+					user="co-restricted@example.com",
+				)
 
 	def test_sales_invoice_hook_includes_linked_original_day_and_stock_hook_writes_compact_range(self):
 		passed_keys = []

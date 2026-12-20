@@ -1,6 +1,6 @@
 use crate::frappe_core::state::slint_model;
 use crate::{ReportChartPlot, ReportChartSample};
-use khitmee_erp::report::{ReportChart, ReportChartDataset};
+use khitmee_erp::report::ReportChart;
 
 pub(crate) fn project(chart: &ReportChart) -> ReportChartPlot {
     project_formatted(chart, short_number, short_number, |value| value.to_string())
@@ -192,6 +192,7 @@ fn short_number(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use khitmee_erp::report::ReportChartDataset;
     use slint::Model;
 
     fn chart(chart_type: &str, values: &[&[f64]]) -> ReportChart {

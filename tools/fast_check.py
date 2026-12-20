@@ -1238,6 +1238,33 @@ def scan_desktop_starter_row_source(text, display_path):
 	return violations
 
 
+def scan_rust_lf_line_endings_file(path, display_path):
+	data = path.read_bytes()
+	cr_index = data.find(b"\r")
+	if cr_index < 0:
+		return []
+	line = data.count(b"\n", 0, cr_index) + 1
+	return [GuardrailViolation(
+		display_path,
+		line,
+		"rust-lf-line-endings",
+		"CR byte found in Rust source; convert the file to LF (*.rs is pinned to LF in .gitattributes)",
+	)]
+
+
+def scan_rust_lf_line_endings(root, tracked_files=None):
+	if tracked_files is None:
+		tracked_files = _git_names(root, ["ls-files", "-z", "--", "*.rs"])
+	violations = []
+	for name in sorted(tracked_files):
+		if not name.endswith(".rs"):
+			continue
+		path = root / name
+		if path.is_file():
+			violations.extend(scan_rust_lf_line_endings_file(path, name))
+	return violations
+
+
 def scan_desktop_starter_row_boundary(root):
 	base = root / "desktop-frontend/crates/khitmee-desktop/src"
 	if not base.exists():
@@ -1248,6 +1275,60 @@ def scan_desktop_starter_row_boundary(root):
 			continue
 		rel = _rel_to_root(path, root)
 		violations.extend(scan_desktop_starter_row_source(
+			path.read_text(encoding="utf-8"),
+			rel,
+		))
+	return violations
+
+
+DESKTOP_LINT_BLANKET_RE = re.compile(
+	r"\b(?:allow|expect)\s*\([^)]*\b(?:unused_imports|dead_code)\b"
+)
+DESKTOP_LINT_ATTRIBUTE_START_RE = re.compile(r"#\s*!?\s*\[")
+
+
+def _rust_attribute_code_lines(text):
+	text = re.sub(r"/\*.*?\*/", lambda match: "\n" * match.group(0).count("\n"), text, flags=re.DOTALL)
+	lines = []
+	for line in text.splitlines():
+		line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+		line = re.sub(r"'(?:\\.|[^'\\])'", "''", line)
+		lines.append(line.split("//", 1)[0])
+	return lines
+
+
+def scan_desktop_lint_blanket_source(text, display_path):
+	lines = _rust_attribute_code_lines(text)
+	violations = []
+	for index, line in enumerate(lines):
+		if not DESKTOP_LINT_ATTRIBUTE_START_RE.search(line):
+			continue
+		attribute = line
+		depth = line.count("[") - line.count("]")
+		end = index
+		while depth > 0 and end + 1 < len(lines) and end - index < 12:
+			end += 1
+			attribute += "\n" + lines[end]
+			depth += lines[end].count("[") - lines[end].count("]")
+		if DESKTOP_LINT_BLANKET_RE.search(attribute):
+			violations.append(GuardrailViolation(
+				display_path,
+				index + 1,
+				"desktop-lint-blanket",
+				"delete the unused import or dead item, or gate test-only items with "
+				"#[cfg(test)], instead of suppressing the lint",
+			))
+	return violations
+
+
+def scan_desktop_lint_blankets(root):
+	base = root / "desktop-frontend/crates"
+	if not base.exists():
+		return []
+	violations = []
+	for path in sorted(base.rglob("*.rs")):
+		rel = _rel_to_root(path, root)
+		violations.extend(scan_desktop_lint_blanket_source(
 			path.read_text(encoding="utf-8"),
 			rel,
 		))
@@ -1267,6 +1348,8 @@ def run_guardrails(root):
 	violations.extend(scan_oracle_registry(root))
 	violations.extend(scan_verify_kernel_import_boundaries(root))
 	violations.extend(scan_desktop_starter_row_boundary(root))
+	violations.extend(scan_desktop_lint_blankets(root))
+	violations.extend(scan_rust_lf_line_endings(root))
 	if violations:
 		formatted = [violation.format() for violation in violations]
 		bounded = formatted[:30]

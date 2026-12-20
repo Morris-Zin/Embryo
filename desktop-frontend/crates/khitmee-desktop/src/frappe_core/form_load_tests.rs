@@ -3,9 +3,7 @@ use serde_json::json;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-#[path = "slow_desk_test_support.rs"]
-mod slow_desk;
-use slow_desk::SlowDesk;
+use crate::frappe_core::slow_desk_test_support::SlowDesk;
 
 const DOCTYPE: &str = "Sales Invoice";
 

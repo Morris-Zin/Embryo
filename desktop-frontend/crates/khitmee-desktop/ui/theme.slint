@@ -52,6 +52,7 @@ export global Theme {
     out property <color> text: dark ? #f3f5f7 : #171717;
     out property <color> text-muted: dark ? #c3cad2 : #525252;
     out property <color> text-subtle: dark ? #abb4bf : #686868;
+    out property <color> breadcrumb-text: #7c7c7c;
 
     // ERPNext blue and status colors.
     out property <color> primary: #1864ab;
@@ -74,12 +75,18 @@ export global Theme {
     out property <color> focus-ring: dark ? #76bef9 : #075a9c;
     out property <color> overlay: dark ? #000000b3 : #1f272e66;
     out property <color> shadow: dark ? #00000066 : #1f272e1f;
+    out property <color> dialog-backdrop: #0006;
+    out property <color> print-page-shadow: #0000001a;
+    out property <color> print-toolbar-shadow: #00000020;
 
     // Status border colors used by badges and metadata-driven pills.
     out property <color> success-border: dark ? #2c6547 : #b9e6ca;
     out property <color> warning-border: dark ? #76551e : #eed08a;
     out property <color> danger-border: dark ? #793638 : #f1b7b5;
     out property <color> info-border: dark ? #2c5d83 : #beddf2;
+    out property <color> success-text: dark ? #9be3b8 : #226344;
+    out property <color> info-text: dark ? #a5d2ff : #0e578e;
+    out property <color> warning-text: dark ? #ffd38a : #7e4c00;
 
     // frappe/public/scss/common/indicator.scss and desk/dark.scss.
     out property <color> indicator-blue: dark ? #0a2e5c : #0375d3;
@@ -114,6 +121,10 @@ export global Theme {
     out property <color> heatmap-level-2: #69cf8e;
     out property <color> heatmap-level-3: #439b5e;
     out property <color> heatmap-level-4: #2d6a3f;
+    out property <[color]> report-chart-palette-dark: [#9bc7ff, #f3ac84, #79d8bc, #d3b4fd, #ffe182];
+    out property <[color]> report-chart-palette-light: [#1864ab, #a4441b, #1a7865, #7642a3, #866200];
+    out property <[color]> report-chart-desk-palette-dark: [#137ab9, #7bbbef, #189557, #7aca98];
+    out property <[color]> report-chart-desk-palette-light: [#2283c3, #84c5f9, #289e60, #84d4a1];
 
     // Type scale: 11 / 12 / 13 / 14 / 16 / 20 / 24 px, weights 400/500/600.
     out property <string> font-family: "Inter";

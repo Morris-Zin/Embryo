@@ -312,7 +312,11 @@ pub async fn authorize_profit_request_for_report(
     }
 
     // 5. Fail closed if `if_owner` applies or any custom hooks / docshares exist.
-    if perms.if_owner || auth.is_restricted || !auth.docshares.is_empty() || has_docshare {
+    if perms.if_owner
+        || auth.is_restricted
+        || has_docshare_on(auth, &checked_doctypes)
+        || has_docshare
+    {
         return Ok(ProfitAuthOutcome::Fallback(
             FallbackReason::RestrictedUserPermissions,
         ));
@@ -331,6 +335,12 @@ pub async fn authorize_profit_request_for_report(
     Ok(ProfitAuthOutcome::Fallback(
         FallbackReason::RestrictedUserPermissions,
     ))
+}
+
+fn has_docshare_on(auth: &AuthContext, doctypes: &BTreeSet<&str>) -> bool {
+    auth.docshares
+        .iter()
+        .any(|share| doctypes.contains(share.share_doctype.as_str()))
 }
 
 /// True ONLY when `auth.user_permissions` contains nothing except a single non-descendant
@@ -426,6 +436,40 @@ pub async fn compute_unrestricted_permission_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn share(doctype: &str) -> khitmee_proto::DocShareGrant {
+        khitmee_proto::DocShareGrant {
+            share_doctype: doctype.to_string(),
+            share_name: "x".to_string(),
+            everyone: false,
+            read: true,
+            write: false,
+            submit: false,
+            share: false,
+        }
+    }
+
+    #[test]
+    fn frappe_user_self_share_does_not_force_profit_fallback() {
+        let mut auth = AuthContext {
+            user: "manager0@example.com".to_string(),
+            site: "bench-loadtest.localhost".to_string(),
+            sid: "sid".to_string(),
+            csrf_token: None,
+            enabled: true,
+            roles: BTreeSet::from(["Accounts Manager".to_string()]),
+            user_permissions: Default::default(),
+            docshares: vec![share("User")],
+            is_restricted: false,
+            item_permission_version: String::new(),
+        };
+        let checked = BTreeSet::from(["Sales Invoice", "Customer"]);
+        assert!(!has_docshare_on(&auth, &checked));
+        auth.docshares.push(share("Customer"));
+        assert!(has_docshare_on(&auth, &checked));
+        auth.docshares = vec![share("Sales Invoice")];
+        assert!(has_docshare_on(&auth, &checked));
+    }
 
     #[test]
     fn frappe_decides_system_manager_exports_without_a_docperm_grant() {

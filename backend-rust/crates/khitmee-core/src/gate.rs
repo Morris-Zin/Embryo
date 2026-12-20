@@ -48,9 +48,13 @@ pub struct GlobalAndCompanySnapshot {
     pub active_pricing_rules_exist: bool,
     pub active_accounting_dimensions_exist: bool,
     pub default_sales_tax_template_exists: bool,
+    pub item_group_tax_templates_exist: bool,
+    pub company_has_credit_limit: bool,
+    pub company_payment_terms: Option<String>,
     /// True if `tabProperty Setter` (naming_series default) or an active `tabDocument Naming Rule`
     /// customizes the target DocType's naming series (#53 finding #4).
     pub naming_series_customized: bool,
+    pub active_server_script_or_workflow_exists: bool,
 }
 
 /// Customer master + Set A exclusion flags loaded inside the transaction.
@@ -326,10 +330,16 @@ pub fn validate_sale_set_a(
     if g.allow_negative_stock {
         return Err(FallbackReason::NegativeStockOrZeroBalance);
     }
-    if g.active_accounting_dimensions_exist || g.naming_series_customized {
+    if g.active_accounting_dimensions_exist
+        || g.naming_series_customized
+        || g.active_server_script_or_workflow_exists
+    {
         return Err(FallbackReason::CustomDocTypeHooks);
     }
-    if g.default_sales_tax_template_exists {
+    if g.default_sales_tax_template_exists
+        || g.item_group_tax_templates_exist
+        || non_empty(g.company_payment_terms.as_deref()).is_some()
+    {
         return Err(FallbackReason::TaxesOrDiscountsPresent);
     }
     if g.active_pricing_rules_exist && !req.override_rate {
@@ -390,7 +400,9 @@ pub fn validate_sale_set_a(
     if cust.has_party_account_override {
         return Err(FallbackReason::CustomDocTypeHooks);
     }
-    if req.payment_mode.as_deref().map(str::trim).unwrap_or("").is_empty() && cust.has_credit_limit {
+    if req.payment_mode.as_deref().map(str::trim).unwrap_or("").is_empty()
+        && (cust.has_credit_limit || g.company_has_credit_limit)
+    {
         return Err(FallbackReason::UnknownEdgeCase(
             "customer_credit_limit".to_string(),
         ));
@@ -650,7 +662,10 @@ pub fn validate_transfer_set_a(
     if g.allow_negative_stock {
         return Err(FallbackReason::NegativeStockOrZeroBalance);
     }
-    if g.active_accounting_dimensions_exist || g.naming_series_customized {
+    if g.active_accounting_dimensions_exist
+        || g.naming_series_customized
+        || g.active_server_script_or_workflow_exists
+    {
         return Err(FallbackReason::CustomDocTypeHooks);
     }
     if g.acc_frozen_upto.is_some_and(|d| snap.posting_date <= d)
@@ -1026,7 +1041,11 @@ mod tests {
             active_pricing_rules_exist: false,
             active_accounting_dimensions_exist: false,
             default_sales_tax_template_exists: false,
+            item_group_tax_templates_exist: false,
+            company_has_credit_limit: false,
+            company_payment_terms: None,
             naming_series_customized: false,
+            active_server_script_or_workflow_exists: false,
         }
     }
 
@@ -1432,6 +1451,65 @@ mod tests {
             validate_sale_set_a(&req, &snap).unwrap_err(),
             FallbackReason::UnknownEdgeCase(ref s) if s == "bin_sle_qty_drift"
         ));
+
+        let (mut req, mut snap) = sample_sale_snap();
+        req.payment_mode = None;
+        snap.global.company_has_credit_limit = true;
+        assert!(matches!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::UnknownEdgeCase(ref s) if s == "customer_credit_limit"
+        ));
+
+        let (req, mut snap) = sample_sale_snap();
+        snap.global.company_payment_terms = Some("Net 15".to_string());
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::TaxesOrDiscountsPresent
+        );
+
+        let (req, mut snap) = sample_sale_snap();
+        snap.global.item_group_tax_templates_exist = true;
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::TaxesOrDiscountsPresent
+        );
+
+        let (req, mut snap) = sample_sale_snap();
+        snap.global.active_server_script_or_workflow_exists = true;
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::CustomDocTypeHooks
+        );
+    }
+
+    #[test]
+    fn transfer_gate_rejects_active_server_script_or_workflow() {
+        let req = SubmitTransferRequest {
+            client_voucher_id: "tr-hook".to_string(),
+            source_warehouse: "Dist Hub 1 - KMD".to_string(),
+            target_warehouse: "Shop 1 - KMD".to_string(),
+            transfer_mode: TransferMode::Direct,
+            outgoing_stock_entry: None,
+            items: vec![],
+            printer_type: PrinterType::Voucher,
+        };
+        let mut global = sample_global();
+        global.active_server_script_or_workflow_exists = true;
+        let snap = TransferGateSnapshot {
+            posting_date: NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+            global,
+            source_warehouse: None,
+            target_warehouse: None,
+            items: BTreeMap::new(),
+            uom_conversions: BTreeMap::new(),
+            uom_whole_number: BTreeMap::new(),
+            bins: BTreeMap::new(),
+            warehouses: BTreeMap::new(),
+        };
+        assert_eq!(
+            validate_transfer_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::CustomDocTypeHooks
+        );
     }
 
     #[test]

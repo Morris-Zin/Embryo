@@ -124,6 +124,45 @@ class TestInternalSchedulerHook(unittest.TestCase):
 			sched._run_as_administrator(fm, _boom)
 		self.assertEqual(state["user"], "Guest")
 
+	def test_repost_hook_enqueues_one_deduplicated_long_job(self):
+		fm, state = _fake_frappe(user="Guest", headers={"X-Khitmee-Parity-Token": "test-secret-token-1234"})
+		enqueued = []
+
+		def enqueue(*args, **kwargs):
+			enqueued.append((args, kwargs, fm.session.user))
+			return object()
+
+		fm.enqueue = enqueue
+		with mock.patch.object(sched, "frappe", fm), mock.patch.dict(
+			os.environ, {"KHITMEE_PARITY_TOKEN": "test-secret-token-1234"}, clear=False
+		):
+			result = sched.trigger_repost_entries()
+
+		self.assertTrue(result["ok"])
+		self.assertTrue(result["queued"])
+		self.assertEqual(len(enqueued), 1)
+		args, kwargs, actor_user = enqueued[0]
+		self.assertEqual(
+			args,
+			("erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries",),
+		)
+		self.assertEqual(kwargs["queue"], "long")
+		self.assertEqual(kwargs["timeout"], 3600)
+		self.assertEqual(kwargs["job_id"], "khitmee_repost_entries")
+		self.assertTrue(kwargs["deduplicate"])
+		self.assertEqual(actor_user, "Administrator")
+		self.assertEqual(state["user"], "Guest")
+
+	def test_repost_hook_reports_duplicate_without_replacing_it(self):
+		fm, _state = _fake_frappe(user="Administrator", headers={})
+		fm.enqueue = mock.Mock(return_value=None)
+		with mock.patch.object(sched, "frappe", fm):
+			result = sched.trigger_repost_entries()
+
+		self.assertTrue(result["ok"])
+		self.assertFalse(result["queued"])
+		fm.enqueue.assert_called_once()
+
 
 if __name__ == "__main__":
 	unittest.main()
