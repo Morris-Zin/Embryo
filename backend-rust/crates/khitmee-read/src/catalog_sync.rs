@@ -268,7 +268,7 @@ pub async fn handle_sync_catalog(
                 )));
             }
         }
-        if auth.has_user_permissions_for("Customer") {
+        if !auth.is_administrator() && (auth.is_restricted || !auth.user_permissions.is_empty()) {
             return Ok(EngineOutcome::fallback(
                 FallbackReason::RestrictedUserPermissions,
             ));
@@ -279,8 +279,8 @@ pub async fn handle_sync_catalog(
                 .fetch_optional(pool)
                 .await?;
         if exists.is_none() {
-            return Err(EngineError::Permission(format!(
-                "Customer {customer} does not exist"
+            return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+                "customer_not_found".to_string(),
             )));
         }
     }

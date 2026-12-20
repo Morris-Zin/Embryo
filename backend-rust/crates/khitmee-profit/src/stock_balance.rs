@@ -596,6 +596,47 @@ async fn role_rows_for_report(
     .await?))
 }
 
+pub(crate) fn merge_doctype_grants(rows: &[(bool, bool, bool, bool)]) -> DocTypeGrants {
+    let mut grants = DocTypeGrants::default();
+    let mut owner_only_read = false;
+    let mut unconditional_read = false;
+    let mut owner_only_report = false;
+    let mut unconditional_report = false;
+    let mut owner_only_select = false;
+    let mut unconditional_select = false;
+
+    for &(read, report, select, if_owner) in rows {
+        if read {
+            grants.read = true;
+            if if_owner {
+                owner_only_read = true;
+            } else {
+                unconditional_read = true;
+            }
+        }
+        if report {
+            grants.report = true;
+            if if_owner {
+                owner_only_report = true;
+            } else {
+                unconditional_report = true;
+            }
+        }
+        if select {
+            grants.select = true;
+            if if_owner {
+                owner_only_select = true;
+            } else {
+                unconditional_select = true;
+            }
+        }
+    }
+    grants.owner_only = (owner_only_read && !unconditional_read)
+        || (owner_only_report && !unconditional_report)
+        || (owner_only_select && !unconditional_select);
+    grants
+}
+
 pub(crate) async fn doctype_grants(
     pool: &Pool<MySql>,
     auth: &AuthContext,
@@ -616,32 +657,20 @@ pub(crate) async fn doctype_grants(
         "SELECT `role`, `read`, `report`, `select`, `if_owner` FROM `{table}` WHERE `parent` = ? AND `permlevel` = 0"
     );
     let rows = sqlx::query(&sql).bind(doctype).fetch_all(pool).await?;
-    let mut grants = DocTypeGrants::default();
-    let mut unconditional = false;
-    let mut owner_only = false;
+    let mut matched_rows = Vec::with_capacity(rows.len());
     for row in rows {
         let role = string_val(&row, "role");
         if !auth.roles.contains(&role) {
             continue;
         }
-        let if_owner = row_i64(&row, "if_owner") != 0;
-        if row_i64(&row, "read") != 0 {
-            grants.read = true;
-        }
-        if row_i64(&row, "report") != 0 {
-            grants.report = true;
-        }
-        if row_i64(&row, "select") != 0 {
-            grants.select = true;
-        }
-        if if_owner {
-            owner_only = true;
-        } else {
-            unconditional = true;
-        }
+        matched_rows.push((
+            row_i64(&row, "read") != 0,
+            row_i64(&row, "report") != 0,
+            row_i64(&row, "select") != 0,
+            row_i64(&row, "if_owner") != 0,
+        ));
     }
-    grants.owner_only = owner_only && !unconditional;
-    Ok(grants)
+    Ok(merge_doctype_grants(&matched_rows))
 }
 
 async fn validate_report_filter_permissions(
@@ -700,6 +729,17 @@ async fn authorize_stock_balance(
     .await?;
     if masked_field_rows > 0 {
         return Ok(Err(FallbackReason::UnsupportedEndpoint));
+    }
+
+    let perm_query_scripts: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM `tabServer Script` \
+         WHERE `disabled` = 0 AND `script_type` = 'Permission Query' \
+           AND `reference_doctype` = 'Stock Ledger Entry'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if perm_query_scripts > 0 {
+        return Ok(Err(FallbackReason::RestrictedUserPermissions));
     }
 
     let allowed_roles = match role_rows_for_report(pool).await? {
@@ -3151,5 +3191,23 @@ mod tests {
         let covered = covering_prefix_digest_raw_sql("Khit Me Distribution", &wh, day, true);
         assert!(covered.contains("`docstatus` < 2"));
         assert!(covered.contains("`docstatus`"));
+    }
+
+    #[test]
+    fn select_grant_without_if_owner_cannot_clear_owner_only_read_or_report() {
+        let grants = merge_doctype_grants(&[
+            (true, true, false, true),
+            (false, false, true, false),
+        ]);
+        assert!(grants.read);
+        assert!(grants.report);
+        assert!(grants.select);
+        assert!(grants.owner_only);
+
+        let unconditional = merge_doctype_grants(&[
+            (true, true, false, true),
+            (true, true, false, false),
+        ]);
+        assert!(!unconditional.owner_only);
     }
 }

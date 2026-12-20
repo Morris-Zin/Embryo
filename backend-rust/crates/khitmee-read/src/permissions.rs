@@ -387,31 +387,17 @@ impl ItemPermissionFilter {
         {
             return Err(FallbackReason::RestrictedUserPermissions);
         }
-        if !auth.has_item_permission_restrictions() {
+        if auth.user_permissions.is_empty() {
             return Ok(Self::Unrestricted);
         }
 
-        // Fail closed on `Item Group` (nested lft..rgt tree) and `Brand` (blank-brand
-        // visibility depends on `System Settings.apply_strict_user_permissions`).
-        for complex_dt in ["Item Group", "Brand"] {
-            if auth
-                .user_permissions
-                .get(complex_dt)
-                .is_some_and(|r| !r.is_empty())
+        for (allow_dt, rules) in &auth.user_permissions {
+            if allow_dt != "Item"
+                && rules.iter().any(|r| {
+                    r.apply_to_all_doctypes || r.applicable_for.as_deref() == Some("Item")
+                })
             {
                 return Err(FallbackReason::RestrictedUserPermissions);
-            }
-        }
-
-        // Fail closed if any OTHER allow-doctype targets `Item` via `applicable_for`.
-        for (allow_dt, rules) in &auth.user_permissions {
-            if allow_dt != "Item" {
-                if rules
-                    .iter()
-                    .any(|r| r.applicable_for.as_deref() == Some("Item"))
-                {
-                    return Err(FallbackReason::RestrictedUserPermissions);
-                }
             }
         }
 
@@ -609,6 +595,23 @@ mod tests {
         );
         assert_eq!(
             ItemPermissionFilter::from_auth(&auth_mixed).unwrap_err(),
+            FallbackReason::RestrictedUserPermissions
+        );
+
+        let mut auth_uom = base_auth("cashier@example.com");
+        auth_uom.user_permissions.insert(
+            "UOM".to_string(),
+            vec![UserPermissionRule {
+                allow: "UOM".to_string(),
+                for_value: "Nos".to_string(),
+                is_default: false,
+                apply_to_all_doctypes: true,
+                applicable_for: None,
+                hide_descendants: false,
+            }],
+        );
+        assert_eq!(
+            ItemPermissionFilter::from_auth(&auth_uom).unwrap_err(),
             FallbackReason::RestrictedUserPermissions
         );
     }

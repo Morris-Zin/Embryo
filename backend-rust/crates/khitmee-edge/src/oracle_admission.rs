@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use http::{HeaderMap, Method, Uri};
 use serde::Serialize;
 use tokio::sync::{OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, RwLockReadGuard, Semaphore};
 
@@ -274,11 +275,13 @@ impl OracleAdmission {
 
 const STOCK_WRITE_DOCTYPES: &[&str] = &[
     "Delivery Note",
+    "Landed Cost Voucher",
     "Purchase Invoice",
     "Purchase Receipt",
     "Sales Invoice",
     "Stock Entry",
     "Stock Reconciliation",
+    "Subcontracting Receipt",
 ];
 
 fn stock_submit_or_cancel_doc_type(value: &serde_json::Value) -> Option<bool> {
@@ -300,6 +303,124 @@ fn stock_submit_or_cancel_doc_type(value: &serde_json::Value) -> Option<bool> {
 }
 
 fn document_value(value: &serde_json::Value) -> Option<serde_json::Value> {
+    let doc = value.get("doc").or_else(|| value.get("docs"))?;
+    if let Some(text) = doc.as_str() {
+        serde_json::from_str::<serde_json::Value>(text).ok()
+    } else {
+        Some(doc.clone())
+    }
+}
+
+fn stock_write_doctype_name(doctype: &str) -> bool {
+    STOCK_WRITE_DOCTYPES.contains(&doctype.trim())
+}
+
+fn stock_write_doctype(doc: &serde_json::Value) -> bool {
+    doc.get("doctype")
+        .or_else(|| doc.get("dt"))
+        .and_then(|value| value.as_str())
+        .is_some_and(stock_write_doctype_name)
+}
+
+fn submitted_document(doc: &serde_json::Value) -> bool {
+    match doc.get("docstatus") {
+        Some(serde_json::Value::Number(number)) => matches!(number.as_i64(), Some(1 | 2)),
+        Some(serde_json::Value::String(text)) => matches!(text.trim(), "1" | "2"),
+        _ => false,
+    }
+}
+
+fn percent_decode_path_segment(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                && let Ok(val) = u8::from_str_radix(hex_str, 16)
+            {
+                out.push(val);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn rest_stock_write_path(method: &Method, path: &str) -> bool {
+    if !matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        return false;
+    }
+    let rest = path
+        .strip_prefix("/api/resource/")
+        .or_else(|| path.strip_prefix("/api/v2/document/"));
+    let Some(rest) = rest else {
+        return false;
+    };
+    let raw_doctype = rest.split('/').next().unwrap_or("");
+    let doctype = percent_decode_path_segment(raw_doctype);
+    stock_write_doctype_name(&doctype)
+}
+
+enum ParsedRequestPayload {
+    Parsed(serde_json::Value),
+    Empty,
+    Unparseable,
+}
+
+fn parse_request_payload(query: Option<&str>, headers: &HeaderMap, body: &[u8]) -> ParsedRequestPayload {
+    let mut merged = serde_json::Map::new();
+    let mut has_any = false;
+    if let Some(q) = query.filter(|q| !q.is_empty()) {
+        match serde_urlencoded::from_str::<BTreeMap<String, String>>(q) {
+            Ok(fields) => {
+                for (k, v) in fields {
+                    merged.insert(k, serde_json::Value::String(v));
+                    has_any = true;
+                }
+            }
+            Err(_) => return ParsedRequestPayload::Unparseable,
+        }
+    }
+    if body.is_empty() {
+        return if has_any {
+            ParsedRequestPayload::Parsed(serde_json::Value::Object(merged))
+        } else {
+            ParsedRequestPayload::Empty
+        };
+    }
+    let is_multipart = headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("multipart/form-data"));
+    if is_multipart {
+        return ParsedRequestPayload::Unparseable;
+    }
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) {
+        if let serde_json::Value::Object(map) = value {
+            for (k, v) in map {
+                merged.insert(k, v);
+            }
+            return ParsedRequestPayload::Parsed(serde_json::Value::Object(merged));
+        }
+        return ParsedRequestPayload::Unparseable;
+    }
+    if let Ok(fields) = serde_urlencoded::from_bytes::<BTreeMap<String, String>>(body) {
+        for (k, v) in fields {
+            merged.insert(k, serde_json::Value::String(v));
+        }
+        return ParsedRequestPayload::Parsed(serde_json::Value::Object(merged));
+    }
+    ParsedRequestPayload::Unparseable
+}
+
+fn doc_from_payload(value: &serde_json::Value) -> Option<serde_json::Value> {
     let doc = value.get("doc")?;
     if let Some(text) = doc.as_str() {
         serde_json::from_str::<serde_json::Value>(text).ok()
@@ -308,141 +429,185 @@ fn document_value(value: &serde_json::Value) -> Option<serde_json::Value> {
     }
 }
 
-fn stock_write_doctype(doc: &serde_json::Value) -> bool {
-    doc.get("doctype")
-        .and_then(|value| value.as_str())
-        .is_some_and(|doctype| STOCK_WRITE_DOCTYPES.contains(&doctype))
-}
-
-fn submitted_document(doc: &serde_json::Value) -> bool {
-    match doc.get("docstatus") {
-        Some(serde_json::Value::Number(number)) => number.as_i64() == Some(1),
-        Some(serde_json::Value::String(text)) => text.trim() == "1",
-        _ => false,
+fn client_insert_stock_write(payload: &ParsedRequestPayload) -> bool {
+    match payload {
+        ParsedRequestPayload::Unparseable => true,
+        ParsedRequestPayload::Empty => false,
+        ParsedRequestPayload::Parsed(value) => {
+            if value.get("doc").is_some() {
+                let Some(doc) = doc_from_payload(value) else {
+                    return true;
+                };
+                stock_write_doctype(&doc) && submitted_document(&doc)
+            } else {
+                false
+            }
+        }
     }
 }
 
-fn form_request(body: &[u8]) -> Option<(serde_json::Value, Option<serde_json::Value>)> {
-    let fields = serde_urlencoded::from_bytes::<BTreeMap<String, String>>(body).ok()?;
-    let doc = fields
-        .get("doc")
-        .and_then(|doc| serde_json::from_str::<serde_json::Value>(doc).ok());
-    let value = serde_json::Value::Object(
-        fields
-            .into_iter()
-            .map(|(key, value)| (key, serde_json::Value::String(value)))
-            .collect(),
-    );
-    Some((value, doc))
-}
-
-fn request_documents(body: &[u8]) -> Option<(serde_json::Value, Option<serde_json::Value>)> {
-    if body.is_empty() {
-        return None;
+fn client_insert_many_stock_write(payload: &ParsedRequestPayload) -> bool {
+    match payload {
+        ParsedRequestPayload::Unparseable => true,
+        ParsedRequestPayload::Empty => false,
+        ParsedRequestPayload::Parsed(value) => {
+            if let Some(text) = value.get("docs").and_then(|docs| docs.as_str()) {
+                let Ok(docs) = serde_json::from_str::<serde_json::Value>(text) else {
+                    return true;
+                };
+                return docs.as_array().is_some_and(|docs| {
+                    docs.iter()
+                        .any(|doc| stock_write_doctype(doc) && submitted_document(doc))
+                });
+            }
+            value
+                .get("docs")
+                .and_then(|docs| docs.as_array())
+                .is_some_and(|docs| {
+                    docs.iter()
+                        .any(|doc| stock_write_doctype(doc) && submitted_document(doc))
+                })
+        }
     }
-    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) {
-        let doc = document_value(&value);
-        return Some((value, doc));
+}
+
+fn client_submit_stock_write(payload: &ParsedRequestPayload) -> bool {
+    match payload {
+        ParsedRequestPayload::Unparseable => true,
+        ParsedRequestPayload::Empty => false,
+        ParsedRequestPayload::Parsed(value) => {
+            if value.get("doc").is_some() {
+                let Some(doc) = doc_from_payload(value) else {
+                    return true;
+                };
+                stock_write_doctype(&doc)
+            } else {
+                stock_write_doctype(value)
+            }
+        }
     }
-    form_request(body)
 }
 
-fn client_insert_stock_write(body: &[u8]) -> bool {
-    let Some((_, Some(doc))) = request_documents(body) else {
-        return false;
-    };
-    stock_write_doctype(&doc) && submitted_document(&doc)
-}
-
-fn client_insert_many_stock_write(body: &[u8]) -> bool {
-    let Some((value, _)) = request_documents(body) else {
-        return false;
-    };
-    if let Some(text) = value.get("docs").and_then(|docs| docs.as_str()) {
-        let Ok(docs) = serde_json::from_str::<serde_json::Value>(text) else {
-            return false;
-        };
-        return docs.as_array().is_some_and(|docs| {
-            docs.iter()
-                .any(|doc| stock_write_doctype(doc) && submitted_document(doc))
-        });
+fn client_cancel_stock_write(payload: &ParsedRequestPayload) -> bool {
+    match payload {
+        ParsedRequestPayload::Unparseable => true,
+        ParsedRequestPayload::Empty => false,
+        ParsedRequestPayload::Parsed(value) => {
+            if stock_write_doctype(value) {
+                return true;
+            }
+            if value.get("doc").is_some() {
+                return doc_from_payload(value).is_none_or(|doc| stock_write_doctype(&doc));
+            }
+            false
+        }
     }
-    value
-        .get("docs")
-        .and_then(|docs| docs.as_array())
-        .is_some_and(|docs| {
-            docs.iter()
-                .any(|doc| stock_write_doctype(doc) && submitted_document(doc))
-        })
 }
 
-fn client_submit_stock_write(body: &[u8]) -> bool {
-    let Some((_, Some(doc))) = request_documents(body) else {
-        return false;
-    };
-    stock_write_doctype(&doc)
-}
-
-fn client_cancel_stock_write(body: &[u8]) -> bool {
-    let Some((value, doc)) = request_documents(body) else {
-        return false;
-    };
-    stock_write_doctype(&value) || doc.as_ref().is_some_and(stock_write_doctype)
-}
-
-fn savedocs_stock_write_submit_or_cancel(body: &[u8]) -> bool {
-    if body.is_empty() {
-        return false;
+fn savedocs_stock_write_submit_or_cancel(payload: &ParsedRequestPayload) -> bool {
+    match payload {
+        ParsedRequestPayload::Unparseable => true,
+        ParsedRequestPayload::Empty => false,
+        ParsedRequestPayload::Parsed(value) => {
+            if let Some(result) = stock_submit_or_cancel_doc_type(value) {
+                return result;
+            }
+            let action = value.get("action").and_then(|v| v.as_str());
+            if let Some(action) = action
+                && !action.eq_ignore_ascii_case("submit")
+                && !action.eq_ignore_ascii_case("cancel")
+            {
+                return false;
+            }
+            value.get("doc").is_some()
+        }
     }
-    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body)
-        && let Some(result) = stock_submit_or_cancel_doc_type(&value)
-    {
-        return result;
-    }
-    let Ok(fields) = serde_urlencoded::from_bytes::<BTreeMap<String, String>>(body) else {
-        return false;
-    };
-    if let Some(action) = fields.get("action")
-        && !action.eq_ignore_ascii_case("submit")
-        && !action.eq_ignore_ascii_case("cancel")
-    {
-        return false;
-    }
-    let Some(doc) = fields.get("doc") else {
-        return false;
-    };
-    let Ok(doc) = serde_json::from_str::<serde_json::Value>(doc) else {
-        return true;
-    };
-    doc.get("doctype")
-        .and_then(|value| value.as_str())
-        .is_some_and(|doctype| STOCK_WRITE_DOCTYPES.contains(&doctype))
 }
 
-pub fn fallback_admission_class(path: &str, body: &[u8]) -> Option<OracleAdmissionClass> {
+fn run_doc_or_workflow_stock_write(payload: &ParsedRequestPayload) -> bool {
+    match payload {
+        ParsedRequestPayload::Unparseable => true,
+        ParsedRequestPayload::Empty => false,
+        ParsedRequestPayload::Parsed(value) => {
+            if stock_write_doctype(value) {
+                return true;
+            }
+            if value.get("docs").is_some() || value.get("doc").is_some() {
+                return document_value(value).is_none_or(|doc| stock_write_doctype(&doc));
+            }
+            false
+        }
+    }
+}
+
+pub fn fallback_admission_class_for_request(
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Option<OracleAdmissionClass> {
+    let path = uri.path();
     if path == "/api/method/frappe.desk.query_report.run" {
-        Some(OracleAdmissionClass::PythonReport)
-    } else if matches!(
+        return Some(OracleAdmissionClass::PythonReport);
+    }
+    if matches!(
         path,
         "/api/method/khitmee_ops.api.vouchers.submit_sale"
             | "/api/method/khitmee_ops.api.vouchers.submit_transfer"
     ) {
-        Some(OracleAdmissionClass::PythonStockWrite)
-    } else if path == "/api/method/frappe.desk.form.save.savedocs" && savedocs_stock_write_submit_or_cancel(body) {
-        Some(OracleAdmissionClass::PythonStockWrite)
-    } else if path == "/api/method/frappe.desk.form.save.cancel" && client_cancel_stock_write(body) {
-        Some(OracleAdmissionClass::PythonStockWrite)
-    } else if path == "/api/method/frappe.client.insert" && client_insert_stock_write(body) {
-        Some(OracleAdmissionClass::PythonStockWrite)
-    } else if path == "/api/method/frappe.client.insert_many" && client_insert_many_stock_write(body) {
-        Some(OracleAdmissionClass::PythonStockWrite)
-    } else if path == "/api/method/frappe.client.submit" && client_submit_stock_write(body) {
-        Some(OracleAdmissionClass::PythonStockWrite)
-    } else if path == "/api/method/frappe.client.cancel" && client_cancel_stock_write(body) {
-        Some(OracleAdmissionClass::PythonStockWrite)
-    } else {
-        None
+        return Some(OracleAdmissionClass::PythonStockWrite);
     }
+    if rest_stock_write_path(method, path) {
+        return Some(OracleAdmissionClass::PythonStockWrite);
+    }
+
+    let is_stock_method = matches!(
+        path,
+        "/api/method/frappe.desk.form.save.savedocs"
+            | "/api/method/frappe.desk.form.save.cancel"
+            | "/api/method/frappe.client.insert"
+            | "/api/method/frappe.client.insert_many"
+            | "/api/method/frappe.client.submit"
+            | "/api/method/frappe.client.cancel"
+            | "/api/method/frappe.client.save"
+            | "/api/method/run_doc_method"
+            | "/api/method/frappe.handler.run_doc_method"
+            | "/api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs"
+            | "/api/method/frappe.model.workflow.apply_workflow"
+    );
+    if !is_stock_method {
+        return None;
+    }
+
+    let payload = parse_request_payload(uri.query(), headers, body);
+    let matched = match path {
+        "/api/method/frappe.desk.form.save.savedocs" => {
+            savedocs_stock_write_submit_or_cancel(&payload)
+        }
+        "/api/method/frappe.desk.form.save.cancel"
+        | "/api/method/frappe.client.cancel"
+        | "/api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs" => {
+            client_cancel_stock_write(&payload)
+        }
+        "/api/method/frappe.client.insert" | "/api/method/frappe.client.save" => {
+            client_insert_stock_write(&payload)
+        }
+        "/api/method/frappe.client.insert_many" => client_insert_many_stock_write(&payload),
+        "/api/method/frappe.client.submit" => client_submit_stock_write(&payload),
+        "/api/method/run_doc_method"
+        | "/api/method/frappe.handler.run_doc_method"
+        | "/api/method/frappe.model.workflow.apply_workflow" => {
+            run_doc_or_workflow_stock_write(&payload)
+        }
+        _ => false,
+    };
+    matched.then_some(OracleAdmissionClass::PythonStockWrite)
+}
+
+#[cfg(test)]
+pub fn fallback_admission_class(path: &str, body: &[u8]) -> Option<OracleAdmissionClass> {
+    let uri = path.parse::<Uri>().ok()?;
+    fallback_admission_class_for_request(&Method::POST, &uri, &HeaderMap::new(), body)
 }
 
 #[cfg(test)]
@@ -623,6 +788,81 @@ mod tests {
         .expect("form encoding");
         assert_eq!(
             fallback_admission_class("/api/method/frappe.desk.form.save.cancel", desk_cancel.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+    }
+
+    #[test]
+    fn classifies_rest_query_and_additional_stock_write_routes() {
+        let rest_uri: Uri = "/api/resource/Sales%20Invoice/SINV-1".parse().unwrap();
+        assert_eq!(
+            fallback_admission_class_for_request(&Method::PUT, &rest_uri, &HeaderMap::new(), b"{}"),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+        assert_eq!(
+            fallback_admission_class_for_request(&Method::GET, &rest_uri, &HeaderMap::new(), b""),
+            None
+        );
+
+        let v2_uri: Uri = "/api/v2/document/Stock%20Entry".parse().unwrap();
+        assert_eq!(
+            fallback_admission_class_for_request(&Method::POST, &v2_uri, &HeaderMap::new(), b"{}"),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let query_cancel: Uri = "/api/method/frappe.client.cancel?doctype=Sales%20Invoice&name=SINV-1"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            fallback_admission_class_for_request(&Method::POST, &query_cancel, &HeaderMap::new(), b""),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let run_doc_body = serde_json::json!({
+            "docs": "{\"doctype\":\"Sales Invoice\",\"name\":\"SINV-1\"}",
+            "method": "submit"
+        })
+        .to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/run_doc_method", run_doc_body.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let bulk_body = serde_json::json!({
+            "doctype": "Stock Entry",
+            "docnames": ["STE-1"],
+            "task": "submit"
+        })
+        .to_string();
+        assert_eq!(
+            fallback_admission_class(
+                "/api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs",
+                bulk_body.as_bytes()
+            ),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let workflow_body = serde_json::json!({
+            "doc": {"doctype": "Delivery Note", "name": "DN-1"},
+            "action": "Approve"
+        })
+        .to_string();
+        assert_eq!(
+            fallback_admission_class(
+                "/api/method/frappe.model.workflow.apply_workflow",
+                workflow_body.as_bytes()
+            ),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let mut mp_headers = HeaderMap::new();
+        mp_headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("multipart/form-data; boundary=---abc"),
+        );
+        let cancel_uri: Uri = "/api/method/frappe.client.cancel".parse().unwrap();
+        assert_eq!(
+            fallback_admission_class_for_request(&Method::POST, &cancel_uri, &mp_headers, b"---abc--"),
             Some(OracleAdmissionClass::PythonStockWrite)
         );
     }

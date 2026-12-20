@@ -276,9 +276,9 @@ pub async fn handle_get_counter_context(
 
     let is_transfer = mode == "transfer";
     let required_doctypes: &[&str] = if is_transfer {
-        &["Item"]
+        &["Item", "Warehouse"]
     } else {
-        &["Item", "Customer"]
+        &["Item", "Customer", "Warehouse", "Mode of Payment"]
     };
     let checks = check_doctypes_read(pool, auth, required_doctypes).await?;
 
@@ -292,7 +292,21 @@ pub async fn handle_get_counter_context(
         }
     }
 
-    if auth.has_user_permissions_for("Warehouse") || auth.has_user_permissions_for("Company") {
+    match checks.get("Warehouse") {
+        Some(DocTypeReadCheck::Allowed) => {}
+        Some(DocTypeReadCheck::Fallback(r)) => return Ok(EngineOutcome::fallback(r.clone())),
+        _ => {
+            return Ok(EngineOutcome::fallback(
+                FallbackReason::RestrictedUserPermissions,
+            ));
+        }
+    }
+
+    if !auth.is_administrator()
+        && (auth.is_restricted
+            || auth.has_user_permissions_for("Warehouse")
+            || auth.has_user_permissions_for("Company"))
+    {
         return Ok(EngineOutcome::fallback(
             FallbackReason::RestrictedUserPermissions,
         ));
@@ -308,11 +322,16 @@ pub async fn handle_get_counter_context(
                 ));
             }
         }
-        if auth.has_user_permissions_for("Customer")
-            || auth.has_user_permissions_for("Customer Group")
-            || auth.has_user_permissions_for("Territory")
-            || auth.has_user_permissions_for("Mode of Payment")
-        {
+        match checks.get("Mode of Payment") {
+            Some(DocTypeReadCheck::Allowed) => {}
+            Some(DocTypeReadCheck::Fallback(r)) => return Ok(EngineOutcome::fallback(r.clone())),
+            _ => {
+                return Ok(EngineOutcome::fallback(
+                    FallbackReason::RestrictedUserPermissions,
+                ));
+            }
+        }
+        if !auth.is_administrator() && !auth.user_permissions.is_empty() {
             return Ok(EngineOutcome::fallback(
                 FallbackReason::RestrictedUserPermissions,
             ));
@@ -601,7 +620,9 @@ pub async fn handle_get_sale_status(
                         ));
                     }
                 }
-                if auth.has_user_permissions_for("Sales Invoice") {
+                if !auth.is_administrator()
+                    && (auth.is_restricted || !auth.user_permissions.is_empty())
+                {
                     return Ok(EngineOutcome::fallback(
                         FallbackReason::RestrictedUserPermissions,
                     ));
@@ -704,7 +725,7 @@ async fn build_posting_status_response(
                 ));
             }
         }
-        if auth.has_user_permissions_for("Sales Invoice") {
+        if !auth.is_administrator() && (auth.is_restricted || !auth.user_permissions.is_empty()) {
             return Ok(EngineOutcome::fallback(
                 FallbackReason::RestrictedUserPermissions,
             ));
@@ -942,14 +963,37 @@ pub async fn handle_purchase_recovery(
             )));
         }
     }
-    if auth.has_user_permissions_for(doctype)
-        || auth.has_user_permissions_for("Supplier")
-        || auth.has_user_permissions_for("Company")
-        || auth.has_user_permissions_for("Warehouse")
-    {
+    if !auth.is_administrator() && (auth.is_restricted || !auth.user_permissions.is_empty()) {
         return Ok(EngineOutcome::fallback(
             FallbackReason::RestrictedUserPermissions,
         ));
+    }
+
+    if !auth.is_administrator() {
+        let child_doctype = if doctype == "Purchase Receipt" {
+            "Purchase Receipt Item"
+        } else {
+            "Purchase Invoice Item"
+        };
+        let high_permlevel: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM `tabDocField` WHERE `parent` IN (?, ?) AND `permlevel` > 0) \
+             + (SELECT COUNT(*) FROM `tabCustom Field` WHERE `dt` IN (?, ?) AND `permlevel` > 0) \
+             + (SELECT COUNT(*) FROM `tabProperty Setter` WHERE `doc_type` IN (?, ?) \
+                AND `doctype_or_field` = 'DocField' AND `property` = 'permlevel' AND `value` != '0')",
+        )
+        .bind(doctype)
+        .bind(child_doctype)
+        .bind(doctype)
+        .bind(child_doctype)
+        .bind(doctype)
+        .bind(child_doctype)
+        .fetch_one(pool)
+        .await?;
+        if high_permlevel > 0 {
+            return Ok(EngineOutcome::fallback(
+                FallbackReason::RestrictedUserPermissions,
+            ));
+        }
     }
 
     if let Some(doc_name) = query.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {

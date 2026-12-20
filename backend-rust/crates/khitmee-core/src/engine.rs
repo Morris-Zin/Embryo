@@ -1899,7 +1899,7 @@ impl DirectLedgerEngine {
             ));
         }
         if !auth.is_administrator() {
-            if auth.is_restricted || auth.has_user_permissions_for("Sales Invoice") {
+            if auth.is_restricted || !auth.user_permissions.is_empty() {
                 return Ok(EngineOutcome::Fallback(
                     FallbackReason::RestrictedUserPermissions,
                 ));

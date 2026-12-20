@@ -162,21 +162,32 @@ pub async fn authorize_profit_request_for_report(
          SELECT 4 AS `_rs`, `parent`, `role`, `read`, `report`, `export`, `if_owner` \
            FROM `{}` WHERE `parent` IN ({dt_in}) AND `permlevel` = 0; \
          SELECT 5 AS `_rs`, 1 AS `found` FROM `{}` \
-           WHERE `share_doctype` = 'Sales Invoice' AND (`user` = {user_q} OR `everyone` = 1) LIMIT 1",
+           WHERE `share_doctype` = 'Sales Invoice' AND (`user` = {user_q} OR `everyone` = 1) LIMIT 1; \
+         SELECT 6 AS `_rs`, cr.`name` AS `custom_role`, hr.`role` AS `role` \
+           FROM `tabCustom Role` AS cr \
+           LEFT JOIN `{}` AS hr ON hr.`parent` = cr.`name` AND hr.`parenttype` = 'Custom Role' \
+           WHERE cr.`report` = {report_q}; \
+         SELECT 7 AS `_rs`, 1 AS `found` FROM `tabServer Script` \
+           WHERE `disabled` = 0 AND `script_type` = 'Permission Query' \
+             AND `reference_doctype` = 'Sales Invoice' LIMIT 1",
         schema_catalog::TAB_HAS_ROLE,
         schema_catalog::TAB_CUSTOM_DOCPERM,
         schema_catalog::TAB_CUSTOM_DOCPERM,
         schema_catalog::TAB_DOCPERM,
         schema_catalog::TAB_DOCSHARE,
+        schema_catalog::TAB_HAS_ROLE,
     );
 
     let rows = crate::sql_batch::raw_fetch_all_pool(pool, &batch_sql).await?;
 
     let mut allowed_report_roles: BTreeSet<String> = BTreeSet::new();
+    let mut custom_role_names: BTreeSet<String> = BTreeSet::new();
+    let mut custom_report_roles: BTreeSet<String> = BTreeSet::new();
     let mut custom_parents: HashSet<String> = HashSet::new();
     let mut custom_rows: HashMap<String, Vec<(String, bool, bool, bool, bool)>> = HashMap::new();
     let mut std_rows: HashMap<String, Vec<(String, bool, bool, bool, bool)>> = HashMap::new();
     let mut has_docshare = false;
+    let mut has_perm_query_script = false;
 
     for row in rows {
         match row_rs_tag(&row) {
@@ -212,9 +223,35 @@ pub async fn authorize_profit_request_for_report(
             5 => {
                 has_docshare = true;
             }
+            6 => {
+                if let Ok(Some(cr_name)) = row.try_get::<Option<String>, _>("custom_role")
+                    && !cr_name.is_empty()
+                {
+                    custom_role_names.insert(cr_name);
+                }
+                if let Ok(Some(role)) = row.try_get::<Option<String>, _>("role")
+                    && !role.is_empty()
+                {
+                    custom_report_roles.insert(role);
+                }
+            }
+            7 => {
+                has_perm_query_script = true;
+            }
             _ => {}
         }
     }
+
+    if has_perm_query_script || custom_role_names.len() > 1 {
+        return Ok(ProfitAuthOutcome::Fallback(
+            FallbackReason::RestrictedUserPermissions,
+        ));
+    }
+    let effective_report_roles = if !custom_report_roles.is_empty() {
+        &custom_report_roles
+    } else {
+        &allowed_report_roles
+    };
 
     let grants_for = |doctype: &str| -> DocTypeGrants {
         if auth.roles.is_empty() {
@@ -267,9 +304,8 @@ pub async fn authorize_profit_request_for_report(
         ));
     }
 
-    // 2. Check `Fast Gross Profit` report role membership (`tabHas Role`, `eligibility.py:167`).
-    if !allowed_report_roles.is_empty()
-        && !allowed_report_roles.iter().any(|r| auth.roles.contains(r))
+    if !effective_report_roles.is_empty()
+        && !effective_report_roles.iter().any(|r| auth.roles.contains(r))
     {
         return Err(EngineError::Permission(
             format!("Not permitted to run {report_name}"),
@@ -327,8 +363,7 @@ pub async fn authorize_profit_request_for_report(
         return Ok(ProfitAuthOutcome::Unrestricted);
     }
 
-    // Check if the ONLY user permission is an exact single-company rule matching `company`.
-    if !require_export && is_strictly_single_company_permission(auth, company) {
+    if !require_export && link_filters.is_empty() && is_strictly_single_company_permission(auth, company) {
         return Ok(ProfitAuthOutcome::CompanyOnlySafe);
     }
 
