@@ -22,6 +22,7 @@ impl EncryptedStore {
             std::fs::create_dir_all(parent)?;
         }
         let connection = Connection::open(path)?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
         connection.execute_batch(&format!("PRAGMA key = \"x'{hex_key}'\";"))?;
         connection.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -79,7 +80,7 @@ impl EncryptedStore {
             transaction.execute("DELETE FROM catalog_rows WHERE scope = ?1", params![scope])?;
         }
         for item in items {
-            if item.item_code.is_empty() || item.item_code.len() > 140 {
+            if item.item_code.is_empty() || item.item_code.chars().count() > 140 {
                 continue;
             }
             if item.deleted {
@@ -193,6 +194,26 @@ mod tests {
         let rows = store.rows("scope").unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].item_code, "B");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+    }
+
+    #[test]
+    fn accepts_myanmar_utf8_item_codes_up_to_140_characters() {
+        let path = temp_path("myanmar-code.db");
+        let _ = std::fs::remove_file(&path);
+        let key = hex_key(&[9u8; 32]);
+        let store = EncryptedStore::open(&path, &key).unwrap();
+        let myanmar_code = "ဆန်".repeat(30);
+        assert!(myanmar_code.len() > 140);
+        assert!(myanmar_code.chars().count() <= 140);
+        store
+            .apply_sync("scope", true, "token-mm", &[item(&myanmar_code, false)])
+            .unwrap();
+        let rows = store.rows("scope").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].item_code, myanmar_code);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("db-shm"));
         let _ = std::fs::remove_file(path.with_extension("db-wal"));

@@ -1,15 +1,191 @@
 use crate::config::Config;
 use crate::format_a4::render_a4_html;
 use crate::format_thermal::{render_escpos, render_text_preview};
-use crate::models::{ErrorResponse, HealthResponse, PrinterType, PrintersResponse, PrintResponse, ReceiptPayload};
+use crate::models::{
+    ErrorResponse, HealthResponse, PrintResponse, PrinterType, PrintersResponse, ReceiptPayload,
+};
 use crate::win_printer::PrinterBackend;
 use serde::Serialize;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::io::{Cursor, Read};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
+const WORKER_THREADS: usize = 4;
+const DEDUP_TTL: Duration = Duration::from_secs(120);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct DedupKey {
+    voucher_no: String,
+    printer_type: u8,
+    fingerprint: u64,
+}
+
+type InFlightSlot = Arc<(Mutex<Option<Result<Vec<String>, String>>>, Condvar)>;
+
+enum DedupEntry {
+    InFlight(InFlightSlot),
+    Completed {
+        finished_at: Instant,
+        artifacts: Vec<String>,
+    },
+}
+
+struct PrintCoordinator {
+    dedup: Mutex<HashMap<DedupKey, DedupEntry>>,
+    voucher_lock: Mutex<()>,
+    a4_lock: Mutex<()>,
+}
+
+impl PrintCoordinator {
+    fn new() -> Self {
+        Self {
+            dedup: Mutex::new(HashMap::new()),
+            voucher_lock: Mutex::new(()),
+            a4_lock: Mutex::new(()),
+        }
+    }
+
+    fn execute(
+        &self,
+        payload: &ReceiptPayload,
+        config: &Config,
+        backend: &dyn PrinterBackend,
+    ) -> Result<(Vec<String>, bool), String> {
+        let key = dedup_key(payload);
+        let inflight_slot = if !payload.reprint {
+            let mut map = self.dedup.lock().unwrap_or_else(|e| e.into_inner());
+            let now = Instant::now();
+            map.retain(|_, entry| match entry {
+                DedupEntry::InFlight(_) => true,
+                DedupEntry::Completed { finished_at, .. } => {
+                    now.saturating_duration_since(*finished_at) < DEDUP_TTL
+                }
+            });
+            match map.get(&key) {
+                Some(DedupEntry::Completed { artifacts, .. }) => {
+                    return Ok((artifacts.clone(), true));
+                }
+                Some(DedupEntry::InFlight(slot)) => {
+                    let slot = Arc::clone(slot);
+                    drop(map);
+                    let (lock, cvar) = &*slot;
+                    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while guard.is_none() {
+                        guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                    }
+                    return match guard.as_ref().cloned() {
+                        Some(Ok(artifacts)) => Ok((artifacts, true)),
+                        Some(Err(err)) => Err(err),
+                        None => Err("in-flight print state cleared unexpectedly".to_string()),
+                    };
+                }
+                None => {
+                    let slot: InFlightSlot = Arc::new((Mutex::new(None), Condvar::new()));
+                    map.insert(key.clone(), DedupEntry::InFlight(Arc::clone(&slot)));
+                    Some(slot)
+                }
+            }
+        } else {
+            None
+        };
+
+        let result = self.run_backend_print(payload, config, backend);
+
+        if let Some(slot) = inflight_slot {
+            {
+                let mut map = self.dedup.lock().unwrap_or_else(|e| e.into_inner());
+                match &result {
+                    Ok(artifacts) => {
+                        map.insert(
+                            key,
+                            DedupEntry::Completed {
+                                finished_at: Instant::now(),
+                                artifacts: artifacts.clone(),
+                            },
+                        );
+                    }
+                    Err(_) => {
+                        map.remove(&key);
+                    }
+                }
+            }
+            let (lock, cvar) = &*slot;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(result.clone());
+            cvar.notify_all();
+        } else if let Ok(artifacts) = &result {
+            let mut map = self.dedup.lock().unwrap_or_else(|e| e.into_inner());
+            map.insert(
+                key,
+                DedupEntry::Completed {
+                    finished_at: Instant::now(),
+                    artifacts: artifacts.clone(),
+                },
+            );
+        }
+
+        result.map(|artifacts| (artifacts, false))
+    }
+
+    fn run_backend_print(
+        &self,
+        payload: &ReceiptPayload,
+        config: &Config,
+        backend: &dyn PrinterBackend,
+    ) -> Result<Vec<String>, String> {
+        let raw = match payload.printer_type {
+            PrinterType::Voucher => {
+                let _guard = self.voucher_lock.lock().unwrap_or_else(|e| e.into_inner());
+                let escpos = render_escpos(payload, config.paper_width_chars);
+                let preview = render_text_preview(payload, config.paper_width_chars);
+                backend.print_voucher(
+                    &config.voucher_printer_name,
+                    &payload.voucher_no,
+                    &escpos,
+                    &preview,
+                )
+            }
+            PrinterType::A4 => {
+                let _guard = self.a4_lock.lock().unwrap_or_else(|e| e.into_inner());
+                let html = render_a4_html(payload);
+                backend.print_a4(&config.a4_printer_name, &payload.voucher_no, &html)
+            }
+        };
+        raw.map(|artifacts| {
+            artifacts
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect()
+        })
+        .map_err(|err| err.to_string())
+    }
+}
+
+fn dedup_key(payload: &ReceiptPayload) -> DedupKey {
+    let mut normalized = payload.clone();
+    normalized.reprint = false;
+    let mut hasher = DefaultHasher::new();
+    if let Ok(bytes) = serde_json::to_vec(&normalized) {
+        bytes.hash(&mut hasher);
+    } else {
+        payload.voucher_no.hash(&mut hasher);
+    }
+    DedupKey {
+        voucher_no: payload.voucher_no.clone(),
+        printer_type: match payload.printer_type {
+            PrinterType::Voucher => 0,
+            PrinterType::A4 => 1,
+        },
+        fingerprint: hasher.finish(),
+    }
+}
 
 pub fn bind_and_serve(
     config: Config,
@@ -23,12 +199,43 @@ pub fn bind_and_serve(
 }
 
 pub fn serve(server: Server, config: Config, backend: Arc<dyn PrinterBackend>) {
+    let server = Arc::new(server);
+    let config = Arc::new(config);
+    let coordinator = Arc::new(PrintCoordinator::new());
+
+    let mut workers = Vec::with_capacity(WORKER_THREADS.saturating_sub(1));
+    for _ in 1..WORKER_THREADS {
+        let server = Arc::clone(&server);
+        let config = Arc::clone(&config);
+        let backend = Arc::clone(&backend);
+        let coordinator = Arc::clone(&coordinator);
+        workers.push(thread::spawn(move || {
+            for request in server.incoming_requests() {
+                handle_request_with_coordinator(request, &config, backend.as_ref(), &coordinator);
+            }
+        }));
+    }
+
     for request in server.incoming_requests() {
-        handle_request(request, &config, backend.as_ref());
+        handle_request_with_coordinator(request, &config, backend.as_ref(), &coordinator);
+    }
+
+    for handle in workers {
+        let _ = handle.join();
     }
 }
 
-pub fn handle_request(mut request: Request, config: &Config, backend: &dyn PrinterBackend) {
+pub fn handle_request(request: Request, config: &Config, backend: &dyn PrinterBackend) {
+    let coordinator = PrintCoordinator::new();
+    handle_request_with_coordinator(request, config, backend, &coordinator);
+}
+
+fn handle_request_with_coordinator(
+    mut request: Request,
+    config: &Config,
+    backend: &dyn PrinterBackend,
+    coordinator: &PrintCoordinator,
+) {
     let method = request.method().clone();
     let path = request
         .url()
@@ -46,6 +253,7 @@ pub fn handle_request(mut request: Request, config: &Config, backend: &dyn Print
             &path,
             config,
             backend,
+            coordinator,
             origin.as_deref(),
         ),
     };
@@ -59,6 +267,7 @@ fn route_request(
     path: &str,
     config: &Config,
     backend: &dyn PrinterBackend,
+    coordinator: &PrintCoordinator,
     origin: Option<&str>,
 ) -> Response<Cursor<Vec<u8>>> {
     if method == Method::Get && path == "/health" {
@@ -80,7 +289,7 @@ fn route_request(
     }
 
     if method == Method::Post && path == "/print" {
-        return handle_print(request, config, backend, origin);
+        return handle_print(request, config, backend, coordinator, origin);
     }
 
     if matches!(path, "/health" | "/printers" | "/print") {
@@ -94,10 +303,13 @@ fn handle_print(
     request: &mut Request,
     config: &Config,
     backend: &dyn PrinterBackend,
+    coordinator: &PrintCoordinator,
     origin: Option<&str>,
 ) -> Response<Cursor<Vec<u8>>> {
     let supplied_token = header_value(request.headers(), "X-Khitmee-Print-Token").unwrap_or("");
-    if config.token.is_empty() || !constant_time_eq(supplied_token.as_bytes(), config.token.as_bytes()) {
+    if config.token.is_empty()
+        || !constant_time_eq(supplied_token.as_bytes(), config.token.as_bytes())
+    {
         return error_response(401, "missing or invalid print token", origin);
     }
 
@@ -118,35 +330,16 @@ fn handle_print(
         return error_response(400, &err, origin);
     }
 
-    let result = match payload.printer_type {
-        PrinterType::Voucher => {
-            let escpos = render_escpos(&payload, config.paper_width_chars);
-            let preview = render_text_preview(&payload, config.paper_width_chars);
-            backend.print_voucher(
-                &config.voucher_printer_name,
-                &payload.voucher_no,
-                &escpos,
-                &preview,
-            )
-        }
-        PrinterType::A4 => {
-            let html = render_a4_html(&payload);
-            backend.print_a4(&config.a4_printer_name, &payload.voucher_no, &html)
-        }
-    };
-
-    match result {
-        Ok(artifacts) => json_response(
+    match coordinator.execute(&payload, config, backend) {
+        Ok((artifacts, deduplicated)) => json_response(
             200,
             &PrintResponse {
                 status: "ok",
                 voucher_no: payload.voucher_no,
                 printer_type: payload.printer_type,
                 dry_run: backend.is_dry_run(),
-                artifacts: artifacts
-                    .iter()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .collect(),
+                artifacts,
+                deduplicated,
             },
             origin,
         ),
@@ -176,7 +369,8 @@ fn json_response<T: Serialize>(
     body: &T,
     origin: Option<&str>,
 ) -> Response<Cursor<Vec<u8>>> {
-    let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{\"error\":\"serialization failed\"}".to_vec());
+    let bytes = serde_json::to_vec(body)
+        .unwrap_or_else(|_| b"{\"error\":\"serialization failed\"}".to_vec());
     response(status, bytes, origin, false, "application/json")
 }
 
@@ -212,7 +406,10 @@ fn response(
     }
     if preflight {
         response = response
-            .with_header(make_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"))
+            .with_header(make_header(
+                "Access-Control-Allow-Methods",
+                "GET, POST, OPTIONS",
+            ))
             .with_header(make_header(
                 "Access-Control-Allow-Headers",
                 "Content-Type, X-Khitmee-Print-Token",
@@ -250,7 +447,11 @@ mod tests {
     #[test]
     fn parses_allowed_origin_exactly() {
         let config = Config::default();
-        assert!(config.allowed_origins.contains(&"http://127.0.0.1:18085".to_string()));
-        assert!(!config.allowed_origins.contains(&"http://127.0.0.1:18085/".to_string()));
+        assert!(config
+            .allowed_origins
+            .contains(&"http://127.0.0.1:18085".to_string()));
+        assert!(!config
+            .allowed_origins
+            .contains(&"http://127.0.0.1:18085/".to_string()));
     }
 }

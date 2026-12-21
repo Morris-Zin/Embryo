@@ -1,7 +1,6 @@
 use std::error::Error;
 use std::fs;
-#[cfg(unix)]
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 const KEY_BYTES: usize = 32;
@@ -33,7 +32,6 @@ fn unprotect_key(blob: &[u8]) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
 
 #[cfg(not(target_os = "windows"))]
 fn protect_key(key: &[u8]) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
-    // Linux is only the development target. Windows shop computers use DPAPI above.
     Ok(key.to_vec())
 }
 
@@ -42,13 +40,18 @@ fn unprotect_key(blob: &[u8]) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
     Ok(blob.to_vec())
 }
 
+fn read_existing_key(path: &Path) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
+    let blob = fs::read(path)?;
+    let key = unprotect_key(&blob)?;
+    if key.len() == KEY_BYTES {
+        return Ok(key);
+    }
+    Err(format!("invalid catalog key length in {}", path.display()).into())
+}
+
 pub fn load_or_create_key(path: &Path) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
-    if let Ok(blob) = fs::read(path) {
-        let key = unprotect_key(&blob)?;
-        if key.len() == KEY_BYTES {
-            return Ok(key);
-        }
-        return Err(format!("invalid catalog key length in {}", path.display()).into());
+    if path.exists() {
+        return read_existing_key(path);
     }
 
     if let Some(parent) = path.parent() {
@@ -56,19 +59,23 @@ pub fn load_or_create_key(path: &Path) -> Result<Vec<u8>, Box<dyn Error + Send +
     }
     let key = random_key()?;
     let blob = protect_key(&key)?;
+
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?;
-        file.write_all(&blob)?;
+        options.mode(0o600);
     }
-    #[cfg(not(unix))]
-    fs::write(path, blob)?;
-    Ok(key)
+    match options.open(path) {
+        Ok(mut file) => {
+            file.write_all(&blob)?;
+            file.sync_all()?;
+            Ok(key)
+        }
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => read_existing_key(path),
+        Err(err) => Err(err.into()),
+    }
 }
 
 pub fn hex_key(key: &[u8]) -> String {

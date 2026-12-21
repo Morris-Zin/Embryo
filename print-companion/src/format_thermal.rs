@@ -47,11 +47,19 @@ impl StyledLine {
 pub fn render_escpos(payload: &ReceiptPayload, paper_width_chars: usize) -> Vec<u8> {
     let width = normalized_width(paper_width_chars);
     let lines = build_lines(payload, width);
+    let dot_width = raster_dot_width(width);
     let mut out = Vec::new();
     out.extend_from_slice(&[ESC, b'@']);
     out.extend_from_slice(&[ESC, b't', 0]);
 
     for line in lines {
+        if needs_raster(&line.text) {
+            if let Some(raster) = render_line_raster_gs_v0(&line, dot_width) {
+                out.extend_from_slice(&[ESC, b'a', 0, ESC, b'E', 0]);
+                out.extend_from_slice(&raster);
+                continue;
+            }
+        }
         out.extend_from_slice(&[ESC, b'a', if line.align == Align::Center { 1 } else { 0 }]);
         out.extend_from_slice(&[ESC, b'E', if line.bold { 1 } else { 0 }]);
         out.extend_from_slice(ascii_fallback(&line.text).as_bytes());
@@ -59,7 +67,7 @@ pub fn render_escpos(payload: &ReceiptPayload, paper_width_chars: usize) -> Vec<
     }
 
     out.extend_from_slice(&[ESC, b'E', 0, ESC, b'a', 0]);
-    out.extend_from_slice(&[b'\n', b'\n', b'\n']);
+    out.extend_from_slice(&[b'\n'; 5]);
     out.extend_from_slice(&[GS, b'V', 1]);
     out
 }
@@ -70,7 +78,7 @@ pub fn render_text_preview(payload: &ReceiptPayload, paper_width_chars: usize) -
     let mut out = String::new();
 
     for line in lines {
-        let text = ascii_fallback(&line.text);
+        let text = sanitize_preview_text(&line.text);
         let text = if line.align == Align::Center {
             center_text(&text, width)
         } else {
@@ -82,6 +90,233 @@ pub fn render_text_preview(payload: &ReceiptPayload, paper_width_chars: usize) -
 
     out.push_str("\n\n[partial cut]\n");
     out
+}
+
+fn raster_dot_width(paper_width_chars: usize) -> usize {
+    if paper_width_chars < WIDE_LAYOUT_MIN_WIDTH {
+        384
+    } else {
+        576
+    }
+}
+
+fn sanitize_preview_text(text: &str) -> String {
+    text.chars().filter(|ch| !ch.is_control()).collect()
+}
+
+fn needs_raster(text: &str) -> bool {
+    text.chars().any(|ch| ascii_fallback_char(ch).is_none())
+}
+
+#[cfg(target_os = "windows")]
+fn render_line_raster_gs_v0(line: &StyledLine, dot_width: usize) -> Option<Vec<u8>> {
+    use std::ffi::c_void;
+    use std::ptr;
+    use windows_sys::Win32::Foundation::SIZE;
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, ExtTextOutW,
+        GetTextExtentPoint32W, SelectObject, SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FF_DONTCARE,
+        FW_BOLD, FW_NORMAL, OUT_TT_PRECIS, TRANSPARENT,
+    };
+
+    const ANTIALIASED_QUALITY: u32 = 4;
+
+    let clean = sanitize_preview_text(&line.text);
+    if clean.trim().is_empty() {
+        return None;
+    }
+
+    let dot_width = (dot_width + 7) & !7;
+    let width_bytes = dot_width / 8;
+    let height: usize = 32;
+
+    let dc = unsafe { CreateCompatibleDC(ptr::null_mut()) };
+    if dc.is_null() {
+        return None;
+    }
+
+    struct DcGuard(*mut c_void);
+    impl Drop for DcGuard {
+        fn drop(&mut self) {
+            unsafe {
+                DeleteDC(self.0);
+            }
+        }
+    }
+    struct ObjGuard(*mut c_void);
+    impl Drop for ObjGuard {
+        fn drop(&mut self) {
+            unsafe {
+                DeleteObject(self.0);
+            }
+        }
+    }
+    let _dc_guard = DcGuard(dc);
+
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: dot_width as i32,
+            biHeight: -(height as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: [unsafe { std::mem::zeroed() }],
+    };
+
+    let mut bits: *mut c_void = ptr::null_mut();
+    let bitmap = unsafe {
+        CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0)
+    };
+    if bitmap.is_null() || bits.is_null() {
+        return None;
+    }
+    let _bmp_guard = ObjGuard(bitmap);
+    let old_bmp = unsafe { SelectObject(dc, bitmap) };
+
+    let mut face = [0u16; 32];
+    for (dst, src) in face.iter_mut().zip("Myanmar Text".encode_utf16()) {
+        *dst = src;
+    }
+    let weight = if line.bold { FW_BOLD } else { FW_NORMAL } as i32;
+    let font = unsafe {
+        CreateFontW(
+            -22,
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            OUT_TT_PRECIS as u32,
+            CLIP_DEFAULT_PRECIS as u32,
+            ANTIALIASED_QUALITY,
+            (DEFAULT_PITCH | FF_DONTCARE) as u32,
+            face.as_ptr(),
+        )
+    };
+    if font.is_null() {
+        unsafe {
+            SelectObject(dc, old_bmp);
+        }
+        return None;
+    }
+    let _font_guard = ObjGuard(font);
+    let old_font = unsafe { SelectObject(dc, font) };
+
+    let pixel_count = dot_width * height;
+    let pixels = unsafe { std::slice::from_raw_parts_mut(bits as *mut u32, pixel_count) };
+    pixels.fill(0x00FF_FFFF);
+
+    let wide: Vec<u16> = clean.encode_utf16().collect();
+    let mut extent = SIZE { cx: 0, cy: 0 };
+    unsafe {
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, 0x0000_0000);
+        GetTextExtentPoint32W(dc, wide.as_ptr(), wide.len() as i32, &mut extent);
+    }
+
+    let x = if line.align == Align::Center && extent.cx > 0 && (extent.cx as usize) < dot_width {
+        ((dot_width - extent.cx as usize) / 2) as i32
+    } else {
+        0
+    };
+    let y = if extent.cy > 0 && (extent.cy as usize) < height {
+        ((height - extent.cy as usize) / 2) as i32
+    } else {
+        0
+    };
+
+    let drawn = unsafe {
+        ExtTextOutW(
+            dc,
+            x,
+            y,
+            0,
+            ptr::null(),
+            wide.as_ptr(),
+            wide.len() as u32,
+            ptr::null(),
+        )
+    };
+
+    unsafe {
+        SelectObject(dc, old_font);
+        SelectObject(dc, old_bmp);
+    }
+
+    if drawn == 0 {
+        return None;
+    }
+
+    let mut top_row = 0usize;
+    let mut bottom_row = height;
+    let row_has_ink = |row: usize| -> bool {
+        let start = row * dot_width;
+        pixels[start..start + dot_width].iter().any(|&px| {
+            let b = px & 0xFF;
+            let g = (px >> 8) & 0xFF;
+            let r = (px >> 16) & 0xFF;
+            (r + g + b) < 576
+        })
+    };
+    while top_row < height && !row_has_ink(top_row) {
+        top_row += 1;
+    }
+    if top_row == height {
+        return None;
+    }
+    while bottom_row > top_row + 1 && !row_has_ink(bottom_row - 1) {
+        bottom_row -= 1;
+    }
+    let top_row = top_row.saturating_sub(2);
+    let bottom_row = (bottom_row + 2).min(height);
+    let raster_height = bottom_row - top_row;
+
+    let mut out = Vec::with_capacity(8 + width_bytes * raster_height);
+    out.extend_from_slice(&[
+        GS,
+        b'v',
+        b'0',
+        0,
+        (width_bytes & 0xFF) as u8,
+        ((width_bytes >> 8) & 0xFF) as u8,
+        (raster_height & 0xFF) as u8,
+        ((raster_height >> 8) & 0xFF) as u8,
+    ]);
+
+    for row in top_row..bottom_row {
+        let row_start = row * dot_width;
+        for byte_col in 0..width_bytes {
+            let mut byte = 0u8;
+            for bit in 0..8 {
+                let px = pixels[row_start + byte_col * 8 + bit];
+                let b = px & 0xFF;
+                let g = (px >> 8) & 0xFF;
+                let r = (px >> 16) & 0xFF;
+                if (r + g + b) < 576 {
+                    byte |= 1u8 << (7 - bit);
+                }
+            }
+            out.push(byte);
+        }
+    }
+
+    Some(out)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn render_line_raster_gs_v0(_line: &StyledLine, _dot_width: usize) -> Option<Vec<u8>> {
+    None
 }
 
 pub(crate) fn format_money(value: f64) -> String {
@@ -159,11 +394,7 @@ fn build_lines(payload: &ReceiptPayload, width: usize) -> Vec<StyledLine> {
         payload.date.trim(),
         width,
     )));
-    lines.push(StyledLine::left(two_columns(
-        "Customer",
-        payload.party.trim(),
-        width,
-    )));
+    push_labeled_wrapped(&mut lines, "Customer", payload.party.trim(), width);
     lines.push(StyledLine::left(separator(width)));
 
     let wide_layout = (width >= WIDE_LAYOUT_MIN_WIDTH)
@@ -186,6 +417,22 @@ fn build_lines(payload: &ReceiptPayload, width: usize) -> Vec<StyledLine> {
     }
 
     lines.push(StyledLine::left(separator(width)));
+    let mut has_summary = false;
+    if let Some(subtotal) = payload.subtotal {
+        let differs_from_total = payload
+            .total
+            .is_some_and(|total| (total - subtotal).abs() > 1e-9);
+        if payload.rounding_adjustment.is_some() || differs_from_total {
+            push_two_columns_preserving_right(&mut lines, "Subtotal", &format_money(subtotal), width);
+            has_summary = true;
+        }
+    }
+    if let Some(adj) = payload.rounding_adjustment {
+        if adj.abs() > 1e-9 {
+            push_two_columns_preserving_right(&mut lines, "Rounding", &format_money(adj), width);
+            has_summary = true;
+        }
+    }
     if let Some(total) = payload.total {
         let total_text = format_money(total);
         let total_start = lines.len();
@@ -193,6 +440,23 @@ fn build_lines(payload: &ReceiptPayload, width: usize) -> Vec<StyledLine> {
         for line in &mut lines[total_start..] {
             line.bold = true;
         }
+        has_summary = true;
+    }
+    if let Some(mode) = payload.payment_mode.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        push_two_columns_preserving_right(&mut lines, "Payment", mode, width);
+        has_summary = true;
+    }
+    if let Some(paid) = payload.paid_amount {
+        push_two_columns_preserving_right(&mut lines, "Paid", &format_money(paid), width);
+        has_summary = true;
+    }
+    if let Some(change) = payload.change_amount {
+        if change.abs() > 1e-9 {
+            push_two_columns_preserving_right(&mut lines, "Change", &format_money(change), width);
+            has_summary = true;
+        }
+    }
+    if has_summary {
         lines.push(StyledLine::left(separator(width)));
     }
 
@@ -305,6 +569,20 @@ fn wide_item_row(name: &str, qty: &str, rate: &str, amount: &str, columns: WideC
     row.push(' ');
     row.push_str(&pad_left(amount, columns.amount));
     row
+}
+
+fn push_labeled_wrapped(lines: &mut Vec<StyledLine>, label: &str, value: &str, width: usize) {
+    let label_len = display_len(label);
+    let value_len = display_len(value);
+    if label_len + 1 + value_len <= width {
+        lines.push(StyledLine::left(two_columns(label, value, width)));
+        return;
+    }
+    let wrapped = wrap_text(value, width.saturating_sub(2).max(1));
+    lines.push(StyledLine::left(format!("{label}:")));
+    for part in wrapped {
+        lines.push(StyledLine::left(format!("  {part}")));
+    }
 }
 
 fn two_columns(left: &str, right: &str, width: usize) -> String {
@@ -432,34 +710,38 @@ fn group_integer_text(digits: &str) -> String {
     out
 }
 
+fn ascii_fallback_char(ch: char) -> Option<char> {
+    match ch {
+        '‘' | '’' => Some('\''),
+        '“' | '”' => Some('"'),
+        '–' | '—' => Some('-'),
+        '…' => Some('.'),
+        '°' => Some('o'),
+        '€' => Some('E'),
+        '£' => Some('L'),
+        '¥' => Some('Y'),
+        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => Some('a'),
+        'Á' | 'À' | 'Â' | 'Ä' | 'Ã' | 'Å' => Some('A'),
+        'é' | 'è' | 'ê' | 'ë' => Some('e'),
+        'É' | 'È' | 'Ê' | 'Ë' => Some('E'),
+        'í' | 'ì' | 'î' | 'ï' => Some('i'),
+        'Í' | 'Ì' | 'Î' | 'Ï' => Some('I'),
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' => Some('o'),
+        'Ó' | 'Ò' | 'Ô' | 'Ö' | 'Õ' => Some('O'),
+        'ú' | 'ù' | 'û' | 'ü' => Some('u'),
+        'Ú' | 'Ù' | 'Û' | 'Ü' => Some('U'),
+        'ñ' => Some('n'),
+        'Ñ' => Some('N'),
+        'ç' => Some('c'),
+        'Ç' => Some('C'),
+        c if c.is_ascii() && !c.is_control() => Some(c),
+        _ => None,
+    }
+}
+
 pub(crate) fn ascii_fallback(text: &str) -> String {
     text.chars()
-        .map(|ch| match ch {
-            '‘' | '’' => '\'',
-            '“' | '”' => '"',
-            '–' | '—' => '-',
-            '…' => '.',
-            '°' => 'o',
-            '€' => 'E',
-            '£' => 'L',
-            '¥' => 'Y',
-            'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
-            'Á' | 'À' | 'Â' | 'Ä' | 'Ã' | 'Å' => 'A',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'É' | 'È' | 'Ê' | 'Ë' => 'E',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'Í' | 'Ì' | 'Î' | 'Ï' => 'I',
-            'ó' | 'ò' | 'ô' | 'ö' | 'õ' => 'o',
-            'Ó' | 'Ò' | 'Ô' | 'Ö' | 'Õ' => 'O',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'Ú' | 'Ù' | 'Û' | 'Ü' => 'U',
-            'ñ' => 'n',
-            'Ñ' => 'N',
-            'ç' => 'c',
-            'Ç' => 'C',
-            c if c.is_ascii() && !c.is_control() => c,
-            _ => '?',
-        })
+        .map(|ch| ascii_fallback_char(ch).unwrap_or('?'))
         .collect()
 }
 
@@ -484,6 +766,14 @@ mod tests {
             }],
             total: Some(58800.0),
             footer: "Thank you!".to_string(),
+            currency: None,
+            currency_precision: None,
+            subtotal: None,
+            rounding_adjustment: None,
+            payment_mode: None,
+            paid_amount: None,
+            change_amount: None,
+            reprint: false,
         }
     }
 
@@ -539,14 +829,52 @@ mod tests {
     }
 
     #[test]
-    fn escpos_output_is_safe_ascii_when_input_contains_unicode() {
+    fn escpos_handles_myanmar_unicode_without_corrupting_preview() {
         let mut payload = sample_payload();
         payload.shop_name = "ဆိုင် — Café".to_string();
+        let preview = render_text_preview(&payload, 48);
+        assert!(preview.contains("ဆိုင်"));
         let bytes = render_escpos(&payload, 48);
-        assert!(bytes.iter().all(|byte| *byte < 128));
-        let text = String::from_utf8_lossy(&bytes);
-        assert!(text.contains("Cafe"));
-        assert!(text.contains('?'));
+        assert_eq!(&bytes[..5], &[0x1b, b'@', 0x1b, b't', 0]);
+        assert_eq!(&bytes[bytes.len() - 3..], &[0x1d, b'V', 1]);
+        #[cfg(target_os = "windows")]
+        {
+            let gs_v0 = [0x1d, b'v', b'0', 0];
+            let pos = bytes
+                .windows(4)
+                .position(|window| window == gs_v0)
+                .expect("expected ESC/POS GS v 0 raster command for Myanmar text");
+            let x_bytes = u16::from_le_bytes([bytes[pos + 4], bytes[pos + 5]]) as usize;
+            let y_dots = u16::from_le_bytes([bytes[pos + 6], bytes[pos + 7]]) as usize;
+            assert_eq!(x_bytes, 576 / 8);
+            assert!(y_dots > 0);
+            let raster_data = &bytes[pos + 8..pos + 8 + x_bytes * y_dots];
+            assert!(raster_data.iter().any(|&b| b != 0));
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert!(bytes.iter().all(|byte| *byte < 128));
+        }
+    }
+
+    #[test]
+    fn thermal_renders_optional_rounding_and_payment_fields_and_wraps_party() {
+        let mut payload = sample_payload();
+        payload.party = "Myanmar Wholesale Trading Company Limited Yangon".to_string();
+        payload.subtotal = Some(58750.0);
+        payload.rounding_adjustment = Some(50.0);
+        payload.payment_mode = Some("Cash".to_string());
+        payload.paid_amount = Some(60000.0);
+        payload.change_amount = Some(1200.0);
+        let preview = render_text_preview(&payload, 32);
+        assert!(preview.contains("Myanmar Wholesale"));
+        assert!(preview.contains("Yangon"));
+        assert!(preview.contains("Subtotal"));
+        assert!(preview.contains("58,750"));
+        assert!(preview.contains("Rounding"));
+        assert!(preview.contains("Cash"));
+        assert!(preview.contains("60,000"));
+        assert!(preview.contains("1,200"));
     }
 
     #[test]

@@ -3155,6 +3155,7 @@ dependencies = [
  "chrono-tz",
  "csv",
  "fontique",
+ "getrandom 0.2.17",
  "hayro",
  "i-slint-backend-testing",
  "image",

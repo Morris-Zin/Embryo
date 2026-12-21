@@ -400,7 +400,7 @@ impl SaleTermSettings {
 }
 
 /// The exact submitted basket is kept for a possible replay with the same ID.
-#[derive(Clone)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SaleSubmission {
     pub client_voucher_id: String,
     payload: Value,

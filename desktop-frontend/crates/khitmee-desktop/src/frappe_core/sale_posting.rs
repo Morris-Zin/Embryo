@@ -1,13 +1,199 @@
 use crate::*;
 use khitmee_erp::counter_sale::{SaleRequestError, SaleSubmission};
+use khitmee_erp::SaleItem;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use slint::Timer;
+use std::collections::hash_map::DefaultHasher;
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
 
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct PendingSale {
     submission: SaleSubmission,
     request_id: Option<String>,
     replay_allowed: bool,
     print: (String, String),
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct PendingTransfer {
+    pub(crate) client_voucher_id: String,
+    pub(crate) warehouse: String,
+    pub(crate) target_warehouse: String,
+    pub(crate) transfer_mode: String,
+    pub(crate) outgoing_stock_entry: String,
+    pub(crate) items: Vec<SaleItem>,
+    pub(crate) print_format: String,
+    pub(crate) print: (String, String),
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct CounterRecoveryJournal {
+    version: u32,
+    pending_sale: Option<PendingSale>,
+    pending_transfer: Option<PendingTransfer>,
+    pending_counter_prints: Vec<crate::PendingCounterPrint>,
+}
+
+fn recovery_path(client: &ErpClient) -> Option<PathBuf> {
+    if client.username().is_empty() {
+        return None;
+    }
+    let root = if let Some(path) = std::env::var_os("KHITMEE_STATE_DIR") {
+        PathBuf::from(path)
+    } else {
+        let automation = std::env::var_os("SLINT_MCP_PORT").is_some()
+            || std::env::var_os("KHITMEE_ALLOW_MULTIPLE_INSTANCES").is_some();
+        if automation {
+            return None;
+        }
+        PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Khitmee")
+    };
+    let mut key = DefaultHasher::new();
+    (client.base_url(), client.username()).hash(&mut key);
+    Some(
+        root.join("counter-recovery-v1")
+            .join(format!("{:016x}.json", key.finish())),
+    )
+}
+
+pub(crate) fn save_counter_recovery(state: &PilotState) {
+    let Some(client) = state.erp_client.as_ref() else {
+        return;
+    };
+    let Some(path) = recovery_path(client) else {
+        return;
+    };
+    if state.pending_sale.is_none()
+        && state.pending_transfer.is_none()
+        && state.pending_counter_prints.is_empty()
+    {
+        let _ = fs::remove_file(path);
+        return;
+    }
+    let journal = CounterRecoveryJournal {
+        version: 1,
+        pending_sale: state.pending_sale.clone(),
+        pending_transfer: state.pending_transfer.clone(),
+        pending_counter_prints: state.pending_counter_prints.iter().cloned().collect(),
+    };
+    super::route_cache::write_cache(path, &journal);
+}
+
+fn load_counter_recovery(client: &ErpClient) -> Option<CounterRecoveryJournal> {
+    let path = recovery_path(client)?;
+    let bytes = fs::read(path).ok()?;
+    let journal: CounterRecoveryJournal = serde_json::from_slice(&bytes).ok()?;
+    (journal.version == 1).then_some(journal)
+}
+
+pub(crate) fn recover_pending_counter_state(
+    app: &AppWindow,
+    state: &mut PilotState,
+    client: &ErpClient,
+) {
+    if let Some(journal) = load_counter_recovery(client) {
+        if state.pending_sale.is_none() {
+            state.pending_sale = journal.pending_sale;
+        }
+        if state.pending_transfer.is_none() {
+            state.pending_transfer = journal.pending_transfer;
+        }
+        for mut receipt in journal.pending_counter_prints {
+            if !state
+                .pending_counter_prints
+                .iter()
+                .any(|existing| existing.voucher_no == receipt.voucher_no)
+            {
+                receipt.attempted = true;
+                state.pending_counter_prints.push_back(receipt);
+            }
+        }
+    }
+
+    let has_retry_prints = state
+        .pending_counter_prints
+        .iter()
+        .any(|receipt| receipt.attempted);
+    if has_retry_prints {
+        app.set_counter_print_retry(true);
+    }
+
+    if let Some(pending) = state.pending_sale.clone() {
+        let generation = state.counter_submit_generation.bump();
+        state.counter_submission = Some(pending.submission.client_voucher_id.clone());
+        app.set_counter_submit_busy(true);
+        app.set_counter_sale_review(false);
+        app.set_status_text("Recovering pending sale status…".into());
+        dispatch_sale(
+            app,
+            client.clone(),
+            pending.submission,
+            generation,
+            Operation::Check,
+            1,
+        );
+        return;
+    }
+
+    if let Some(transfer) = state.pending_transfer.as_ref() {
+        state.counter_submission = Some(transfer.client_voucher_id.clone());
+        app.set_counter_submit_busy(false);
+        app.set_counter_sale_review(true);
+        app.set_status_text(
+            format!(
+                "Transfer {} needs retry confirmation. Click Submit to retry the exact transfer safely.",
+                transfer.client_voucher_id
+            )
+            .into(),
+        );
+        return;
+    }
+
+    if has_retry_prints {
+        app.set_status_text(
+            format!(
+                "{} receipt(s) waiting to print — click Retry Print.",
+                state.pending_counter_prints.len()
+            )
+            .into(),
+        );
+    }
+}
+
+pub(crate) fn is_uncertain_transfer_error(err: &(dyn std::error::Error + 'static)) -> bool {
+    let text = err.to_string().to_ascii_lowercase();
+    if text.contains("idempotency_conflict") {
+        return false;
+    }
+    if text.contains("http 400")
+        || text.contains("http 403")
+        || text.contains("http 404")
+        || text.contains("http 417")
+        || text.contains("http 422")
+        || text.contains("validationerror")
+        || text.contains("permissionerror")
+    {
+        return false;
+    }
+    text.contains("timed out")
+        || text.contains("timeout")
+        || text.contains("connection")
+        || text.contains("broken pipe")
+        || text.contains("reset by peer")
+        || text.contains("http 408")
+        || text.contains("http 429")
+        || text.contains("http 500")
+        || text.contains("http 502")
+        || text.contains("http 503")
+        || text.contains("http 504")
+}
+
+pub(crate) fn is_transfer_idempotency_conflict(err: &(dyn std::error::Error + 'static)) -> bool {
+    let text = err.to_string().to_ascii_lowercase();
+    text.contains("idempotency_conflict") || text.contains("http 409")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +339,7 @@ pub(crate) fn start_sale(
         replay_allowed: true,
         print,
     });
+    save_counter_recovery(state);
     dispatch_sale(app, client, submission, generation, Operation::Submit, 1);
 }
 
@@ -197,23 +384,43 @@ fn dispatch_sale(
             if !state.counter_submit_generation.is_current(generation) {
                 return;
             }
-            let Some(pending) = state.pending_sale.as_mut() else { return };
-            match pending.advance(operation, result) {
+            let outcome = {
+                let Some(pending) = state.pending_sale.as_mut() else { return };
+                pending.advance(operation, result)
+            };
+            match outcome {
                 Progress::Wait { message, after_secs } => {
+                    save_counter_recovery(&state);
                     app.set_status_text(format!("{message} Wait before taking payment or releasing goods.").into());
-                    arm_sale_check(&app, pending, client, generation, delay.max(after_secs).min(60));
+                    if let Some(pending) = state.pending_sale.as_ref() {
+                        arm_sale_check(&app, pending, client, generation, delay.max(after_secs).min(60));
+                    }
                 }
-                Progress::Replay => dispatch_sale(&app, client, pending.submission.clone(), generation, Operation::Replay, delay),
+                Progress::Replay => {
+                    if let Some(pending) = state.pending_sale.as_ref() {
+                        dispatch_sale(&app, client, pending.submission.clone(), generation, Operation::Replay, delay);
+                    }
+                }
                 Progress::Review(message) => {
-                    pending.replay_allowed = false;
+                    let reference = if let Some(pending) = state.pending_sale.as_mut() {
+                        pending.replay_allowed = false;
+                        pending.request_id.clone().unwrap_or_else(|| id.clone())
+                    } else {
+                        id.clone()
+                    };
+                    save_counter_recovery(&state);
                     app.set_counter_sale_review(true);
-                    let reference = pending.request_id.as_deref().unwrap_or(&id);
                     app.set_status_text(format!("Sale {reference} requires review. {message} Wait before taking payment or releasing goods.").into());
                 }
                 Progress::Posted(receipt) => {
-                    let (endpoint, token) = pending.print.clone();
+                    let (endpoint, token) = state
+                        .pending_sale
+                        .as_ref()
+                        .map(|pending| pending.print.clone())
+                        .unwrap_or_default();
                     state.pending_sale = None;
                     state.corrects_sale = None;
+                    save_counter_recovery(&state);
                     if let Ok(path) = env::var("KHITMEE_NATIVE_OUTCOME") {
                         write_native_outcome(&path, &id, &receipt);
                     }
@@ -222,15 +429,20 @@ fn dispatch_sale(
                 Progress::Conflict(message) => {
                     state.pending_sale = None;
                     state.client_voucher_id = new_client_voucher_id();
+                    save_counter_recovery(&state);
                     finish_counter_post(&app, &mut state, &id, Err(khitmee_erp::ErpError(message).into()), String::new(), String::new());
                 }
                 Progress::Failed(message) | Progress::Rejected(message) => {
-                    let failed = matches!(pending.request_id, Some(_));
+                    let failed = state
+                        .pending_sale
+                        .as_ref()
+                        .is_some_and(|pending| pending.request_id.is_some());
                     state.pending_sale = None;
                     if failed {
                         state.corrects_sale = Some(id.clone());
                         state.client_voucher_id = new_client_voucher_id();
                     }
+                    save_counter_recovery(&state);
                     finish_counter_post(&app, &mut state, &id, Err(khitmee_erp::ErpError(message).into()), String::new(), String::new());
                 }
             }
@@ -428,5 +640,70 @@ mod tests {
             ),
             Progress::Conflict("Use a new client voucher ID.".into())
         );
+    }
+
+    #[test]
+    fn recovery_journal_roundtrips_pending_sale_transfer_and_prints() {
+        let journal = CounterRecoveryJournal {
+            version: 1,
+            pending_sale: Some(pending_with_printer_type("a4")),
+            pending_transfer: Some(PendingTransfer {
+                client_voucher_id: "tr-1".into(),
+                warehouse: "Shop - KMD".into(),
+                target_warehouse: "Hub - KMD".into(),
+                transfer_mode: "direct".into(),
+                outgoing_stock_entry: String::new(),
+                items: vec![SaleItem {
+                    item_code: "ITEM-1".into(),
+                    qty: 2.0,
+                    uom: "Nos".into(),
+                    rate: None,
+                }],
+                print_format: "voucher".into(),
+                print: ("http://127.0.0.1:9191/print".into(), "tok".into()),
+            }),
+            pending_counter_prints: vec![crate::PendingCounterPrint {
+                voucher_no: "SINV-001".into(),
+                endpoint: "http://127.0.0.1:9191/print".into(),
+                token: "tok".into(),
+                payload: json!({"voucher_no": "SINV-001"}),
+                attempted: true,
+            }],
+        };
+        let encoded = serde_json::to_vec(&journal).expect("serialize journal");
+        let decoded: CounterRecoveryJournal =
+            serde_json::from_slice(&encoded).expect("deserialize journal");
+        assert_eq!(decoded.version, 1);
+        assert_eq!(
+            decoded
+                .pending_sale
+                .as_ref()
+                .map(|p| p.submission.printer_type()),
+            Some("a4")
+        );
+        assert_eq!(
+            decoded
+                .pending_transfer
+                .as_ref()
+                .map(|t| t.client_voucher_id.as_str()),
+            Some("tr-1")
+        );
+        assert_eq!(decoded.pending_counter_prints.len(), 1);
+    }
+
+    #[test]
+    fn transfer_error_classification_locks_uncertain_transport_errors_only() {
+        assert!(is_uncertain_transfer_error(&khitmee_erp::ErpError(
+            "operation timed out".into()
+        )));
+        assert!(is_uncertain_transfer_error(&khitmee_erp::ErpError(
+            "HTTP 503: Service Unavailable".into()
+        )));
+        assert!(!is_uncertain_transfer_error(&khitmee_erp::ErpError(
+            "HTTP 417: ValidationError: Insufficient stock".into()
+        )));
+        assert!(is_transfer_idempotency_conflict(&khitmee_erp::ErpError(
+            "HTTP 409: idempotency_conflict".into()
+        )));
     }
 }

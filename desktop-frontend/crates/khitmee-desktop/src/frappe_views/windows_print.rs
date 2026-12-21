@@ -1,6 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const PRINT_COMMAND_TIMEOUT: Duration = Duration::from_secs(25);
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrintDispatchOutcome {
@@ -18,17 +24,62 @@ pub struct SystemPrintCommandRunner;
 
 impl PrintCommandRunner for SystemPrintCommandRunner {
     fn run(&self, program: &str, args: &[String]) -> Result<String, String> {
-        let output = Command::new(program)
-            .args(args)
-            .output()
+        let mut cmd = Command::new(program);
+        cmd.args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd
+            .spawn()
             .map_err(|err| format!("Failed to launch {program}: {err}"))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let stdout_handle = child.stdout.take().map(|mut pipe| {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
+                buf
+            })
+        });
+        let stderr_handle = child.stderr.take().map(|mut pipe| {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
+                buf
+            })
+        });
+        let deadline = Instant::now() + PRINT_COMMAND_TIMEOUT;
+        let status = loop {
+            match child
+                .try_wait()
+                .map_err(|err| format!("Failed waiting for {program}: {err}"))?
+            {
+                Some(status) => break status,
+                None if Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "{program} timed out after {}s",
+                        PRINT_COMMAND_TIMEOUT.as_secs()
+                    ));
+                }
+                None => thread::sleep(Duration::from_millis(50)),
+            }
+        };
+        let stdout = stdout_handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        let stderr = stderr_handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        if !status.success() {
+            let stderr = String::from_utf8_lossy(&stderr).trim().to_owned();
+            let stdout = String::from_utf8_lossy(&stdout).trim().to_owned();
             let detail = if !stderr.is_empty() { stderr } else { stdout };
             return Err(format!(
-                "{program} exited with {}: {}",
-                output.status,
+                "{program} exited with {status}: {}",
                 if detail.is_empty() {
                     "unknown print error"
                 } else {
@@ -36,7 +87,7 @@ impl PrintCommandRunner for SystemPrintCommandRunner {
                 }
             ));
         }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        Ok(String::from_utf8_lossy(&stdout).trim().to_owned())
     }
 }
 
@@ -106,11 +157,19 @@ pub fn escape_powershell_single_quoted(value: &str) -> String {
     value.replace('\'', "''")
 }
 
+fn sanitize_printer_argument(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .filter(|ch| !ch.is_control() && *ch != '"')
+        .collect();
+    escape_powershell_single_quoted(&cleaned)
+}
+
 pub fn build_windows_print_command(pdf_path: &Path, printer_name: Option<&str>) -> (String, Vec<String>) {
     let path_str = escape_powershell_single_quoted(&pdf_path.to_string_lossy());
     let script = match printer_name.map(str::trim).filter(|s| !s.is_empty()) {
         Some(printer) => {
-            let escaped_printer = escape_powershell_single_quoted(printer);
+            let escaped_printer = sanitize_printer_argument(printer);
             format!(
                 "Start-Process -FilePath '{path_str}' -Verb PrintTo -ArgumentList '\"{escaped_printer}\"' -WindowStyle Hidden"
             )
@@ -255,5 +314,15 @@ mod tests {
 
         let _ = fs::remove_file(&pdf_path);
         let _ = fs::remove_dir(&temp_dir);
+    }
+
+    #[test]
+    fn strips_double_quotes_and_control_chars_from_printer_name() {
+        let (_, args) = build_windows_print_command(
+            Path::new(r"C:\tmp\inv.pdf"),
+            Some("Evil\" ; calc.exe\r\nPrinter"),
+        );
+        let cmd = args.last().expect("command script");
+        assert!(cmd.contains(r#"ArgumentList '"Evil ; calc.exePrinter"'"#));
     }
 }

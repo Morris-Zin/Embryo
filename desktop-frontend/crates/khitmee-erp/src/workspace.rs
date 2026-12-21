@@ -1,5 +1,4 @@
 use crate::{compact_error, ErpClient, ErpError, ErpResult};
-use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -634,7 +633,9 @@ impl ErpClient {
         }
 
         let jar = Arc::new(reqwest::cookie::Jar::default());
-        let client = Client::builder().cookie_provider(jar.clone()).build()?;
+        let client = crate::default_http_client_builder()
+            .cookie_provider(jar.clone())
+            .build()?;
         let response = client
             .post(format!("{normalized_url}/api/method/login"))
             .json(&json!({ "usr": trimmed_user, "pwd": password }))

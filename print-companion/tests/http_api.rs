@@ -306,3 +306,83 @@ fn malformed_receipt_json_is_rejected() {
     assert_eq!(response.status, 400);
     assert!(response.body.contains("invalid receipt payload"));
 }
+
+#[test]
+fn duplicate_print_is_deduplicated_unless_reprint_is_true() {
+    let (port, dump_dir) = start_test_server();
+    let body = sample_payload("a4");
+
+    let first = http_request(
+        port,
+        "POST",
+        "/print",
+        &[("X-Khitmee-Print-Token", "test-token")],
+        &body,
+    );
+    assert_eq!(first.status, 200, "body: {}", first.body);
+    let first_json: Value = serde_json::from_str(&first.body).unwrap();
+    assert!(first_json.get("deduplicated").is_none());
+    assert_eq!(artifact_extensions(&dump_dir).len(), 1);
+
+    let second = http_request(
+        port,
+        "POST",
+        "/print",
+        &[("X-Khitmee-Print-Token", "test-token")],
+        &body,
+    );
+    assert_eq!(second.status, 200, "body: {}", second.body);
+    let second_json: Value = serde_json::from_str(&second.body).unwrap();
+    assert_eq!(second_json["deduplicated"], true);
+    assert_eq!(artifact_extensions(&dump_dir).len(), 1);
+
+    let mut reprint_payload: Value = serde_json::from_str(&body).unwrap();
+    reprint_payload["reprint"] = Value::Bool(true);
+    let third = http_request(
+        port,
+        "POST",
+        "/print",
+        &[("X-Khitmee-Print-Token", "test-token")],
+        &reprint_payload.to_string(),
+    );
+    assert_eq!(third.status, 200, "body: {}", third.body);
+    let third_json: Value = serde_json::from_str(&third.body).unwrap();
+    assert!(third_json.get("deduplicated").is_none());
+    assert_eq!(artifact_extensions(&dump_dir).len(), 2);
+}
+
+#[test]
+fn myanmar_receipt_preserves_unicode_in_preview_and_a4_html() {
+    let (port, dump_dir) = start_test_server();
+    let mut voucher: Value = serde_json::from_str(&sample_payload("voucher")).unwrap();
+    voucher["shop_name"] = Value::String("ခေတ်မီ စတိုး".to_string());
+    voucher["party"] = Value::String("ဦးမောင်မောင်".to_string());
+    let response = http_request(
+        port,
+        "POST",
+        "/print",
+        &[("X-Khitmee-Print-Token", "test-token")],
+        &voucher.to_string(),
+    );
+    assert_eq!(response.status, 200, "body: {}", response.body);
+    let artifacts = artifact_extensions(&dump_dir);
+    let txt_name = artifacts.iter().find(|n| n.ends_with(".txt")).unwrap();
+    let txt = std::fs::read_to_string(dump_dir.join(txt_name)).unwrap();
+    assert!(txt.contains("ခေတ်မီ စတိုး"));
+    assert!(txt.contains("ဦးမောင်မောင်"));
+
+    voucher["printer_type"] = Value::String("a4".to_string());
+    let a4_response = http_request(
+        port,
+        "POST",
+        "/print",
+        &[("X-Khitmee-Print-Token", "test-token")],
+        &voucher.to_string(),
+    );
+    assert_eq!(a4_response.status, 200, "body: {}", a4_response.body);
+    let artifacts = artifact_extensions(&dump_dir);
+    let html_name = artifacts.iter().find(|n| n.ends_with(".a4.html")).unwrap();
+    let html = std::fs::read_to_string(dump_dir.join(html_name)).unwrap();
+    assert!(html.contains("Pyidaungsu"));
+    assert!(html.contains("ခေတ်မီ စတိုး"));
+}

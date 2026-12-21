@@ -26,6 +26,22 @@ pub struct ReceiptPayload {
     pub lines: Vec<ReceiptLine>,
     pub total: Option<f64>,
     pub footer: String,
+    #[serde(default)]
+    pub currency: Option<String>,
+    #[serde(default)]
+    pub currency_precision: Option<u32>,
+    #[serde(default)]
+    pub subtotal: Option<f64>,
+    #[serde(default)]
+    pub rounding_adjustment: Option<f64>,
+    #[serde(default)]
+    pub payment_mode: Option<String>,
+    #[serde(default)]
+    pub paid_amount: Option<f64>,
+    #[serde(default)]
+    pub change_amount: Option<f64>,
+    #[serde(default)]
+    pub reprint: bool,
 }
 
 impl ReceiptPayload {
@@ -41,6 +57,12 @@ impl ReceiptPayload {
             .iter()
             .any(|line| !line.qty.is_finite() || !line.rate.is_finite() || !line.amount.is_finite())
             || self.total.is_some_and(|total| !total.is_finite())
+            || self.subtotal.is_some_and(|value| !value.is_finite())
+            || self
+                .rounding_adjustment
+                .is_some_and(|value| !value.is_finite())
+            || self.paid_amount.is_some_and(|value| !value.is_finite())
+            || self.change_amount.is_some_and(|value| !value.is_finite())
         {
             return Err("numeric receipt values must be finite".to_string());
         }
@@ -69,6 +91,8 @@ pub struct PrintResponse {
     pub printer_type: PrinterType,
     pub dry_run: bool,
     pub artifacts: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deduplicated: bool,
 }
 
 #[derive(Debug, Serialize)]

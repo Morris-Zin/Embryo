@@ -55,7 +55,7 @@ impl CatalogIndex {
         rows.sort_by(|left, right| left.item_code.cmp(&right.item_code));
         rows.dedup_by(|left, right| {
             if left.item_code == right.item_code {
-                *left = right.clone();
+                *right = left.clone();
                 true
             } else {
                 false
@@ -219,6 +219,20 @@ mod tests {
         deleted.deleted = true;
         let index = CatalogIndex::rebuild(vec![deleted]);
         assert_eq!(index.len(), 0);
+    }
+
+    #[test]
+    fn duplicate_item_codes_keep_latest_row() {
+        let mut stale = row("ITEM-1", "Old Name", "111");
+        stale.rate = 100.0;
+        let mut fresh = row("ITEM-1", "New Name", "111");
+        fresh.rate = 250.0;
+        let index = CatalogIndex::rebuild(vec![stale, fresh]);
+        assert_eq!(index.len(), 1);
+        let hits = index.search("ITEM-1", 5);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].item_name.as_deref(), Some("New Name"));
+        assert_eq!(hits[0].rate, 250.0);
     }
 
     #[test]
