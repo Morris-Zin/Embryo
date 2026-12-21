@@ -533,6 +533,17 @@ pub fn write_python_float(buf: &mut String, value: f64) {
         buf.push_str("0.0");
         return;
     }
+    let abs = v.abs();
+    if v != 0.0 && !(1e-4..1e16).contains(&abs) {
+        let raw = format!("{v:e}");
+        if let Some((mantissa, exp_str)) = raw.split_once('e') {
+            let exponent: i32 = exp_str.parse().unwrap_or(0);
+            let sign = if exponent < 0 { '-' } else { '+' };
+            let abs_exp = exponent.abs();
+            let _ = write!(buf, "{mantissa}e{sign}{abs_exp:02}");
+            return;
+        }
+    }
     let start = buf.len();
     let _ = write!(buf, "{v:?}");
     let slice = &buf[start..];

@@ -101,7 +101,13 @@ def _safe_filename_part(value):
 	return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value or "all"))
 
 
-@_whitelist()
+def _whitelist_post():
+	if frappe is not None and hasattr(frappe, "whitelist"):
+		return frappe.whitelist(methods=["POST"])
+	return lambda fn: fn
+
+
+@_whitelist_post()
 def enqueue_export(filters):
 	if isinstance(filters, str):
 		filters = json.loads(filters)

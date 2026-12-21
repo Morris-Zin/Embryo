@@ -1963,7 +1963,7 @@ async fn replay_set_b_contributions_in_snapshot(
     let mut where_parts = vec![
         format!("`si`.`company` = {co_q}"),
         "`si`.`docstatus` = 1".to_string(),
-        "`si`.`is_opening` != 'Yes'".to_string(),
+        "COALESCE(`si`.`is_opening`, 'No') != 'Yes'".to_string(),
         format!("`si`.`posting_date` BETWEEN {from_q} AND {to_q}"),
         format!("`si`.`name` IN ({ids_in})"),
     ];
@@ -1971,7 +1971,7 @@ async fn replay_set_b_contributions_in_snapshot(
         where_parts.push("`si`.`is_return` IN (0, 1)".to_string());
     } else {
         where_parts.push(
-            "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND `si`.`return_against` IS NOT NULL))"
+            "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND COALESCE(`si`.`return_against`, '') != ''))"
                 .to_string(),
         );
     }
@@ -2049,8 +2049,11 @@ async fn replay_set_b_contributions_in_snapshot(
          WHERE `si`.`company` = {co_q} \
            AND `si`.`docstatus` = 1 \
            AND `si`.`is_return` = 1 \
+           AND COALESCE(`si`.`is_opening`, 'No') != 'Yes' \
            AND `si`.`posting_date` BETWEEN {from_q} AND {to_q} \
-           AND `si`.`return_against` IN ({ids_in}); \
+           AND `si`.`return_against` IN ({ids_in}) \
+         ORDER BY `si`.`posting_date` DESC, COALESCE(`si`.`posting_time`, '00:00:00') DESC, \
+                  `si`.`name` ASC, `sii`.`idx` ASC; \
          SELECT 4 AS `_rs`, `name`, `item_code`, `warehouse`, `voucher_no`, `voucher_detail_no`, \
                 `stock_value`, `stock_value_difference`, `actual_qty`, \
                 `posting_datetime`, `creation` \

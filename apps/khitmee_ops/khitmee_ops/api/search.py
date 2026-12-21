@@ -132,7 +132,12 @@ def _bump_item_search_version():
 			cache.incr(raw_key)
 			return
 		except Exception:
-			pass
+			try:
+				raw_key = _raw_cache_key(cache, ITEM_SEARCH_VERSION_KEY)
+				cache.set(raw_key, time.time_ns())
+				return
+			except Exception:
+				pass
 
 	try:
 		current = _cache_get_value(cache, ITEM_SEARCH_VERSION_KEY) or "1"
@@ -973,6 +978,9 @@ def search_items(
 	term = str(q or "").strip()
 	if include_rates:
 		_validate_price_list(price_list)
+		customer_name = str(customer or "").strip()
+		if customer_name:
+			frappe.has_permission("Customer", ptype="read", doc=customer_name, throw=True)
 	folded_term = _fold_search_text(term)
 	if not folded_term:
 		return {"items": []}

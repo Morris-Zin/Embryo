@@ -949,7 +949,7 @@ fn reserved_stock_sql(has_warehouse: bool) -> String {
     let mut sql = String::from(
         "SELECT `item_code`, `warehouse`, SUM(`reserved_qty` - `delivered_qty` - `transferred_qty` - `consumed_qty`) AS `reserved_qty` \
          FROM `tabStock Reservation Entry` \
-         WHERE `docstatus` = 1 AND `delivered_qty` < `reserved_qty` \
+         WHERE `company` = ? AND `docstatus` = 1 AND `delivered_qty` < `reserved_qty` \
            AND `status` NOT IN ('Closed', 'Delivered')",
     );
     if has_warehouse {
@@ -965,10 +965,11 @@ fn reserved_stock_sql(has_warehouse: bool) -> String {
 
 async fn load_reserved_stock_on_conn(
     conn: &mut MySqlConnection,
+    company: &str,
     range: Option<(i64, i64)>,
 ) -> Result<HashMap<(String, String), f64>, EngineError> {
     let sql = reserved_stock_sql(range.is_some());
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(&sql).bind(company);
     if let Some((lft, rgt)) = range {
         query = query.bind(lft).bind(rgt);
     }
@@ -1715,7 +1716,7 @@ fn stock_columns(filters: &StockFilters) -> Vec<Value> {
         .valuation_field_type
         .clone()
         .unwrap_or_else(|| "Currency".to_string());
-    let valuation_options = if filters.valuation_field_type.as_deref() == Some("Currency") {
+    let valuation_options = if valuation_type == "Currency" {
         Value::String("Company:company:default_currency".into())
     } else {
         Value::Null
@@ -1931,6 +1932,7 @@ async fn replay_sle_window_on_conn(
 
     let mut stream = query.fetch(conn);
     let mut pending: Option<((String, String, String), SleEntry)> = None;
+    let mut flushed_adjustment_keys: HashSet<(String, String, String)> = HashSet::new();
     let mut first_row = true;
     let mut prefix_captured = false;
     let mut prefix_monotone_ok = true;
@@ -2033,6 +2035,9 @@ async fn replay_sle_window_on_conn(
                 pending = Some((pending_key, merged));
                 continue;
             }
+            if !flushed_adjustment_keys.insert(pending_key.clone()) {
+                return Ok(ReplayOutcome::BudgetExceeded);
+            }
             process_entry(
                 balances,
                 &merged,
@@ -2052,6 +2057,9 @@ async fn replay_sle_window_on_conn(
         }
 
         if let Some(key) = adjustment_key {
+            if flushed_adjustment_keys.contains(&key) {
+                return Ok(ReplayOutcome::BudgetExceeded);
+            }
             pending = Some((key, entry));
         } else {
             process_entry(
@@ -2125,10 +2133,11 @@ fn emit_balances(
     let mut totals = TotalAccumulator::new(&columns);
     let mut emitted = 0usize;
     for mut row in balances.rows {
-        row.reserved_stock = reserved
+        let raw_reserved = reserved
             .get(&(row.item_code.clone(), row.warehouse.clone()))
             .copied()
             .unwrap_or(0.0);
+        row.reserved_stock = flt(raw_reserved, Some(settings.float_precision), settings.rounding_method);
         if !filters.include_zero_stock_items && row.bal_qty == 0.0 && row.bal_val == 0.0 {
             continue;
         }
@@ -2270,7 +2279,7 @@ async fn try_snapshot_accelerated_ignore_closing_on_conn(
                         tracing::debug!(error = %err, "stock balance snapshot advance write skipped");
                     }
                 }
-                let reserved = load_reserved_stock_on_conn(&mut *conn, range).await?;
+                let reserved = load_reserved_stock_on_conn(&mut *conn, &filters.company, range).await?;
                 return Ok(SnapshotAttempt::Hit { balances, reserved });
             }
         }
@@ -2848,7 +2857,7 @@ async fn execute_stock_balance(
         }
     }
 
-    let reserved = load_reserved_stock_on_conn(&mut *tx, range).await?;
+    let reserved = load_reserved_stock_on_conn(&mut *tx, &filters.company, range).await?;
     tx.rollback().await?;
 
     emit_balances(balances, &reserved, &filters, &settings, &meta, started, sink)
@@ -2944,11 +2953,12 @@ mod tests {
     #[test]
     fn reserved_stock_sql_binds_constant_placeholders() {
         let unfiltered = reserved_stock_sql(false);
-        assert_eq!(unfiltered.matches('?').count(), 0);
+        assert_eq!(unfiltered.matches('?').count(), 1);
+        assert!(unfiltered.contains("`company` = ?"));
         assert!(!unfiltered.contains("`item_code` IN"));
         assert!(!unfiltered.contains("`warehouse` IN"));
         let filtered = reserved_stock_sql(true);
-        assert_eq!(filtered.matches('?').count(), 2);
+        assert_eq!(filtered.matches('?').count(), 3);
         assert!(filtered.contains("tabStock Reservation Entry`.`warehouse"));
     }
 

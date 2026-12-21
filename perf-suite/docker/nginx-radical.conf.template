@@ -256,6 +256,14 @@ server {
 		try_files /${FRAPPE_SITE_NAME_HEADER}/public/$uri @webserver;
 	}
 
+	location ~* ^/api/method/khitmee_ops\.api\.internal_scheduler\. {
+		return 403;
+	}
+
+	location ^~ /internal/parity/ {
+		return 403;
+	}
+
 	location @webserver {
 		limit_conn rad_oracle_general 3;
 		set $upstream_pool general;

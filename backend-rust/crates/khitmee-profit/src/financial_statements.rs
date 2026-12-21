@@ -1775,7 +1775,7 @@ fn build_cash_flow_response(
 
     let mut net_credit_by_account_bucket: HashMap<&str, Vec<(Decimal, bool)>> = HashMap::new();
     for row in gl_rows {
-        if row.bucket < 1 || row.is_pcv != 0 {
+        if row.is_cancelled != 0 || row.bucket < 1 || row.is_pcv != 0 {
             continue;
         }
         if !accounts_settings.ignore_is_opening_check_for_reporting && row.open_state != 0 {
@@ -2413,33 +2413,46 @@ async fn load_fiscal_years_on_conn(
 
 async fn resolve_fiscal_year_range_on_conn(
     conn: &mut MySqlConnection,
+    company: &str,
     from_fy: &str,
     to_fy: &str,
 ) -> Result<Option<(NaiveDate, NaiveDate)>, EngineError> {
-    let from_start: Option<NaiveDate> = sqlx::query_scalar(
-        "SELECT `year_start_date` FROM `tabFiscal Year` WHERE `name` = ? LIMIT 1",
-    )
-    .bind(from_fy)
-    .fetch_optional(&mut *conn)
-    .await?
-    .flatten();
-    let to_end: Option<NaiveDate> =
-        sqlx::query_scalar("SELECT `year_end_date` FROM `tabFiscal Year` WHERE `name` = ? LIMIT 1")
-            .bind(to_fy)
-            .fetch_optional(&mut *conn)
-            .await?
-            .flatten();
+    let fy_scope = "`fy`.`disabled` = 0 AND (\
+        NOT EXISTS (SELECT 1 FROM `tabFiscal Year Company` AS `fyc` WHERE `fyc`.`parent` = `fy`.`name`) \
+        OR EXISTS (SELECT 1 FROM `tabFiscal Year Company` AS `fyc` WHERE `fyc`.`parent` = `fy`.`name` AND `fyc`.`company` = ?)\
+    )";
+    let from_sql = format!(
+        "SELECT `fy`.`year_start_date` FROM `tabFiscal Year` AS `fy` WHERE `fy`.`name` = ? AND {fy_scope} LIMIT 1"
+    );
+    let from_start: Option<NaiveDate> = sqlx::query_scalar(&from_sql)
+        .bind(from_fy)
+        .bind(company)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten();
+    let to_sql = format!(
+        "SELECT `fy`.`year_end_date` FROM `tabFiscal Year` AS `fy` WHERE `fy`.`name` = ? AND {fy_scope} LIMIT 1"
+    );
+    let to_end: Option<NaiveDate> = sqlx::query_scalar(&to_sql)
+        .bind(to_fy)
+        .bind(company)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten();
     let (Some(start), Some(end)) = (from_start, to_end) else {
         return Ok(None);
     };
-    let row = sqlx::query(
-        "SELECT MIN(`year_start_date`) AS `min_start`, MAX(`year_end_date`) AS `max_end` \
-         FROM `tabFiscal Year` WHERE `year_start_date` >= ? AND `year_end_date` <= ?",
-    )
-    .bind(start)
-    .bind(end)
-    .fetch_one(conn)
-    .await?;
+    let range_sql = format!(
+        "SELECT MIN(`fy`.`year_start_date`) AS `min_start`, MAX(`fy`.`year_end_date`) AS `max_end` \
+         FROM `tabFiscal Year` AS `fy` \
+         WHERE `fy`.`year_start_date` >= ? AND `fy`.`year_end_date` <= ? AND {fy_scope}"
+    );
+    let row = sqlx::query(&range_sql)
+        .bind(start)
+        .bind(end)
+        .bind(company)
+        .fetch_one(conn)
+        .await?;
     let min_start = row
         .try_get::<Option<NaiveDate>, _>("min_start")
         .ok()
@@ -2739,6 +2752,7 @@ fn build_cf_gl_sql(
                 SUM(`debit`) AS `sum_debit`, SUM(`credit`) AS `sum_credit` \
          FROM `tabGL Entry`{index_hint} \
          WHERE `company` = {company_sql} \
+           AND `is_cancelled` = 0 \
            AND {where_dates} \
            AND (`finance_book` = '' OR `finance_book` IS NULL) \
          GROUP BY `account`, `bucket`, `fiscal_year`, `is_cancelled`, `is_pcv`, `open_state` \
@@ -2851,6 +2865,7 @@ pub async fn run_financial_statement_report(
         FilterBasedOn::FiscalYear => {
             resolve_fiscal_year_range_on_conn(
                 &mut *tx,
+                &filters.company,
                 filters.from_fiscal_year.as_deref().unwrap_or(""),
                 filters.to_fiscal_year.as_deref().unwrap_or(""),
             )

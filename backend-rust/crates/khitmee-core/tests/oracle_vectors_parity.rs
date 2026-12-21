@@ -267,6 +267,7 @@ fn golden_oracle_sale_vectors_match_erpnext_to_the_penny() {
                 item_code: p["item_code"].as_str().unwrap().to_string(),
                 uom: p["uom"].as_str().map(str::to_string),
                 customer: p["customer"].as_str().map(str::to_string),
+                currency: p["currency"].as_str().map(str::to_string),
                 packing_unit: 0,
                 price_list_rate: val_to_dec(&p["price_list_rate"]),
                 valid_from: None,

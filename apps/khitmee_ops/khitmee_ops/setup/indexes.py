@@ -257,8 +257,10 @@ REPOST_TRIGGER_DDLS = {
 		"khitmee_riv_after_update_dirty_range",
 		"AFTER",
 		"UPDATE",
-		"NEW.`docstatus` = 1 AND NEW.`status` = 'Completed' "
-		"AND NOT (OLD.`docstatus` = 1 AND OLD.`status` = 'Completed')",
+		"(NEW.`docstatus` <=> 1 AND NEW.`status` <=> 'Completed' "
+		"AND NOT (OLD.`docstatus` <=> 1 AND OLD.`status` <=> 'Completed')) "
+		"OR (OLD.`docstatus` <=> 1 AND OLD.`status` <=> 'Completed' "
+		"AND NOT (NEW.`docstatus` <=> 1 AND NEW.`status` <=> 'Completed'))",
 		"NEW",
 	),
 	"khitmee_riv_before_delete_dirty_range": _build_repost_trigger_sql(
@@ -649,6 +651,13 @@ def create_daily_stock_closing(posting_date=None, company=None, _ddl_done=False)
 		count_sql += " AND company = %s"
 		count_params.append(company)
 	return frappe.db.sql(count_sql, count_params)[0][0]
+
+
+def ensure_runtime_database_objects():
+	from khitmee_ops.setup.invoice_series import ensure_invoice_series_audit
+
+	ensure_invoice_series_audit()
+	setup_database_objects(rebuild_item_search=False)
 
 
 def setup_database_objects(rebuild_item_search=False, stock_closing_date=None, company=None):

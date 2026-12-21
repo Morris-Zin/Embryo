@@ -28,6 +28,7 @@ pub struct EdgeConfig {
     pub db_maintenance_pool_max: u32,
     pub stock_lock_protocol: StockLockProtocol,
     pub fastpath_bin_first: bool,
+    pub background_sales_enabled: bool,
     pub ignore_csrf: bool,
     pub scheduler_enabled: bool,
     pub scheduler_only: bool,
@@ -118,6 +119,8 @@ impl EdgeConfig {
         let stock_lock_protocol = StockLockProtocol::from_config_str(lock_proto_str.as_deref());
         let fastpath_bin_first = env_bool("KHITMEE_EDGE_FASTPATH_BIN_FIRST")
             .unwrap_or_else(|| json_truthy(&site_cfg, "khitmee_edge_fastpath_bin_first"));
+        let background_sales_enabled = env_bool("KHITMEE_BACKGROUND_SALES")
+            .unwrap_or_else(|| json_truthy(&site_cfg, "khitmee_background_sales"));
 
         let ignore_csrf = env_bool("KHITMEE_IGNORE_CSRF")
             .unwrap_or_else(|| json_truthy(&site_cfg, "ignore_csrf") || json_truthy(&common_cfg, "ignore_csrf"));
@@ -202,6 +205,7 @@ impl EdgeConfig {
             db_maintenance_pool_max,
             stock_lock_protocol,
             fastpath_bin_first,
+            background_sales_enabled,
             ignore_csrf,
             scheduler_enabled,
             scheduler_only,
@@ -259,6 +263,19 @@ pub(crate) fn env_bool(name: &str) -> Option<bool> {
     })
 }
 
+fn percent_encode_userinfo(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(*byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
 fn build_db_url_from_site_config(common: &Value, site: &Value, db_name: &str) -> String {
     let host = json_str(site, "db_host")
         .or_else(|| json_str(common, "db_host"))
@@ -268,8 +285,10 @@ fn build_db_url_from_site_config(common: &Value, site: &Value, db_name: &str) ->
         .or_else(|| common.get("db_port"))
         .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
         .unwrap_or(3306);
-    let user = json_str(site, "db_user").unwrap_or_else(|| db_name.to_string());
-    let pass = json_str(site, "db_password").unwrap_or_default();
+    let user = percent_encode_userinfo(
+        &json_str(site, "db_user").unwrap_or_else(|| db_name.to_string()),
+    );
+    let pass = percent_encode_userinfo(&json_str(site, "db_password").unwrap_or_default());
     format!("mysql://{user}:{pass}@{host}:{port}/{db_name}")
 }
 
@@ -288,5 +307,13 @@ mod tests {
             parse_db_maintenance_pool_max(Some("invalid".to_string())),
             3
         );
+    }
+
+    #[test]
+    fn db_url_percent_encodes_special_password_characters() {
+        let common = serde_json::json!({"db_host": "db.internal", "db_port": 3306});
+        let site = serde_json::json!({"db_user": "usr@1", "db_password": "p@ss:w/ord#?%"});
+        let url = super::build_db_url_from_site_config(&common, &site, "site_db");
+        assert_eq!(url, "mysql://usr%401:p%40ss%3Aw%2Ford%23%3F%25@db.internal:3306/site_db");
     }
 }

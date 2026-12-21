@@ -158,10 +158,12 @@ fn percent_decode(input: &str) -> String {
 ///   covering `tabHas Role`/`tabRole`, `tabUser Permission` + `modified`, `tabDocShare`,
 ///   and `tabDocPerm`/`tabCustom DocPerm` `if_owner = 1`).
 fn has_authorization_header(headers: &HeaderMap) -> bool {
-    headers
-        .get(http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| !v.trim().is_empty())
+    headers.get_all(http::header::AUTHORIZATION).iter().any(|v| {
+        match v.to_str() {
+            Ok(s) => !s.trim().is_empty(),
+            Err(_) => true,
+        }
+    })
 }
 
 fn resolve_session_expiry_secs(

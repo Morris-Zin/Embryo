@@ -651,13 +651,13 @@ fn build_day_invoice_key_counts_sql(
     let mut where_clauses = vec![
         format!("`si`.`company` = {co_q}"),
         "`si`.`docstatus` = 1".to_string(),
-        "`si`.`is_opening` != 'Yes'".to_string(),
+        "COALESCE(`si`.`is_opening`, 'No') != 'Yes'".to_string(),
         format!("`si`.`posting_date` = {day_q}"),
     ];
 
     if filters.include_returned_invoices {
         where_clauses.push(
-            "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND `si`.`return_against` IS NULL))"
+            "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND COALESCE(`si`.`return_against`, '') = ''))"
                 .to_string(),
         );
     } else {
@@ -713,7 +713,8 @@ fn build_day_invoice_key_counts_sql(
                 SELECT COUNT(`pi`.`name`) FROM `tabPacked Item` AS `pi` \
                 WHERE `pi`.`parent` = `si`.`name` \
                   AND `pi`.`parenttype` = 'Sales Invoice' \
-                  AND `pi`.`parent_item` = `sii`.`item_code` \
+                  AND ((COALESCE(`pi`.`parent_detail_docname`, '') != '' AND `pi`.`parent_detail_docname` = `sii`.`name`) \
+                       OR (COALESCE(`pi`.`parent_detail_docname`, '') = '' AND `pi`.`parent_item` = `sii`.`item_code`)) \
                   AND `pi`.`docstatus` = 1 \
             )), 0) AS SIGNED) AS `rendered_rows` \
          FROM `{}` AS `si` \
@@ -795,7 +796,8 @@ fn build_detail_input_count_sql(rs_tag: i64, filters: &InvoiceFilters) -> String
              STRAIGHT_JOIN `{tab_sii}` AS `sii`{sii_hint} ON `sii`.`parent` = `si`.`name` \
              STRAIGHT_JOIN `tabPacked Item` AS `pi` ON `pi`.`parent` = `si`.`name` \
                AND `pi`.`parenttype` = 'Sales Invoice' \
-               AND `pi`.`parent_item` = `sii`.`item_code` \
+               AND ((COALESCE(`pi`.`parent_detail_docname`, '') != '' AND `pi`.`parent_detail_docname` = `sii`.`name`) \
+                    OR (COALESCE(`pi`.`parent_detail_docname`, '') = '' AND `pi`.`parent_item` = `sii`.`item_code`)) \
                AND `pi`.`docstatus` = 1 \
              WHERE {where_sql} \
            ) AS `khitmee_detail_input` \
@@ -1638,13 +1640,13 @@ pub async fn fetch_day_invoice_names_keyset(
     let mut where_clauses = vec![
         format!("`si`.`company` = {}", sql_quote(&filters.company)),
         "`si`.`docstatus` = 1".to_string(),
-        "`si`.`is_opening` != 'Yes'".to_string(),
+        "COALESCE(`si`.`is_opening`, 'No') != 'Yes'".to_string(),
         format!("`si`.`posting_date` = {}", sql_quote_date(day)),
     ];
 
     if filters.include_returned_invoices {
         where_clauses.push(
-            "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND `si`.`return_against` IS NULL))"
+            "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND COALESCE(`si`.`return_against`, '') = ''))"
                 .to_string(),
         );
     } else {
@@ -1728,13 +1730,13 @@ pub async fn fetch_all_day_invoice_keys(
     let mut where_clauses = vec![
         format!("`si`.`company` = {}", sql_quote(&filters.company)),
         "`si`.`docstatus` = 1".to_string(),
-        "`si`.`is_opening` != 'Yes'".to_string(),
+        "COALESCE(`si`.`is_opening`, 'No') != 'Yes'".to_string(),
         format!("`si`.`posting_date` = {}", sql_quote_date(day)),
     ];
 
     if filters.include_returned_invoices {
         where_clauses.push(
-            "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND `si`.`return_against` IS NULL))"
+            "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND COALESCE(`si`.`return_against`, '') = ''))"
                 .to_string(),
         );
     } else {
@@ -1915,7 +1917,7 @@ pub(crate) async fn fetch_unabsorbed_phase0_linked_return_keys(
         ];
         if filters.include_returned_invoices {
             p1_where.push(
-                "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND `si`.`return_against` IS NULL))"
+                "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND COALESCE(`si`.`return_against`, '') = ''))"
                     .to_string(),
             );
         } else {
@@ -2254,8 +2256,11 @@ pub(crate) async fn render_invoice_batch(
              FROM `{tab_si}` AS `si` \
              INNER JOIN `{tab_sii}` AS `sii` ON `sii`.`parent` = `si`.`name` \
              WHERE `si`.`company` = {co_q} AND `si`.`docstatus` = 1 AND `si`.`is_return` = 1 \
+               AND COALESCE(`si`.`is_opening`, 'No') != 'Yes' \
                AND `si`.`posting_date` BETWEEN {from_q} AND {to_q} \
-               AND `si`.`return_against` IN ({names_in}); ",
+               AND `si`.`return_against` IN ({names_in}) \
+             ORDER BY `si`.`posting_date` DESC, COALESCE(`si`.`posting_time`, '00:00:00') DESC, \
+                      `si`.`name` ASC, `sii`.`idx` ASC; ",
             tab_si = schema_catalog::TAB_SALES_INVOICE,
             tab_sii = schema_catalog::TAB_SALES_INVOICE_ITEM,
         ),

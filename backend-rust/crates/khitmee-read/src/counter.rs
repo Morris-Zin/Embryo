@@ -256,7 +256,24 @@ pub fn build_counter_context_sql(user: &str, include_sales_data: bool) -> String
              FROM `tabPrice List` WHERE selling = 1 AND enabled = 1 \
              UNION ALL \
              SELECT 'cwm' AS k, CAST(COUNT(*) AS CHAR(32)) AS c1, CAST(MAX(modified) AS CHAR(32)) AS c2, \
-             CAST(NULL AS CHAR(140)) AS c3 FROM `tabCustomer` WHERE disabled = 0",
+             CAST(NULL AS CHAR(140)) AS c3 FROM `tabCustomer` WHERE disabled = 0 \
+             UNION ALL \
+             SELECT 'co_ccy' AS k, name AS c1, default_currency AS c2, CAST(NULL AS CHAR(140)) AS c3 \
+             FROM `tabCompany` \
+             UNION ALL \
+             SELECT 'ccy' AS k, name AS c1, CAST(smallest_currency_fraction_value AS CHAR(64)) AS c2, number_format AS c3 \
+             FROM `tabCurrency` WHERE enabled = 1 \
+             UNION ALL \
+             SELECT 'sng' AS k, doctype AS c1, field AS c2, value AS c3 \
+             FROM `tabSingles` \
+             WHERE (doctype = 'Global Defaults' AND field IN ('default_currency', 'disable_rounded_total')) \
+                OR (doctype = 'System Settings' AND field IN ('rounding_method', 'currency_precision', 'use_number_format_from_currency', 'number_format')) \
+             UNION ALL \
+             SELECT 'ps_prec' AS k, doc_type AS c1, field_name AS c2, value AS c3 \
+             FROM `tabProperty Setter` \
+             WHERE doc_type IN ('Sales Invoice', 'Sales Invoice Item') \
+               AND field_name IN ('rate', 'amount', 'grand_total', 'rounded_total') \
+               AND property = 'precision' AND value IS NOT NULL AND value != ''",
         );
     }
 
@@ -352,6 +369,13 @@ pub async fn handle_get_counter_context(
         count: 0,
         max_modified: None,
     };
+    let mut company_currency_map: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
+    let mut currency_info: std::collections::BTreeMap<String, (Option<f64>, Option<String>)> =
+        std::collections::BTreeMap::new();
+    let mut singles_map: std::collections::HashMap<(String, String), String> =
+        std::collections::HashMap::new();
+    let mut has_custom_precision_setter = false;
 
     for row in raw_rows {
         let kind: String = row.try_get("k")?;
@@ -400,6 +424,32 @@ pub async fn handle_get_counter_context(
             "cwm" => {
                 customer_wm.count = c1.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
                 customer_wm.max_modified = c2;
+            }
+            "co_ccy" => {
+                if let (Some(co), Some(ccy)) = (c1, c2)
+                    && !ccy.trim().is_empty()
+                {
+                    company_currency_map.insert(co, ccy);
+                }
+            }
+            "ccy" => {
+                if let Some(ccy) = c1
+                    && !ccy.trim().is_empty()
+                {
+                    let frac = c2
+                        .as_deref()
+                        .and_then(|s| s.trim().parse::<f64>().ok())
+                        .filter(|&v| v != 0.0);
+                    currency_info.insert(ccy, (frac, c3.filter(|s| !s.trim().is_empty())));
+                }
+            }
+            "sng" => {
+                if let (Some(dt), Some(field), Some(val)) = (c1, c2, c3) {
+                    singles_map.insert((dt, field), val);
+                }
+            }
+            "ps_prec" => {
+                has_custom_precision_setter = true;
             }
             _ => {}
         }
@@ -451,6 +501,98 @@ pub async fn handle_get_counter_context(
     let customer_page =
         customer_arena.search_page(customer_query, customer_start, CUSTOMER_PAGE_LENGTH);
 
+    if has_custom_precision_setter {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+    }
+
+    let default_currency = singles_map
+        .get(&("Global Defaults".to_string(), "default_currency".to_string()))
+        .cloned()
+        .unwrap_or_default();
+    let disable_rounded_total = singles_map
+        .get(&(
+            "Global Defaults".to_string(),
+            "disable_rounded_total".to_string(),
+        ))
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+        != 0;
+    let rounding_method = singles_map
+        .get(&(
+            "System Settings".to_string(),
+            "rounding_method".to_string(),
+        ))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Banker's Rounding (legacy)".to_string());
+    let default_currency_precision = singles_map
+        .get(&(
+            "System Settings".to_string(),
+            "currency_precision".to_string(),
+        ))
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .filter(|&v| v > 0);
+    let use_number_format_from_currency = singles_map
+        .get(&(
+            "System Settings".to_string(),
+            "use_number_format_from_currency".to_string(),
+        ))
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+        != 0;
+    let default_number_format = singles_map
+        .get(&("System Settings".to_string(), "number_format".to_string()))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+
+    let mut company_currencies = Map::new();
+    let mut currency_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for wh in &warehouses {
+        if let Some(co) = wh.company.as_deref().filter(|s| !s.is_empty())
+            && let Some(ccy) = company_currency_map.get(co)
+        {
+            company_currencies.insert(co.to_string(), json!(ccy));
+            currency_names.insert(ccy.clone());
+        }
+    }
+    for cust in &customer_page.customers {
+        if let Some(ccy) = cust.default_currency.as_deref().filter(|s| !s.is_empty()) {
+            currency_names.insert(ccy.to_string());
+        }
+    }
+    if !default_currency.is_empty() {
+        currency_names.insert(default_currency.clone());
+    }
+    for ccy in currency_info.keys() {
+        currency_names.insert(ccy.clone());
+    }
+
+    let mut currencies_json = Map::new();
+    for ccy in currency_names {
+        let (frac, ccy_fmt) = currency_info
+            .get(&ccy)
+            .cloned()
+            .unwrap_or((None, None));
+        let prec = default_currency_precision.unwrap_or_else(|| {
+            let fmt = if use_number_format_from_currency {
+                ccy_fmt.as_deref().or(default_number_format)
+            } else {
+                default_number_format
+            };
+            format_precision(fmt)
+        });
+        currencies_json.insert(
+            ccy,
+            json!({
+                "rate_precision": prec,
+                "amount_precision": prec,
+                "total_precision": prec,
+                "rounded_total_precision": prec,
+                "smallest_currency_fraction_value": frac,
+            }),
+        );
+    }
+
     context.insert("cashier_user".to_string(), json!(auth.user));
     context.insert(
         "background_sales_enabled".to_string(),
@@ -467,8 +609,40 @@ pub async fn handle_get_counter_context(
         json!(customer_page.has_more),
     );
     context.insert("modes_of_payment".to_string(), json!(modes_of_payment));
+    context.insert(
+        "sale_terms".to_string(),
+        json!({
+            "rounding_method": rounding_method,
+            "rounded_total_enabled": !disable_rounded_total,
+            "default_currency": default_currency,
+            "company_currencies": company_currencies,
+            "currencies": currencies_json,
+        }),
+    );
 
     Ok(EngineOutcome::handled(Value::Object(context)))
+}
+
+fn format_precision(fmt: Option<&str>) -> i32 {
+    let Some(f) = fmt.map(str::trim).filter(|s| !s.is_empty()) else {
+        return 2;
+    };
+    match f {
+        "#,###" | "#.###" | "# ###" | "#,##,###" => 0,
+        "#,###.##" | "#.###,##" | "# ###.##" | "# ###,##" | "#'###.##" | "#, ###.##"
+        | "#,##,###.##" => 2,
+        "#,###.###" | "#.###,###" | "# ###.###" | "# ###,###" => 3,
+        "#.########" => 8,
+        _ => {
+            if let Some((_, frac)) = f.rsplit_once('.') {
+                let hashes = frac.chars().filter(|&c| c == '#').count();
+                if hashes > 0 {
+                    return hashes as i32;
+                }
+            }
+            2
+        }
+    }
 }
 
 fn pick_user_default(rows: &[DefaultValueRow], user: &str, key: &str) -> String {
@@ -643,6 +817,29 @@ pub async fn handle_get_sale_status(
                         error: None,
                     }));
                 }
+                let inv_exists: Option<i8> = sqlx::query_scalar(
+                    "SELECT docstatus FROM `tabSales Invoice` WHERE name = ? LIMIT 1",
+                )
+                .bind(inv_name)
+                .fetch_optional(pool)
+                .await?;
+                if inv_exists.is_some() {
+                    return Ok(EngineOutcome::handled(SaleStatusResponse {
+                        client_voucher_id: client_id.clone(),
+                        request_id: None,
+                        status: "needs_review".to_string(),
+                        accepted_at: None,
+                        pending_age_seconds: None,
+                        attempts: 0,
+                        status_url: sale_status_url(&client_id),
+                        voucher_no: Some(inv_name.to_string()),
+                        receipt: None,
+                        error: Some(json!({
+                            "code": "cancelled",
+                            "message": "The posted invoice is no longer submitted. Ask a supervisor to review the sale.",
+                        })),
+                    }));
+                }
             }
         }
     }
@@ -740,10 +937,17 @@ async fn build_posting_status_response(
 
         let Some(receipt) = load_submitted_sale_receipt(pool, inv_name, &printer_type).await?
         else {
-            return Err(EngineError::Validation(
-                "The posted invoice is no longer submitted. Ask a supervisor to review the sale."
-                    .to_string(),
-            ));
+            resp.status = "needs_review".to_string();
+            resp.voucher_no = if inv_name.is_empty() {
+                None
+            } else {
+                Some(inv_name.to_string())
+            };
+            resp.error = Some(json!({
+                "code": "cancelled",
+                "message": "The posted invoice is no longer submitted. Ask a supervisor to review the sale.",
+            }));
+            return Ok(EngineOutcome::handled(resp));
         };
         resp.voucher_no = Some(inv_name.to_string());
         resp.receipt = Some(receipt);
@@ -1039,6 +1243,9 @@ async fn fetch_purchase_list(
         None => return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint)),
     };
 
+    if query.limit_page_length == Some(0) {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+    }
     let limit = query.limit_page_length.unwrap_or(20).clamp(1, 100) as i64;
 
     // Fast path for the primary k6 recovery list query (`fields=["name"]`).

@@ -239,13 +239,17 @@ impl OracleAdmission {
         class: OracleAdmissionClass,
         authenticated: impl Future<Output = bool>,
     ) -> Result<OraclePermit, AdmissionRejection> {
+        let is_auth = match (&self.stock_coordination, class) {
+            (Some(_), OracleAdmissionClass::PythonStockWrite) => authenticated.await,
+            _ => false,
+        };
         let lane = match class {
             OracleAdmissionClass::PythonReport => &self.python_report,
             OracleAdmissionClass::PythonStockWrite => &self.python_stock_write,
         };
         let permit = lane.acquire().await?;
         let turn = match (&self.stock_coordination, class) {
-            (Some(order), OracleAdmissionClass::PythonStockWrite) if authenticated.await => {
+            (Some(order), OracleAdmissionClass::PythonStockWrite) if is_auth => {
                 let Some(turn) = order.python_turn().await else {
                     return Err(AdmissionRejection::QueueTimeout);
                 };

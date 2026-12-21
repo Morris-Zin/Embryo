@@ -289,6 +289,10 @@ pub async fn authorize_profit_request_for_report(
         let mut grants = DocTypeGrants::default();
         let mut unconditional_read = false;
         let mut owner_only_read = false;
+        let mut unconditional_report = false;
+        let mut owner_only_report = false;
+        let mut unconditional_export = false;
+        let mut owner_only_export = false;
         for (role, read, report, export, if_owner) in entries {
             if !auth.roles.contains(role) {
                 continue;
@@ -303,12 +307,24 @@ pub async fn authorize_profit_request_for_report(
             }
             if *report {
                 grants.report = true;
+                if *if_owner {
+                    owner_only_report = true;
+                } else {
+                    unconditional_report = true;
+                }
             }
             if *export {
                 grants.export = true;
+                if *if_owner {
+                    owner_only_export = true;
+                } else {
+                    unconditional_export = true;
+                }
             }
         }
-        grants.if_owner = owner_only_read && !unconditional_read;
+        grants.if_owner = (owner_only_read && !unconditional_read)
+            || (owner_only_report && !unconditional_report)
+            || (owner_only_export && !unconditional_export);
         grants
     };
 

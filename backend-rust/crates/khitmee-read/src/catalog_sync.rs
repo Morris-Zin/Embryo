@@ -213,6 +213,7 @@ pub fn should_reset_catalog(
             !schema_ok
                 || !perm_ok
                 || !scope_ok
+                || prev > now
                 || (now - prev) > Duration::hours(MAX_DELTA_AGE_HOURS)
                 || prev.date() != now.date()
         }
@@ -621,6 +622,11 @@ async fn fetch_catalog_metadata(
                 && let Some(barcode) = barcode_row.barcode.filter(|barcode| !barcode.is_empty())
             {
                 metadata.barcodes.push(barcode);
+            }
+        }
+        for code in chunk {
+            if let Some(metadata) = result.get_mut(code) {
+                metadata.barcode_text = Some(metadata.barcodes.join(" "));
             }
         }
     }

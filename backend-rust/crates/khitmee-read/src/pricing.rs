@@ -120,48 +120,42 @@ fn candidate_active_on(c: &PriceCandidate, today: NaiveDate) -> bool {
     c.valid_from.is_none_or(|d| d <= today) && c.valid_upto.is_none_or(|d| d >= today)
 }
 
+fn matches_case_insensitive(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+        || (a.bytes().any(|x| !x.is_ascii()) && a.to_lowercase() == b.to_lowercase())
+}
+
 fn pick_from_ordered<'a>(
     ordered: &[&'a PriceCandidate],
     target_uom: &str,
     customer_trimmed: Option<&str>,
 ) -> Option<&'a PriceCandidate> {
-    let eligible: Vec<&'a PriceCandidate> = ordered
+    let mut eligible: Vec<&'a PriceCandidate> = ordered
         .iter()
         .copied()
-        .filter(|row| row.uom == target_uom || row.uom.is_empty())
+        .filter(|row| row.uom.is_empty() || matches_case_insensitive(&row.uom, target_uom))
+        .filter(|row| {
+            row.customer.is_empty()
+                || customer_trimmed.is_some_and(|c| matches_case_insensitive(&row.customer, c))
+        })
         .collect();
     if eligible.is_empty() {
         return None;
     }
-    let mut pool: Vec<&'a PriceCandidate> = if let Some(cust) = customer_trimmed {
-        let cust_rows: Vec<&'a PriceCandidate> = eligible
-            .iter()
-            .copied()
-            .filter(|row| row.customer == cust)
-            .collect();
-        if !cust_rows.is_empty() {
-            cust_rows
-        } else {
-            eligible
-                .into_iter()
-                .filter(|row| row.customer.is_empty())
-                .collect()
-        }
-    } else {
-        eligible
-            .into_iter()
-            .filter(|row| row.customer.is_empty())
-            .collect()
-    };
-    pool.sort_by(|a, b| {
-        b.valid_from
-            .cmp(&a.valid_from)
-            .then_with(|| (b.uom == target_uom).cmp(&(a.uom == target_uom)))
+    eligible.sort_by(|a, b| {
+        let a_cust = customer_trimmed.is_some_and(|c| matches_case_insensitive(&a.customer, c));
+        let b_cust = customer_trimmed.is_some_and(|c| matches_case_insensitive(&b.customer, c));
+        let a_uom = matches_case_insensitive(&a.uom, target_uom);
+        let b_uom = matches_case_insensitive(&b.uom, target_uom);
+        b_cust
+            .cmp(&a_cust)
+            .then_with(|| b.valid_from.cmp(&a.valid_from))
+            .then_with(|| b_uom.cmp(&a_uom))
             .then_with(|| b.uom.cmp(&a.uom))
             .then_with(|| b.packing_unit.cmp(&a.packing_unit))
             .then_with(|| b.modified.cmp(&a.modified))
     });
-    for row in pool {
+    for row in eligible {
         let pu = row.packing_unit;
         if pu == 0 || pu == 1 {
             return Some(row);
@@ -180,7 +174,8 @@ pub fn pick_price<'a>(
     let all_refs: Vec<&PriceCandidate> = candidates
         .iter()
         .filter(|row| {
-            row.customer.is_empty() || customer_trimmed.is_some_and(|c| row.customer == c)
+            row.customer.is_empty()
+                || customer_trimmed.is_some_and(|c| matches_case_insensitive(&row.customer, c))
         })
         .collect();
 
@@ -193,11 +188,11 @@ pub fn pick_price<'a>(
     if !req_u.is_empty() {
         let has_initial = all_refs
             .iter()
-            .any(|row| row.uom == req_u || row.uom.is_empty());
+            .any(|row| row.uom.is_empty() || matches_case_insensitive(&row.uom, req_u));
         if has_initial {
             return pick_from_ordered(&all_refs, req_u, customer_trimmed);
         }
-        if !stock_u.is_empty() && req_u != stock_u {
+        if !stock_u.is_empty() && !matches_case_insensitive(req_u, stock_u) {
             return pick_from_ordered(&all_refs, stock_u, customer_trimmed);
         }
         return None;
@@ -811,5 +806,33 @@ mod tests {
             true,
         );
         assert!(sql_fallback.contains("MAX(modified) FROM `tabItem`"));
+    }
+
+    #[test]
+    fn customer_packing_unit_override_falls_back_to_general_price_and_ignores_case() {
+        let candidates = vec![
+            PriceCandidate {
+                price_list_rate: "8.00".parse().unwrap(),
+                uom: "Nos".to_string(),
+                customer: "VIP-CUST".to_string(),
+                valid_from: None,
+                valid_upto: None,
+                packing_unit: 12,
+                modified: None,
+            },
+            PriceCandidate {
+                price_list_rate: "10.00".parse().unwrap(),
+                uom: "Nos".to_string(),
+                customer: String::new(),
+                valid_from: None,
+                valid_upto: None,
+                packing_unit: 0,
+                modified: None,
+            },
+        ];
+        assert_eq!(
+            pick_price_rate(&candidates, Some("nos"), "Nos", Some("vip-cust"), None, false),
+            "10.00".parse::<Decimal>().unwrap()
+        );
     }
 }

@@ -326,6 +326,8 @@ def _catalog_public_rows(rows, warehouse, price_list, customer):
 def _delta_is_stale(since, now):
 	if since is None or now is None:
 		return True
+	if since > now:
+		return True
 	return now - since > MAX_DELTA_AGE
 
 

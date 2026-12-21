@@ -333,7 +333,7 @@ pub async fn process_dirty_slices_scheduled_with_config(
                                 );
                             }
                         } else {
-                            // Superseded or blocked by repost -> stop hammering if blocked.
+                            let _ = release_uncompleted_claim(pool, &claim).await;
                             break;
                         }
                     }
@@ -374,7 +374,8 @@ async fn expand_dirty_ranges_and_reset_claims_inner(
     let reset = sqlx::query(&format!(
         "UPDATE `{}` \
          SET `status` = 'dirty', `claim_token` = NULL, `claim_expires_at` = NULL, `modified` = NOW(6) \
-         WHERE `status` = 'rebuilding' AND `claim_expires_at` < NOW(6)",
+         WHERE (`status` = 'rebuilding' AND `claim_expires_at` < NOW(6)) \
+            OR (`status` = 'failed' AND `modified` < DATE_SUB(NOW(6), INTERVAL 300 SECOND))",
         schema_catalog::TAB_KHITMEE_PROFIT_DAY_STATE
     ))
     .execute(&mut *conn)
@@ -540,6 +541,21 @@ struct DayClaim {
     company: String,
     posting_date: NaiveDate,
     claim_token: String,
+}
+
+async fn release_uncompleted_claim(pool: &Pool<MySql>, claim: &DayClaim) -> Result<(), EngineError> {
+    sqlx::query(&format!(
+        "UPDATE `{}` \
+         SET `status` = 'dirty', `claim_token` = NULL, `claim_expires_at` = NULL, `modified` = NOW(6) \
+         WHERE `company` = ? AND `posting_date` = ? AND `status` = 'rebuilding' AND `claim_token` = ?",
+        schema_catalog::TAB_KHITMEE_PROFIT_DAY_STATE
+    ))
+    .bind(&claim.company)
+    .bind(claim.posting_date)
+    .bind(&claim.claim_token)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Tx 1 of ADR-0001 rebuilder: lock and claim one unblocked dirty past day (`store.py::claim_next_dirty_day`).
