@@ -147,6 +147,7 @@ pub(crate) fn recover_pending_counter_state(
     if let Some(pending) = state.pending_sale.clone() {
         let generation = state.counter_submit_generation.bump();
         state.counter_submission = Some(pending.submission.client_voucher_id.clone());
+        app.set_counter_loading(false);
         app.set_counter_submit_busy(true);
         app.set_counter_sale_review(false);
         app.set_counter_transfer_review(false);
@@ -164,6 +165,7 @@ pub(crate) fn recover_pending_counter_state(
 
     if let Some(transfer) = state.pending_transfer.as_ref() {
         state.counter_submission = Some(transfer.client_voucher_id.clone());
+        app.set_counter_loading(false);
         app.set_counter_submit_busy(false);
         app.set_counter_sale_review(false);
         app.set_counter_transfer_review(true);

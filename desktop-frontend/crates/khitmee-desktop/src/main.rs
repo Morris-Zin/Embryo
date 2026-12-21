@@ -194,12 +194,11 @@ fn clear_counter_session_inner(app: &AppWindow, state: &mut PilotState, preserve
     state.counter_boot_generation.bump();
     state.counter_submit_generation.bump();
     state.counter_print_generation.bump();
-    if preserve_pending {
-        frappe_core::sale_posting::save_counter_recovery(state);
-    } else {
+    frappe_core::sale_posting::save_counter_recovery(state);
+    if !preserve_pending {
         state.clear_counter_submission();
         state.pending_counter_prints.clear();
-        frappe_core::sale_posting::save_counter_recovery(state);
+        state.counter_recovery_owner = None;
     }
     app.set_counter_submit_busy(false);
     app.set_counter_sale_review(false);
@@ -393,7 +392,9 @@ fn load_counter_route(
             clear_invoice_detail(app, state);
         }
         if counter_mode(screen).is_some() {
-            app.set_counter_loading(true);
+            if !state.counter_submission_pending() {
+                app.set_counter_loading(true);
+            }
         } else {
             app.set_shell_busy(true);
         }
@@ -410,6 +411,7 @@ fn load_counter_route(
         }
         0 | 1 | 4 => {
             if state.counter_submission_pending() {
+                app.set_counter_loading(false);
                 return;
             }
             let mode = counter_mode(screen).expect("editable counter screen");
