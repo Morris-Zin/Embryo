@@ -27,6 +27,7 @@ LINK_FILTER_DOCTYPES = {
 	"cost_center": "Cost Center",
 	"project": "Project",
 	"territory": "Territory",
+	"sales_person": "Sales Person",
 }
 MULTI_SELECT_LINK_FILTERS = frozenset({"cost_center", "project"})
 

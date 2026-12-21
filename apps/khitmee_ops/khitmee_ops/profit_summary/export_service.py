@@ -741,7 +741,13 @@ def _whitelist():
 	return lambda function: function
 
 
-@_whitelist()
+def _whitelist_post():
+	if frappe is not None and hasattr(frappe, "whitelist"):
+		return frappe.whitelist(methods=["POST"])
+	return lambda function: function
+
+
+@_whitelist_post()
 def enqueue_profit_csv_export(filters: dict | str | None = None) -> ExportEnqueueResult:
 	_require_frappe()
 	if isinstance(filters, str):

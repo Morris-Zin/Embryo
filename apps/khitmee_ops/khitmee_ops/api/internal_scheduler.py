@@ -28,7 +28,7 @@ try:  # pragma: no cover - offline unit tests stub frappe before import
 except ImportError:  # pragma: no cover
 	frappe = None
 
-_LIVE_SITE_HOSTS = ("khitmee.localhost",)
+_LOCAL_NON_LIVE_SITES = ("bench-loadtest.localhost", "test_site", "frontend", "localhost", "127.0.0.1")
 _DEFAULT_DEV_TOKEN = "khitmee-local-parity"
 _MIN_LIVE_TOKEN_LEN = 16
 _REPOST_ENTRIES_METHOD = "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries"
@@ -48,7 +48,16 @@ def _current_site(frappe_mod) -> str:
 
 
 def _is_live_site(site: str) -> bool:
-	return bool(site) and (site in _LIVE_SITE_HOSTS or site.endswith(".khitmee.localhost"))
+	normalized = str(site or "").strip().lower()
+	if not normalized:
+		return True
+	if normalized in _LOCAL_NON_LIVE_SITES:
+		return False
+	return True
+
+
+def _compare_secret(left: str, right: str) -> bool:
+	return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 
 def _get_header(frappe_mod, name: str) -> str:
@@ -104,15 +113,15 @@ def authorize_internal_scheduler(frappe_mod=None) -> str:
 	req_parity_token = _get_header(fm, "X-Khitmee-Parity-Token")
 	req_auth = _get_header(fm, "Authorization")
 
-	if expected_token and req_parity_token and hmac.compare_digest(req_parity_token, expected_token):
+	if expected_token and req_parity_token and _compare_secret(req_parity_token, expected_token):
 		return "token:x-khitmee-parity-token"
 
 	if expected_token and req_auth:
 		parts = req_auth.split(None, 1)
-		if len(parts) == 2 and parts[0].lower() == "bearer" and hmac.compare_digest(parts[1].strip(), expected_token):
+		if len(parts) == 2 and parts[0].lower() == "bearer" and _compare_secret(parts[1].strip(), expected_token):
 			return "token:bearer"
 
-	if oracle_auth and req_auth and hmac.compare_digest(req_auth, oracle_auth):
+	if oracle_auth and req_auth and _compare_secret(req_auth, oracle_auth):
 		return "token:oracle-auth"
 
 	session = getattr(fm, "session", None)

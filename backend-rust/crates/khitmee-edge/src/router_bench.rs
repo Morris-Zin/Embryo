@@ -218,6 +218,7 @@ fn bench_state(oracle_url: String) -> AppState {
         db_maintenance_pool_max: 3,
         stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
+            background_sales_enabled: false,
         ignore_csrf: false,
         scheduler_enabled: false,
         scheduler_only: false,

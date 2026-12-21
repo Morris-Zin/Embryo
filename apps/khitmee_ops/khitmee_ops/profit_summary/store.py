@@ -950,6 +950,15 @@ def on_stock_voucher_change(doc, method=None) -> None:
 		return
 	company = _doc_value(doc, "company")
 	posting_date = _as_date_string(_doc_value(doc, "posting_date"))
+	if doctype == "Landed Cost Voucher":
+		receipt_rows = _doc_value(doc, "purchase_receipts") or []
+		for row in receipt_rows:
+			ref_dt = _doc_value(row, "receipt_document_type")
+			ref_name = _doc_value(row, "receipt_document")
+			if ref_dt in ("Purchase Receipt", "Purchase Invoice") and ref_name:
+				ref_date = _as_date_string(_require_frappe().db.get_value(ref_dt, ref_name, "posting_date"))
+				if ref_date and (not posting_date or ref_date < posting_date):
+					posting_date = ref_date
 	name = _doc_value(doc, "name")
 	if company and posting_date and name:
 		record_dirty_range(company, posting_date, doctype, name)

@@ -313,7 +313,8 @@ fn build_fallback_preflight_branch_sql(
          STRAIGHT_JOIN `{tab_sii}` AS `sii`{sii_hint} ON `sii`.`parent` = `si`.`name` \
          STRAIGHT_JOIN `tabPacked Item` AS `pi` ON `pi`.`parent` = `si`.`name` \
            AND `pi`.`parenttype` = 'Sales Invoice' \
-           AND `pi`.`parent_item` = `sii`.`item_code` \
+           AND ((COALESCE(`pi`.`parent_detail_docname`, '') != '' AND `pi`.`parent_detail_docname` = `sii`.`name`) \
+                OR (COALESCE(`pi`.`parent_detail_docname`, '') = '' AND `pi`.`parent_item` = `sii`.`item_code`)) \
            AND `pi`.`docstatus` = 1 \
          STRAIGHT_JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
          WHERE {where_sql}"
@@ -326,7 +327,7 @@ fn build_fallback_preflight_branch_sql(
            AND `ri`.`docstatus` = 1 \
            AND `ri`.`is_return` = 1 \
            AND `ri`.`posting_date` BETWEEN {from_q} AND {to_q} \
-           AND `ri`.`return_against` IS NOT NULL \
+           AND COALESCE(`ri`.`return_against`, '') != '' \
            AND EXISTS ( \
              SELECT 1 \
              FROM `{tab_si}` AS `si` \
@@ -490,7 +491,7 @@ mod tests {
         assert_eq!(sql.matches("UNION ALL").count(), 2);
         assert!(sql.contains("STRAIGHT_JOIN `tabPacked Item` AS `pi`"));
         assert!(sql.contains("SELECT `rii`.`name` AS `input_row`"));
-        assert!(sql.contains("`ri`.`return_against` IS NOT NULL"));
+        assert!(sql.contains("COALESCE(`ri`.`return_against`, '') != ''"));
         assert!(sql.contains("WHERE `si`.`name` = `ri`.`return_against` AND"));
         assert!(sql.contains("FROM `tabWarehouse` AS `parent`"));
         assert!(!sql.contains("`si`.`customer`"));
@@ -521,7 +522,7 @@ mod tests {
         assert!(
             branches
                 .returns
-                .contains("`ri`.`return_against` IS NOT NULL")
+                .contains("COALESCE(`ri`.`return_against`, '') != ''")
         );
         assert!(!branches.returns.contains("tabPacked Item"));
 

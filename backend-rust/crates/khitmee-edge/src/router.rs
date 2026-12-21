@@ -325,17 +325,34 @@ async fn stream_csv_download(meta: ExportDownloadMeta) -> Response {
         }
     };
     let stream = ReaderStream::with_capacity(file, 65_536);
-    let disp = format!("attachment; filename=\"{}\"", meta.filename);
+    let safe_filename: String = meta
+        .filename
+        .chars()
+        .filter(|c| c.is_ascii() && !c.is_ascii_control() && *c != '"' && *c != '\\')
+        .collect();
+    let filename = if safe_filename.is_empty() {
+        "profit_export.csv".to_string()
+    } else {
+        safe_filename
+    };
+    let disp = format!("attachment; filename=\"{filename}\"");
+    let content_type = http::HeaderValue::from_str(&meta.content_type)
+        .unwrap_or_else(|_| http::HeaderValue::from_static("text/csv; charset=utf-8"));
     Response::builder()
         .status(StatusCode::OK)
-        .header(http::header::CONTENT_TYPE, meta.content_type)
+        .header(http::header::CONTENT_TYPE, content_type)
         .header(http::header::CONTENT_DISPOSITION, disp)
         .header(http::header::CACHE_CONTROL, "private, no-store")
         .header("X-Content-Type-Options", "nosniff")
         .header("X-Khitmee-Handled-By", "khitmee-edge")
         .header("X-Khitmee-Edge-Handler", "rust")
         .body(Body::from_stream(stream))
-        .unwrap()
+        .unwrap_or_else(|_| {
+            Response::builder()
+                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                .body(Body::from("Failed to build download response"))
+                .expect("static 500 response")
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -865,7 +882,9 @@ fn parse_voucher_items(val: Option<&Value>) -> Result<Vec<VoucherItemInput>, Eng
             .map(ToString::to_string);
         let rate = match obj.get("rate") {
             None | Some(Value::Null) => None,
-            Some(v) => Some(parse_decimal(v).unwrap_or(Decimal::ZERO)),
+            Some(v) => Some(parse_decimal(v).ok_or_else(|| {
+                EngineError::Validation(format!("Invalid rate for item {item_code}"))
+            })?),
         };
         out.push(VoucherItemInput {
             item_code,
@@ -1001,14 +1020,22 @@ fn classify_route(method: &Method, path: &str) -> HotRoute {
             | "/api/method/khitmee_ops.profit_summary.export_service.download_profit_csv_export",
         ) => HotRoute::DownloadExport,
         (&Method::GET, p)
-            if p.starts_with("/api/resource/Purchase%20Receipt")
-                || p.starts_with("/api/resource/Purchase Receipt")
-                || p.starts_with("/api/resource/Purchase%20Invoice")
-                || p.starts_with("/api/resource/Purchase Invoice") =>
+            if matches_resource_doctype(p, "/api/resource/Purchase%20Receipt")
+                || matches_resource_doctype(p, "/api/resource/Purchase Receipt")
+                || matches_resource_doctype(p, "/api/resource/Purchase%20Invoice")
+                || matches_resource_doctype(p, "/api/resource/Purchase Invoice") =>
         {
             HotRoute::PurchaseRecovery
         }
         _ => HotRoute::DirectProxy,
+    }
+}
+
+fn matches_resource_doctype(path: &str, prefix: &str) -> bool {
+    match path.strip_prefix(prefix) {
+        Some("") => true,
+        Some(rest) => rest.starts_with('/'),
+        None => false,
     }
 }
 
@@ -1050,6 +1077,15 @@ async fn dispatch_request(State(state): State<AppState>, req: Request) -> Respon
         .unwrap_or("");
 
     let route = classify_route(&method, path);
+    if has_forbidden_site_header(&headers) {
+        state.metrics.in_flight.fetch_sub(1, Ordering::Relaxed);
+        state
+            .metrics
+            .record_error(started.elapsed().as_micros() as u64);
+        return engine_error_to_response(EngineError::Permission(
+            "Refusing forbidden site khitmee.localhost".to_string(),
+        ));
+    }
     let body_bytes = match to_bytes(body, state.config.max_body_bytes).await {
         Ok(b) => b,
         Err(_) => {
@@ -1138,39 +1174,18 @@ async fn execute_hot_route(
     body_bytes: Bytes,
     started: Instant,
 ) -> (Response, &'static str, Option<&'static str>) {
-    // Strict site isolation (#32 §2): refuse live dev site `khitmee.localhost` (HTTP 403),
-    // and fail-closed proxy any `X-Frappe-Site-Name` != configured pool site.
-    if let Some(req_site) = headers
-        .get("x-frappe-site-name")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        if req_site.eq_ignore_ascii_case("khitmee.localhost") {
-            state
-                .metrics
-                .record_error(started.elapsed().as_micros() as u64);
-            return (
-                engine_error_to_response(EngineError::Permission(
-                    "Refusing forbidden site khitmee.localhost".to_string(),
-                )),
-                "khitmee-edge",
-                None,
-            );
-        }
-        if !req_site.eq_ignore_ascii_case(&state.config.site_name) {
-            return proxy_fallback(
-                state,
-                FallbackReason::UnknownEdgeCase("site_mismatch".to_string()),
-                method,
-                uri,
-                headers,
-                body_bytes,
-                None,
-                started,
-            )
-            .await;
-        }
+    if has_site_mismatch_header(&headers, &state.config.site_name) {
+        return proxy_fallback(
+            state,
+            FallbackReason::UnknownEdgeCase("site_mismatch".to_string()),
+            method,
+            uri,
+            headers,
+            body_bytes,
+            None,
+            started,
+        )
+        .await;
     }
 
     if is_multipart_form_data(headers) {
@@ -1488,19 +1503,21 @@ async fn execute_hot_route(
             if uri.path().contains('+') || purchase_recovery_has_unsupported_params(&params) {
                 Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint))
             } else {
-                let query = parse_purchase_recovery_query(uri.path(), &params);
-                state.read.purchase_recovery(&auth, &query).await.map(|o| {
-                    map_outcome(o, |data| {
-                        let body = json!({"data": data}).to_string();
-                        Response::builder()
-                            .status(StatusCode::OK)
-                            .header(http::header::CONTENT_TYPE, "application/json")
-                            .header("X-Khitmee-Handled-By", "khitmee-edge")
-                            .header("X-Khitmee-Edge-Handler", "rust")
-                            .body(Body::from(body))
-                            .unwrap()
-                    })
-                })
+                match parse_purchase_recovery_query(uri.path(), &params) {
+                    Some(query) => state.read.purchase_recovery(&auth, &query).await.map(|o| {
+                        map_outcome(o, |data| {
+                            let body = json!({"data": data}).to_string();
+                            Response::builder()
+                                .status(StatusCode::OK)
+                                .header(http::header::CONTENT_TYPE, "application/json")
+                                .header("X-Khitmee-Handled-By", "khitmee-edge")
+                                .header("X-Khitmee-Edge-Handler", "rust")
+                                .body(Body::from(body))
+                                .unwrap()
+                        })
+                    }),
+                    None => Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint)),
+                }
             }
         }
         HotRoute::DirectProxy => Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint)),
@@ -1730,21 +1747,44 @@ fn gross_profit_capacity_response(
         .unwrap()
 }
 
+fn has_forbidden_site_header(headers: &HeaderMap) -> bool {
+    headers.get_all("x-frappe-site-name").iter().any(|v| {
+        v.to_str()
+            .ok()
+            .map(str::trim)
+            .is_some_and(|s| s.eq_ignore_ascii_case("khitmee.localhost"))
+    })
+}
+
+fn has_site_mismatch_header(headers: &HeaderMap, configured_site: &str) -> bool {
+    headers.get_all("x-frappe-site-name").iter().any(|v| {
+        match v.to_str() {
+            Ok(raw) => {
+                let s = raw.trim();
+                !s.is_empty() && !s.eq_ignore_ascii_case(configured_site)
+            }
+            Err(_) => true,
+        }
+    })
+}
+
 fn has_non_session_auth_credentials(headers: &HeaderMap) -> bool {
-    let Some(value) = headers
-        .get(http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-    else {
-        return false;
-    };
-    let mut parts = value.split(' ');
-    let scheme = parts.next().unwrap_or_default();
-    let credential = parts.next().unwrap_or_default();
-    matches!(
-        scheme.to_ascii_lowercase().as_str(),
-        "basic" | "bearer" | "token"
-    ) && !credential.is_empty()
-        && parts.next().is_none()
+    headers
+        .get_all(http::header::AUTHORIZATION)
+        .iter()
+        .any(|val| {
+            let Ok(value) = val.to_str() else {
+                return true;
+            };
+            let mut parts = value.split(' ');
+            let scheme = parts.next().unwrap_or_default();
+            let credential = parts.next().unwrap_or_default();
+            matches!(
+                scheme.to_ascii_lowercase().as_str(),
+                "basic" | "bearer" | "token"
+            ) && !credential.is_empty()
+                && parts.next().is_none()
+        })
 }
 
 fn is_bounded_fast_invoice_page(report_name: &str, filter_map: &Map<String, Value>) -> bool {
@@ -2080,7 +2120,10 @@ fn purchase_recovery_has_unsupported_params(params: &Map<String, Value>) -> bool
     UNSUPPORTED_KEYS.iter().any(|k| params.contains_key(*k))
 }
 
-fn parse_purchase_recovery_query(path: &str, params: &Map<String, Value>) -> PurchaseRecoveryQuery {
+fn parse_purchase_recovery_query(
+    path: &str,
+    params: &Map<String, Value>,
+) -> Option<PurchaseRecoveryQuery> {
     let decoded = url_decode(path);
     let trimmed = decoded.trim_end_matches('/');
     let rest = trimmed.strip_prefix("/api/resource/").unwrap_or("");
@@ -2090,28 +2133,37 @@ fn parse_purchase_recovery_query(path: &str, params: &Map<String, Value>) -> Pur
         .next()
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
-    let filters = parse_json_value(params.get("filters"))
-        .ok()
-        .filter(|v| !v.is_null());
-    let fields = parse_json_value(params.get("fields"))
-        .ok()
-        .and_then(|v| {
-            v.as_array().map(|arr| {
-                arr.iter()
-                    .filter_map(|x| x.as_str().map(ToString::to_string))
-                    .collect()
-            })
-        });
+    let filters = match params.get("filters") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.trim().is_empty() => None,
+        Some(v) => {
+            let parsed = parse_json_value(Some(v)).ok()?;
+            if parsed.is_null() { None } else { Some(parsed) }
+        }
+    };
+    let fields = match params.get("fields") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.trim().is_empty() => None,
+        Some(v) => {
+            let parsed = parse_json_value(Some(v)).ok()?;
+            let arr = parsed.as_array()?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                out.push(item.as_str()?.to_string());
+            }
+            Some(out)
+        }
+    };
     let limit_page_length = params
         .get("limit_page_length")
         .map(|_| param_usize(params, "limit_page_length", 20));
-    PurchaseRecoveryQuery {
+    Some(PurchaseRecoveryQuery {
         doctype,
         name,
         filters,
         fields,
         limit_page_length,
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2391,6 +2443,7 @@ mod tests {
             db_maintenance_pool_max: 3,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
+            background_sales_enabled: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -2619,6 +2672,7 @@ mod tests {
             db_maintenance_pool_max: 3,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
+            background_sales_enabled: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -3320,6 +3374,7 @@ mod tests {
             db_maintenance_pool_max: 3,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
+            background_sales_enabled: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -3498,6 +3553,7 @@ mod tests {
             db_maintenance_pool_max: 3,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
+            background_sales_enabled: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -3579,6 +3635,7 @@ mod tests {
             db_maintenance_pool_max: 3,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
+            background_sales_enabled: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -3710,6 +3767,7 @@ mod tests {
             db_maintenance_pool_max: 3,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
+            background_sales_enabled: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -3863,6 +3921,7 @@ mod tests {
             db_maintenance_pool_max: 3,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
+            background_sales_enabled: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -3999,6 +4058,7 @@ mod tests {
             db_maintenance_pool_max: 3,
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
+            background_sales_enabled: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,

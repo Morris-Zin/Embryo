@@ -183,6 +183,7 @@ pub struct ItemPriceCandidate {
     pub item_code: String,
     pub uom: Option<String>,
     pub customer: Option<String>,
+    pub currency: Option<String>,
     pub packing_unit: i32,
     pub price_list_rate: Decimal,
     pub valid_from: Option<NaiveDate>,
@@ -639,6 +640,7 @@ pub fn validate_sale_set_a(
             &uom,
             &item.stock_uom,
             &cust.name,
+            &g.company_currency,
             conversion_factor,
             !pl.price_not_uom_dependent,
         )?;
@@ -985,6 +987,7 @@ fn resolve_item_price(
     requested_uom: &str,
     stock_uom: &str,
     customer: &str,
+    company_currency: &str,
     conversion_factor: Decimal,
     scale_stock_rate: bool,
 ) -> Result<Option<Decimal>, FallbackReason> {
@@ -996,8 +999,16 @@ fn resolve_item_price(
         return Ok(None);
     }
 
-    // Fail closed if any candidate uses `packing_unit > 0` (#22 §1).
-    if matching.iter().any(|p| p.packing_unit > 0) {
+    if matching.iter().any(|p| {
+        p.currency
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|c| !c.is_empty() && !c.eq_ignore_ascii_case(company_currency))
+    }) {
+        return Err(FallbackReason::MultiCurrency);
+    }
+
+    if matching.iter().any(|p| p.packing_unit != 0) {
         return Err(FallbackReason::UnknownEdgeCase(
             "packing_unit_price".to_string(),
         ));
@@ -1408,6 +1419,7 @@ mod tests {
                 item_code: "KM-00001".to_string(),
                 uom: Some("Nos".to_string()),
                 customer: None,
+                currency: Some("USD".to_string()),
                 packing_unit: 0,
                 price_list_rate: dec("38.09"),
                 valid_from: None,
@@ -1523,6 +1535,7 @@ mod tests {
                 item_code: "KM-00001".to_string(),
                 uom: Some("Nos".to_string()),
                 customer: Some("KM-CUST-0030".to_string()),
+                currency: Some("USD".to_string()),
                 packing_unit: 0,
                 price_list_rate: dec("500"),
                 valid_from: None,
@@ -1532,6 +1545,7 @@ mod tests {
                 item_code: "KM-00001".to_string(),
                 uom: Some("Box".to_string()),
                 customer: None,
+                currency: Some("USD".to_string()),
                 packing_unit: 0,
                 price_list_rate: dec("4500"),
                 valid_from: None,
@@ -1545,6 +1559,7 @@ mod tests {
             "Box",
             "Nos",
             "KM-CUST-0030",
+            "USD",
             dec("10"),
             true,
         )
@@ -1559,6 +1574,7 @@ mod tests {
             item_code: "KM-00001".to_string(),
             uom: Some("Nos".to_string()),
             customer: None,
+            currency: Some("USD".to_string()),
             packing_unit: 0,
             price_list_rate: dec("500"),
             valid_from: None,
@@ -1571,6 +1587,7 @@ mod tests {
             "Box",
             "Nos",
             "KM-CUST-0030",
+            "USD",
             dec("10"),
             true,
         )
@@ -1584,6 +1601,7 @@ mod tests {
             "Box",
             "Nos",
             "KM-CUST-0030",
+            "USD",
             dec("10"),
             false,
         )
@@ -2025,6 +2043,7 @@ mod tests {
                 item_code: "KM-00001".to_string(),
                 uom: Some("Nos".to_string()),
                 customer: None,
+                currency: Some("USD".to_string()),
                 packing_unit: 0,
                 price_list_rate: dec("100"),
                 valid_from: NaiveDate::from_ymd_opt(2026, 1, 1),
@@ -2036,6 +2055,7 @@ mod tests {
                 item_code: "KM-00001".to_string(),
                 uom: Some("Nos".to_string()),
                 customer: None,
+                currency: Some("USD".to_string()),
                 packing_unit: 0,
                 price_list_rate: dec("200"),
                 valid_from: NaiveDate::from_ymd_opt(2026, 6, 1),
@@ -2050,10 +2070,37 @@ mod tests {
             "Nos",
             "Nos",
             "KM-CUST-0030",
+            "USD",
             Decimal::ONE,
             true,
         )
         .unwrap();
         assert_eq!(resolved, Some(dec("200")));
+    }
+
+    #[test]
+    fn item_price_rejects_mismatched_currency() {
+        let prices = vec![ItemPriceCandidate {
+            item_code: "KM-00001".to_string(),
+            uom: Some("Nos".to_string()),
+            customer: None,
+            currency: Some("MMK".to_string()),
+            packing_unit: 0,
+            price_list_rate: dec("100000"),
+            valid_from: None,
+            modified: None,
+        }];
+        let err = resolve_item_price(
+            &prices,
+            "KM-00001",
+            "Nos",
+            "Nos",
+            "KM-CUST-0030",
+            "USD",
+            Decimal::ONE,
+            true,
+        )
+        .unwrap_err();
+        assert!(matches!(err, FallbackReason::MultiCurrency));
     }
 }

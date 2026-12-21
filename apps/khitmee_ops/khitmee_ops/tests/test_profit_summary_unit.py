@@ -954,7 +954,7 @@ class TestTriggersAndStore(unittest.TestCase):
 		delete_sql = indexes.REPOST_TRIGGER_DDLS["khitmee_riv_before_delete_dirty_range"]
 		self.assertIn("AFTER INSERT ON `tabRepost Item Valuation`", insert_sql)
 		self.assertIn("NEW.`docstatus` = 1 AND NEW.`status` = 'Completed'", insert_sql)
-		self.assertIn("NOT (OLD.`docstatus` = 1 AND OLD.`status` = 'Completed')", update_sql)
+		self.assertIn("NOT (OLD.`docstatus` <=> 1 AND OLD.`status` <=> 'Completed')", update_sql)
 		self.assertIn("BEFORE DELETE ON `tabRepost Item Valuation`", delete_sql)
 		self.assertIn("OLD.`docstatus` = 1 AND OLD.`status` = 'Completed'", delete_sql)
 		for sql in (insert_sql, update_sql, delete_sql):

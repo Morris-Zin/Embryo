@@ -40,6 +40,11 @@ doc_events = {
 			"khitmee_ops.api.catalog.record_item_catalog_tombstone",
 		],
 	},
+	"Item Barcode": {
+		"after_insert": "khitmee_ops.api.search.invalidate_item_search_cache",
+		"on_update": "khitmee_ops.api.search.invalidate_item_search_cache",
+		"on_trash": "khitmee_ops.api.search.invalidate_item_search_cache",
+	},
 	"Purchase Invoice": {
 		"before_submit": "khitmee_ops.api.stock_locks.lock_purchase_invoice_stock",
 		"before_cancel": "khitmee_ops.api.stock_locks.lock_stock_voucher_before_cancel",
@@ -71,6 +76,8 @@ doc_events = {
 		"on_cancel": _profit_stock_voucher_hook,
 	},
 	"Landed Cost Voucher": {
+		"before_submit": "khitmee_ops.api.stock_locks.lock_stock_voucher_before_submit",
+		"before_cancel": "khitmee_ops.api.stock_locks.lock_stock_voucher_before_cancel",
 		"on_submit": _profit_stock_voucher_hook,
 		"on_cancel": _profit_stock_voucher_hook,
 	},
@@ -98,5 +105,5 @@ scheduler_events = {
 after_request = ["khitmee_ops.api.memory.maybe_trim_heap"]
 before_request = ["khitmee_ops.api.invoice_series.install_series_dispatchers"]
 before_job = ["khitmee_ops.api.invoice_series.install_series_dispatchers"]
-after_install = "khitmee_ops.setup.invoice_series.ensure_invoice_series_audit"
-after_migrate = "khitmee_ops.setup.invoice_series.ensure_invoice_series_audit"
+after_install = "khitmee_ops.setup.indexes.ensure_runtime_database_objects"
+after_migrate = "khitmee_ops.setup.indexes.ensure_runtime_database_objects"

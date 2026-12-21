@@ -133,9 +133,7 @@ async fn main() -> anyhow::Result<()> {
     if let Ok(tok) = std::env::var("KHITMEE_PRINT_TOKEN") {
         read_cfg.print_token = tok;
     }
-    if let Ok(bg) = std::env::var("KHITMEE_BACKGROUND_SALES") {
-        read_cfg.background_sales_enabled = matches!(bg.trim(), "1" | "true" | "True");
-    }
+    read_cfg.background_sales_enabled = config.background_sales_enabled;
     read_cfg.redis_url = Some(config.redis_cache_url.clone());
     read_cfg.db_name = Some(config.db_name.clone());
     let read: Arc<dyn ReadEngine> = Arc::new(DirectReadEngine::with_config(
@@ -321,6 +319,7 @@ mod tests {
             redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
             stock_lock_protocol: StockLockProtocol::Legacy,
             fastpath_bin_first: false,
+            background_sales_enabled: false,
             scheduler_enabled: false,
             scheduler_only: false,
             scheduler_interval_secs: 60,

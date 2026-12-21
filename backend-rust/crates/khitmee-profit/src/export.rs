@@ -716,6 +716,13 @@ pub async fn enqueue_export(
         let job_site = auth.site.clone();
         let job_filters = filters.clone();
         tokio::spawn(async move {
+            struct LocalExportGuard(String);
+            impl Drop for LocalExportGuard {
+                fn drop(&mut self) {
+                    unregister_local_export(&self.0);
+                }
+            }
+            let _guard = LocalExportGuard(export_log_name.clone());
             let res = run_streaming_csv_export_job(
                 job_pool,
                 job_config,
@@ -724,7 +731,6 @@ pub async fn enqueue_export(
                 job_filters,
             )
             .await;
-            unregister_local_export(&export_log_name);
             if let Err(err) = res {
                 tracing::error!(
                     export_log_name = %export_log_name,
@@ -1041,7 +1047,6 @@ pub async fn run_streaming_csv_export_job(
             .map_err(|e| EngineError::Internal(format!("create export dir failed: {e}")))?;
     }
 
-    // 2. Start 30-second heartbeat task (`#22` §5) with instant Notify shutdown (<0.1ms).
     let heartbeat_failed = Arc::new(AtomicBool::new(false));
     let heartbeat_stop = Arc::new(tokio::sync::Notify::new());
     let hb_handle = spawn_export_heartbeat(
@@ -1050,6 +1055,25 @@ pub async fn run_streaming_csv_export_job(
         Arc::clone(&heartbeat_failed),
         Arc::clone(&heartbeat_stop),
     );
+    struct HeartbeatAndTmpGuard {
+        stop: Arc<tokio::sync::Notify>,
+        abort: tokio::task::AbortHandle,
+        tmp_path: Option<PathBuf>,
+    }
+    impl Drop for HeartbeatAndTmpGuard {
+        fn drop(&mut self) {
+            self.stop.notify_one();
+            self.abort.abort();
+            if let Some(path) = self.tmp_path.take() {
+                remove_file_quietly(&path);
+            }
+        }
+    }
+    let mut cleanup_guard = HeartbeatAndTmpGuard {
+        stop: Arc::clone(&heartbeat_stop),
+        abort: hb_handle.abort_handle(),
+        tmp_path: Some(tmp_path.clone()),
+    };
 
     let result = stream_export_to_tmp(
         &pool,
@@ -1061,9 +1085,10 @@ pub async fn run_streaming_csv_export_job(
     )
     .await;
 
-    // Wake and stop heartbeat task immediately (zero 1-second sleep tail!).
     heartbeat_stop.notify_one();
     let _ = hb_handle.await;
+    cleanup_guard.tmp_path = None;
+    drop(cleanup_guard);
 
     match result {
         Ok(row_count) => {

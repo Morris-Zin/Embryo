@@ -176,15 +176,20 @@ impl ReadEngine for DirectReadEngine {
             ));
         }
 
-        // Batched DocType read check (0 SQL queries for Administrator, 1 UNION query for non-Admin).
-        let required_doctypes: &[&str] = if req.include_rates {
+        let has_customer = req
+            .customer
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|c| !c.is_empty());
+        let required_doctypes: &[&str] = if req.include_rates && has_customer {
+            &["Item", "Warehouse", "Price List", "Customer"]
+        } else if req.include_rates {
             &["Item", "Warehouse", "Price List"]
         } else {
             &["Item", "Warehouse"]
         };
         let perm_checks = check_doctypes_read(&self.pool, auth, required_doctypes).await?;
 
-        // 1. Item read permission (before warehouse/price list, matching `_require_counter_user`).
         match perm_checks.get("Item") {
             Some(DocTypeReadCheck::Allowed) => {}
             Some(DocTypeReadCheck::Fallback(reason)) => {
@@ -197,7 +202,27 @@ impl ReadEngine for DirectReadEngine {
             }
         }
 
-        // 2. Fail closed on restricted Warehouse / Company / Price List User Permissions.
+        if req.include_rates && has_customer {
+            match perm_checks.get("Customer") {
+                Some(DocTypeReadCheck::Allowed) => {}
+                Some(DocTypeReadCheck::Fallback(reason)) => {
+                    return Ok(EngineOutcome::fallback(reason.clone()));
+                }
+                _ => {
+                    return Err(EngineError::Permission(
+                        "No read permission for Customer".to_string(),
+                    ));
+                }
+            }
+            if auth.has_user_permissions_for("Customer")
+                || auth.has_user_permissions_for("Customer Group")
+            {
+                return Ok(EngineOutcome::fallback(
+                    FallbackReason::RestrictedUserPermissions,
+                ));
+            }
+        }
+
         if auth.has_user_permissions_for("Warehouse") || auth.has_user_permissions_for("Company") {
             return Ok(EngineOutcome::fallback(
                 FallbackReason::RestrictedUserPermissions,

@@ -605,6 +605,13 @@ impl DirectLedgerEngine {
             (rt, adj)
         };
 
+        if !g.disable_rounded_total && rounded_total <= Decimal::ZERO {
+            tx.rollback().await?;
+            return Ok(EngineOutcome::Fallback(FallbackReason::UnknownEdgeCase(
+                "zero_rounded_total".to_string(),
+            )));
+        }
+
         let payable_total = if !rounding_adjustment.is_zero() && !rounded_total.is_zero() {
             rounded_total
         } else {
@@ -1331,6 +1338,12 @@ impl DirectLedgerEngine {
             let inward_rate = decimal_from_python_f64(
                 decimal_to_clean_f64(outward_value) / decimal_to_clean_f64(line.transfer_qty),
             );
+            if out_sle.consumed_unit_rate <= Decimal::ZERO || inward_rate <= Decimal::ZERO {
+                tx.rollback().await?;
+                return Ok(EngineOutcome::Fallback(FallbackReason::UnknownEdgeCase(
+                    "zero_valuation_rate_transfer".to_string(),
+                )));
+            }
 
             // Incoming leg into target warehouse
             let dst_state = val_states
@@ -1705,7 +1718,7 @@ impl DirectLedgerEngine {
     ) -> Result<Option<(SubmitSaleResponse, i8, i32)>, EngineError> {
         let si_sql = format!(
             "SELECT `name`, `company`, `posting_date`, `set_warehouse`, `customer`, \
-                    `currency`, `rounded_total`, `grand_total`, `docstatus` \
+                    `currency`, `rounded_total`, `grand_total`, `disable_rounded_total`, `docstatus` \
              FROM `{TAB_SALES_INVOICE}` WHERE `name` = ? LIMIT 1"
         );
         let Some(si_row) = sqlx::query(&si_sql)
@@ -1727,7 +1740,8 @@ impl DirectLedgerEngine {
             .unwrap_or_else(|| "USD".to_string());
         let rounded_total: Decimal = si_row.try_get("rounded_total")?;
         let grand_total: Decimal = si_row.try_get("grand_total")?;
-        let payable = if !rounded_total.is_zero() {
+        let disable_rounded_total: i8 = si_row.try_get("disable_rounded_total")?;
+        let payable = if disable_rounded_total == 0 && !rounded_total.is_zero() {
             rounded_total
         } else {
             grand_total
@@ -2709,23 +2723,40 @@ fn append_company_and_guards_rs10(
     sql.push_str("(EXISTS(SELECT 1 FROM `tabProperty Setter` WHERE `doc_type` = ");
     push_sql_str(sql, target_doctype);
     sql.push_str(
-        " AND `field_name` = 'naming_series' AND `property` = 'default' LIMIT 1) \
+        " AND ((`field_name` = 'naming_series' AND `property` IN ('default', 'options')) OR `property` = 'autoname') LIMIT 1) \
          OR EXISTS(SELECT 1 FROM `tabDocument Naming Rule` WHERE `document_type` = ",
     );
     push_sql_str(sql, target_doctype);
     sql.push_str(
         " AND `disabled` = 0 LIMIT 1)) AS `has_custom_naming`, \
-         (EXISTS(SELECT 1 FROM `tabServer Script` WHERE `disabled` = 0 AND `script_type` = 'DocType Event' AND `reference_doctype` = ",
+         (EXISTS(SELECT 1 FROM `tabServer Script` WHERE `disabled` = 0 AND `script_type` = 'DocType Event' AND `reference_doctype` IN (",
     );
+    let script_doctypes: &[&str] = if target_doctype == "Sales Invoice" {
+        &[
+            "Sales Invoice",
+            "Sales Invoice Item",
+            "Sales Invoice Payment",
+            "Stock Ledger Entry",
+            "GL Entry",
+            "Payment Ledger Entry",
+            "Bin",
+        ]
+    } else {
+        &[
+            "Stock Entry",
+            "Stock Entry Detail",
+            "Stock Ledger Entry",
+            "GL Entry",
+            "Bin",
+        ]
+    };
+    push_sql_str_list(sql, script_doctypes.iter().copied());
+    sql.push_str(") LIMIT 1) OR EXISTS(SELECT 1 FROM `tabWorkflow` WHERE `is_active` = 1 AND `document_type` = ");
     push_sql_str(sql, target_doctype);
-    sql.push_str(" LIMIT 1) OR EXISTS(SELECT 1 FROM `tabWorkflow` WHERE `is_active` = 1 AND `document_type` = ");
-    push_sql_str(sql, target_doctype);
-    sql.push_str(
-        " LIMIT 1)) AS `has_active_hooks_or_workflow`, \
+    sql.push_str(" LIMIT 1)) AS `has_active_hooks_or_workflow`, \
          EXISTS(SELECT 1 FROM `tabAccounting Period` ap \
                 INNER JOIN `tabClosed Document` cd ON cd.`parent` = ap.`name` \
-                WHERE ap.`company` = ",
-    );
+                WHERE ap.`company` = ");
     push_sql_str(sql, company);
     sql.push_str(" AND ap.`start_date` <= ");
     push_sql_date(sql, posting_date);
@@ -2829,7 +2860,7 @@ fn append_common_item_uom_sle_rtt2(
             push_sql_str(sql, item_code);
             sql.push_str(" AND `warehouse` = ");
             push_sql_str(sql, warehouse);
-            sql.push_str(" AND `is_cancelled` = 0 ORDER BY `posting_datetime` DESC, `creation` DESC LIMIT 1)");
+            sql.push_str(" AND `is_cancelled` = 0 ORDER BY `posting_datetime` DESC, `creation` DESC, `name` DESC LIMIT 1)");
         }
         sql.push_str(";\n");
     }
@@ -2976,7 +3007,7 @@ fn build_sale_rtt2_sql(
         for chunk in item_codes.chunks(LOCK_BATCH_SIZE) {
             let _ = write!(
                 sql,
-                "SELECT 21 AS `__rs`, `item_code`, `uom`, `customer`, `packing_unit`, \
+                "SELECT 21 AS `__rs`, `item_code`, `uom`, `customer`, `currency`, `packing_unit`, \
                         `price_list_rate`, NULLIF(CAST(`valid_from` AS CHAR), '0000-00-00') AS `valid_from`, `modified` \
                  FROM `{TAB_ITEM_PRICE}` WHERE `price_list` = "
             );
@@ -3370,6 +3401,7 @@ fn parse_sale_rtt2_rows(
                         item_code: r.try_get("item_code")?,
                         uom: r.try_get("uom")?,
                         customer: r.try_get("customer")?,
+                        currency: r.try_get("currency")?,
                         packing_unit: r.try_get("packing_unit")?,
                         price_list_rate: r.try_get("price_list_rate")?,
                         valid_from,
@@ -3732,18 +3764,24 @@ fn precision_from_number_format(fmt: Option<&str>) -> i32 {
     let Some(f) = fmt.map(str::trim).filter(|s| !s.is_empty()) else {
         return 2;
     };
-    if let Some((_, frac)) = f.rsplit_once('.') {
-        let hashes = frac.chars().filter(|&c| c == '#').count();
-        if hashes > 0 {
-            return hashes as i32;
+    match f {
+        "#,###" | "#.###" | "# ###" => 0,
+        "#,###.##" | "#.###,##" | "# ###.##" | "# ###,##" | "#'###.##" | "#, ###.##"
+        | "#,##,###.##" | "#,##,###" => {
+            if f == "#,##,###" { 0 } else { 2 }
         }
-    } else if let Some((_, frac)) = f.rsplit_once(',')
-        && frac.len() <= 3
-        && frac.chars().all(|c| c == '#')
-    {
-        return frac.len() as i32;
+        "#,###.###" | "#.###,###" | "# ###.###" | "# ###,###" => 3,
+        "#.########" => 8,
+        _ => {
+            if let Some((_, frac)) = f.rsplit_once('.') {
+                let hashes = frac.chars().filter(|&c| c == '#').count();
+                if hashes > 0 {
+                    return hashes as i32;
+                }
+            }
+            2
+        }
     }
-    2
 }
 
 fn compute_projected_qty(actual_qty: Decimal, bin: &BinAndSleSnapshot) -> Decimal {
@@ -5126,5 +5164,19 @@ mod tests {
         );
         assert_eq!(rounded_equal.margin_type.as_deref(), Some(""));
         assert_eq!(rounded_equal.rate_with_margin, Decimal::new(10004, 3));
+    }
+
+    #[test]
+    fn precision_from_number_format_matches_frappe_formats() {
+        assert_eq!(precision_from_number_format(Some("#,###")), 0);
+        assert_eq!(precision_from_number_format(Some("#.###")), 0);
+        assert_eq!(precision_from_number_format(Some("#,##,###")), 0);
+        assert_eq!(precision_from_number_format(Some("#,###.##")), 2);
+        assert_eq!(precision_from_number_format(Some("#.###,##")), 2);
+        assert_eq!(precision_from_number_format(Some("#,##,###.##")), 2);
+        assert_eq!(precision_from_number_format(Some("#,###.###")), 3);
+        assert_eq!(precision_from_number_format(Some("#.###,###")), 3);
+        assert_eq!(precision_from_number_format(Some("#.########")), 8);
+        assert_eq!(precision_from_number_format(None), 2);
     }
 }

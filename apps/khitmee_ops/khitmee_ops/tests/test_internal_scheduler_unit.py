@@ -93,7 +93,7 @@ class TestInternalSchedulerHook(unittest.TestCase):
 			self.assertEqual(sched.authorize_internal_scheduler(fm4), "session:Administrator")
 
 	def test_refuses_live_site_with_missing_weak_or_default_token(self):
-		for live_site in ("khitmee.localhost", "shop.khitmee.localhost"):
+		for live_site in ("khitmee.localhost", "shop.khitmee.localhost", "erp.khitmee.com", ""):
 			for bad_tok in ("", "short", "khitmee-local-parity"):
 				fm, _ = _fake_frappe(site=live_site, user="Administrator", headers={"X-Khitmee-Parity-Token": bad_tok})
 				with mock.patch.dict(
@@ -103,6 +103,11 @@ class TestInternalSchedulerHook(unittest.TestCase):
 				):
 					with self.assertRaises(_FakePermissionError):
 						sched.authorize_internal_scheduler(fm)
+
+		fm_non_ascii, _ = _fake_frappe(site="erp.khitmee.com", user="Guest", headers={"Authorization": "Bearer café-token"})
+		with mock.patch.dict(os.environ, {"KHITMEE_SCHEDULER_TOKEN": "prod-sched-token-32bytes-abcdef123456"}, clear=False):
+			with self.assertRaises(_FakePermissionError):
+				sched.authorize_internal_scheduler(fm_non_ascii)
 
 		# Live site succeeds ONLY with explicit strong KHITMEE_SCHEDULER_TOKEN
 		strong = "prod-sched-token-32bytes-abcdef123456"
