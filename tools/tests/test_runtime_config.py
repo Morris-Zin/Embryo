@@ -16,6 +16,7 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         self.assertIn("khitmee_stock_lock_protocol", compose)
         self.assertIn("healthcheck:", compose)
         self.assertIn("/api/method/ping", compose)
+        self.assertNotIn("Host: ${FRAPPE_SITE_NAME_HEADER:-localhost}", compose)
 
     def test_mariadb_enforces_acid_durability_and_pool_tuning(self) -> None:
         mariadb = (RUNTIME_DIR / "mariadb.yaml").read_text(encoding="utf-8")
@@ -55,6 +56,7 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         self.assertIn('o: "size=4m,mode=1770,uid=1000,gid=1000"', prod)
         self.assertIn("--log-bin=mariadb-bin", prod)
         self.assertIn("--binlog-format=ROW", prod)
+        self.assertIn("--log-bin-trust-function-creators=1", prod)
         self.assertIn(
             "./nginx-prod-edge.conf.template:/templates/nginx/frappe.conf.template:ro",
             prod,
