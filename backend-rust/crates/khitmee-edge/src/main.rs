@@ -145,9 +145,35 @@ async fn main() -> anyhow::Result<()> {
     let metrics = Arc::new(EdgeMetrics::default());
 
     if config.scheduler_only {
+        let liveness_router = axum::Router::new().route(
+            "/livez",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({
+                    "status": "ok",
+                    "service": "khitmee-scheduler",
+                }))
+            }),
+        );
+        let liveness_listener = tokio::net::TcpListener::bind(config.bind_addr)
+            .await
+            .map_err(|err| {
+                anyhow::anyhow!(
+                    "failed to bind scheduler liveness listener on {}: {err}",
+                    config.bind_addr
+                )
+            })?;
+        let liveness_task = tokio::spawn(async move {
+            if let Err(err) = axum::serve(liveness_listener, liveness_router)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+            {
+                tracing::error!(error = %err, "scheduler liveness server error");
+            }
+        });
         let mut ticker = tokio::time::interval(Duration::from_secs(config.scheduler_interval_secs));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         tracing::info!(
+            bind_addr = %config.bind_addr,
             interval_secs = config.scheduler_interval_secs,
             "khitmee-edge scheduler-only loop listening"
         );
@@ -159,9 +185,11 @@ async fn main() -> anyhow::Result<()> {
                         tracing::warn!(error = %err, "scheduler dirty-rebuilder tick failed");
                     }
                 }
-                _ = shutdown_signal() => return Ok(()),
+                _ = shutdown_signal() => break,
             }
         }
+        liveness_task.abort();
+        return Ok(());
     }
 
     // Lightweight Tokio background scheduler replacing the 96 MiB Python `scheduler` container.
@@ -210,7 +238,11 @@ async fn main() -> anyhow::Result<()> {
         match tokio::net::UnixListener::bind(&sock_path) {
             Ok(uds_listener) => {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o666));
+                let mode = std::env::var("KHITMEE_EDGE_SOCKET_MODE")
+                    .ok()
+                    .and_then(|raw| u32::from_str_radix(raw.trim().trim_start_matches("0o"), 8).ok())
+                    .unwrap_or(0o660);
+                let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(mode));
                 let uds_app = app.clone();
                 let cleanup_path = sock_path.clone();
                 tracing::info!(edge_socket = %sock_path.display(), "khitmee-edge unix socket listening");

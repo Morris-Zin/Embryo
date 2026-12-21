@@ -591,7 +591,12 @@ def _failure_code(error):
 
 def _record_failure(name, token, code, *, retry_items=None):
 	row = _locked(name)
-	if not row or row.status != "posting" or row.claim_token != token:
+	if (
+		not row
+		or row.status != "posting"
+		or row.claim_token != token
+		or (getattr(row, "claim_until", None) is not None and _ready(row))
+	):
 		frappe.db.rollback()
 		return 0
 	if (

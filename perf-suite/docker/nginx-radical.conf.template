@@ -9,6 +9,7 @@ upstream edge-server {
 # removing the old Python cap-2 write starvation while keeping Oracle routes bounded.
 limit_conn_zone $server_name zone=rad_edge_write:1m;
 limit_conn_zone $server_name zone=rad_edge_read:1m;
+limit_conn_zone $server_name zone=rad_edge_export:1m;
 limit_conn_zone $server_name zone=rad_oracle_savedocs:1m;
 limit_conn_zone $server_name zone=rad_oracle_general:1m;
 limit_conn_zone $server_name zone=rad_login_conn:1m;
@@ -149,6 +150,7 @@ server {
 	# Streaming Rust Profit CSV Export Enqueue & Download (unbuffered zero-copy stream).
 	location ~ ^/api/method/khitmee_ops\.(api\.profit_export\.(enqueue_export|download_export)|profit_summary\.export_service\.(enqueue_profit_csv_export|download_profit_csv_export))$ {
 		limit_except GET POST HEAD { deny all; }
+		limit_conn rad_edge_export 4;
 		set $upstream_pool export;
 		proxy_buffering off;
 		proxy_http_version 1.1;
@@ -157,7 +159,7 @@ server {
 		proxy_set_header X-Frappe-Site-Name ${FRAPPE_SITE_NAME_HEADER};
 		proxy_set_header Host $host;
 		proxy_set_header Connection "";
-		proxy_read_timeout ${PROXY_READ_TIMEOUT};
+		proxy_read_timeout 180s;
 		proxy_request_buffering on;
 		proxy_next_upstream off;
 		proxy_redirect off;

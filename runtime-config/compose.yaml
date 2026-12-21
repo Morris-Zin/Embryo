@@ -1,10 +1,14 @@
+x-logging-defaults: &logging_defaults
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 x-customizable-image: &customizable_image
-  # By default the image used only contains the `frappe` and `erpnext` apps.
-  # See https://github.com/frappe/frappe_docker/blob/main/docs/02-setup/02-build-setup.md#define-custom-apps
-  # about using custom images.
   image: ${CUSTOM_IMAGE:-frappe/erpnext}:${CUSTOM_TAG:-$ERPNEXT_VERSION}
   pull_policy: ${PULL_POLICY:-always}
   restart: ${RESTART_POLICY:-unless-stopped}
+  logging: *logging_defaults
 
 x-depends-on-configurator: &depends_on_configurator
   depends_on:
@@ -23,7 +27,6 @@ services:
     entrypoint:
       - bash
       - -c
-    # add redis_socketio for backward compatibility
     command:
       - >
         ls -1 apps > sites/apps.txt;
@@ -34,12 +37,14 @@ services:
         bench set-config -g redis_socketio "redis://$$REDIS_QUEUE";
         bench set-config -gp socketio_port $$SOCKETIO_PORT;
         bench set-config -g chromium_path /usr/lib/chromium/chromium-headless-shell;
+        if [ -n "$$KHITMEE_STOCK_LOCK_PROTOCOL" ]; then bench set-config -g khitmee_stock_lock_protocol "$$KHITMEE_STOCK_LOCK_PROTOCOL"; fi;
     environment:
       DB_HOST: ${DB_HOST:-}
       DB_PORT: ${DB_PORT:-}
       REDIS_CACHE: ${REDIS_CACHE:-}
       REDIS_QUEUE: ${REDIS_QUEUE:-}
       SOCKETIO_PORT: 9000
+      KHITMEE_STOCK_LOCK_PROTOCOL: ${KHITMEE_STOCK_LOCK_PROTOCOL:-}
     depends_on: {}
     restart: on-failure
 
@@ -51,6 +56,12 @@ services:
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
       GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
+    healthcheck:
+      test: ["CMD", "curl", "-sS", "-o", "/dev/null", "--max-time", "3", "http://127.0.0.1:8000/api/method/ping"]
+      start_period: 20s
+      interval: 15s
+      timeout: 5s
+      retries: 3
 
   frontend:
     <<: *customizable_image
@@ -71,8 +82,16 @@ services:
     volumes:
       - sites:/home/frappe/frappe-bench/sites
     depends_on:
-      - backend
-      - websocket
+      backend:
+        condition: service_healthy
+      websocket:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sS -o /dev/null --max-time 3 http://127.0.0.1:${NGINX_LISTEN_PORT:-8080}/api/method/ping"]
+      start_period: 15s
+      interval: 15s
+      timeout: 5s
+      retries: 3
 
   websocket:
     <<: [*depends_on_configurator, *customizable_image]
@@ -86,7 +105,7 @@ services:
   queue-short:
     <<: *backend_defaults
     platform: linux/amd64
-    command: bench worker --queue short,default
+    command: bench worker --queue sale-posting,short,default
 
   queue-long:
     <<: *backend_defaults
@@ -98,6 +117,5 @@ services:
     platform: linux/amd64
     command: bench schedule
 
-# ERPNext requires local assets access (Frappe does not)
 volumes:
   sites:

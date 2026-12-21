@@ -736,7 +736,7 @@ async fn rebuild_claimed_day(pool: &Pool<MySql>, claim: &DayClaim) -> Result<boo
     .bind(claim.posting_date)
     .fetch_optional(&mut *tx)
     .await?;
-    if blocked.is_some() || !verify_repost_triggers_installed(pool).await? {
+    if blocked.is_some() || !crate::summary::verify_repost_triggers_installed_on_conn(&mut tx).await? {
         tx.rollback().await?;
         return Ok(false);
     }
@@ -1404,87 +1404,173 @@ pub async fn cleanup_expired_exports(
     .fetch_all(pool)
     .await?;
 
-    if rows.is_empty() {
-        return Ok(0);
-    }
-
     let mut expired_count: u64 = 0;
-    let mut tx = pool.begin().await?;
+    let mut paths_to_delete: Vec<std::path::PathBuf> = Vec::new();
+    if !rows.is_empty() {
+        let mut tx = pool.begin().await?;
 
-    for row in rows {
-        let name: String = row.try_get("name")?;
-        let export_uuid: String = row
-            .try_get::<Option<String>, _>("export_uuid")
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+        for row in rows {
+            let name: String = row.try_get("name")?;
+            let export_uuid: String = row
+                .try_get::<Option<String>, _>("export_uuid")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
 
-        let state = sqlx::query(&format!(
-            "SELECT `status`, `expires_at`, `modified` \
-             FROM `{}` WHERE `name` = ? FOR UPDATE",
-            schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
-        ))
-        .bind(&name)
-        .fetch_optional(&mut *tx)
-        .await?;
+            let state = sqlx::query(&format!(
+                "SELECT `status`, `expires_at`, `modified` \
+                 FROM `{}` WHERE `name` = ? FOR UPDATE",
+                schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
+            ))
+            .bind(&name)
+            .fetch_optional(&mut *tx)
+            .await?;
 
-        let Some(state_row) = state else {
-            continue;
-        };
-        let status: String = state_row
-            .try_get::<Option<String>, _>("status")
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let expires_at: Option<NaiveDateTime> = state_row
-            .try_get::<Option<NaiveDateTime>, _>("expires_at")
-            .ok()
-            .flatten();
-        let modified: Option<NaiveDateTime> = state_row
-            .try_get::<Option<NaiveDateTime>, _>("modified")
-            .ok()
-            .flatten();
+            let Some(state_row) = state else {
+                continue;
+            };
+            let status: String = state_row
+                .try_get::<Option<String>, _>("status")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let expires_at: Option<NaiveDateTime> = state_row
+                .try_get::<Option<NaiveDateTime>, _>("expires_at")
+                .ok()
+                .flatten();
+            let modified: Option<NaiveDateTime> = state_row
+                .try_get::<Option<NaiveDateTime>, _>("modified")
+                .ok()
+                .flatten();
 
-        if expires_at.is_none_or(|exp| exp > now_dt) {
-            continue;
-        }
-        if status == "Running"
-            && let Some(mod_dt) = modified
-            && mod_dt + Duration::seconds(EXPORT_TIMEOUT_SECONDS) > now_dt
-        {
-            continue;
-        }
+            if expires_at.is_none_or(|exp| exp > now_dt) {
+                continue;
+            }
+            if status == "Running"
+                && let Some(mod_dt) = modified
+                && mod_dt + Duration::seconds(EXPORT_TIMEOUT_SECONDS) > now_dt
+            {
+                continue;
+            }
 
-        if !export_uuid.is_empty()
-            && let Ok((tmp_path, final_path)) =
-                resolve_export_paths(config, &config.site_name, &export_uuid)
-        {
-            let sqlite_path =
-                tmp_path.with_file_name(format!("{export_uuid}.csv.tmp.ledger.sqlite"));
-            let scope_tmp = final_path.with_file_name(format!("{export_uuid}.csv.scope.json.tmp"));
-            let scope_final = final_path.with_file_name(format!("{export_uuid}.csv.scope.json"));
-            for path in [&tmp_path, &final_path, &sqlite_path, &scope_tmp, &scope_final] {
-                remove_file_quietly(path);
+            if !export_uuid.is_empty()
+                && let Ok((tmp_path, final_path)) =
+                    resolve_export_paths(config, &config.site_name, &export_uuid)
+            {
+                let sqlite_path =
+                    tmp_path.with_file_name(format!("{export_uuid}.csv.tmp.ledger.sqlite"));
+                let scope_tmp =
+                    final_path.with_file_name(format!("{export_uuid}.csv.scope.json.tmp"));
+                let scope_final =
+                    final_path.with_file_name(format!("{export_uuid}.csv.scope.json"));
+                paths_to_delete.extend([tmp_path, final_path, sqlite_path, scope_tmp, scope_final]);
+            }
+
+            if status != "Expired" {
+                sqlx::query(&format!(
+                    "UPDATE `{}` \
+                     SET `status` = 'Expired', `active_dedupe_key` = NULL, `modified` = ? \
+                     WHERE `name` = ?",
+                    schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
+                ))
+                .bind(now_dt)
+                .bind(&name)
+                .execute(&mut *tx)
+                .await?;
+                expired_count += 1;
             }
         }
 
-        if status != "Expired" {
-            sqlx::query(&format!(
-                "UPDATE `{}` \
-                 SET `status` = 'Expired', `active_dedupe_key` = NULL, `modified` = ? \
-                 WHERE `name` = ?",
-                schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
-            ))
-            .bind(now_dt)
-            .bind(&name)
-            .execute(&mut *tx)
-            .await?;
-            expired_count += 1;
+        tx.commit().await?;
+    }
+
+    for path in &paths_to_delete {
+        remove_file_quietly(path);
+    }
+
+    match sqlx::query_scalar::<_, String>(&format!(
+        "SELECT `export_uuid` FROM `{}` WHERE `status` != 'Expired' AND `export_uuid` IS NOT NULL",
+        schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
+    ))
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => {
+            let active_uuids: std::collections::HashSet<String> = rows.into_iter().collect();
+            if let Some(export_dir) = resolve_export_paths(
+                config,
+                &config.site_name,
+                "00000000-0000-0000-0000-000000000000",
+            )
+            .ok()
+            .and_then(|(_, final_path)| final_path.parent().map(std::path::Path::to_path_buf))
+            {
+                sweep_orphan_export_files(
+                    &export_dir,
+                    &active_uuids,
+                    std::time::Duration::from_secs(6 * 3600),
+                );
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "skipping orphan export file sweep because active export query failed"
+            );
         }
     }
 
-    tx.commit().await?;
+    let seg_dir = crate::segment_store::resolve_segment_dir(config, &config.site_name);
+    let _ = crate::segment_store::sweep_segment_store(
+        &seg_dir,
+        800,
+        std::time::Duration::from_secs(3600),
+    );
+    let snap_dir = crate::stock_snapshot::resolve_snapshot_dir(config, &config.site_name);
+    let _ = crate::stock_snapshot::sweep_stock_snapshots(
+        &snap_dir,
+        512,
+        std::time::Duration::from_secs(3600),
+    );
+
     Ok(expired_count)
+}
+
+fn sweep_orphan_export_files(
+    dir: &std::path::Path,
+    active_uuids: &std::collections::HashSet<String>,
+    orphan_age: std::time::Duration,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Some(uuid_prefix) = name.split('.').next() else {
+            continue;
+        };
+        if active_uuids.contains(uuid_prefix) {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        if now.duration_since(modified).unwrap_or_default() >= orphan_age
+            && std::fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 async fn ensure_day_state_on_conn(
@@ -2006,5 +2092,29 @@ mod tests {
         // The FIRST failure is the one surfaced after all lanes ran.
         let err = first_error.expect("first error recorded");
         assert!(matches!(err, EngineError::Internal(ref msg) if msg == "boom"));
+    }
+
+    #[test]
+    fn sweep_orphan_export_files_preserves_active_uuids_and_deletes_orphans() {
+        let dir = std::env::temp_dir().join(format!(
+            "khitmee_export_sweep_{}_{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let active_id = "11111111-1111-1111-1111-111111111111";
+        let orphan_id = "22222222-2222-2222-2222-222222222222";
+        std::fs::write(dir.join(format!("{active_id}.csv")), b"keep").unwrap();
+        std::fs::write(dir.join(format!("{orphan_id}.csv.tmp")), b"drop").unwrap();
+        std::fs::write(dir.join(format!("{orphan_id}.csv.scope.json")), b"drop").unwrap();
+
+        let mut active = std::collections::HashSet::new();
+        active.insert(active_id.to_owned());
+
+        let removed = sweep_orphan_export_files(&dir, &active, std::time::Duration::ZERO);
+        assert_eq!(removed, 2);
+        assert!(dir.join(format!("{active_id}.csv")).exists());
+        assert!(!dir.join(format!("{orphan_id}.csv.tmp")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
