@@ -6,3 +6,14 @@ ERPNext's core profit calculation remains untouched because it is the permanent 
 
 - Core ERPNext can be upgraded and compared without maintaining a forked Gross Profit implementation.
 - Dirty or incomplete days cannot be treated as additive profit and must be rebuilt or evaluated live before they are trusted.
+
+## Formal Verification
+
+`tools/tla/specs/ProfitDayRebuild.tla` models the three-transaction dirty-day rebuild (`rebuild_claimed_day`):
+
+- `MarkDirty`: invoice or repost trigger incrementing `dirty_generation` on a day.
+- `Claim`: Tx 1 claiming a dirty day with a fresh `claim_token` lease.
+- `TakeSnapshot`: Tx 2 `REPEATABLE READ` snapshot observing `dirtyGen`.
+- `ExpireClaim`: claim lease expiration before Tx 3 commits, enabling re-claim.
+- `Publish`: Tx 3 `FOR UPDATE` conditional CAS verifying `claim_token` and marking the day `clean` only when `dirty_generation` matches the snapshotted generation.
+- `AbortStale`: worker aborting when its claim token or lease is superseded.

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 COMPOSE_DIR="${COMPOSE_DIR:-runtime-config}"
 COMPOSE_FILES="${COMPOSE_FILES:-compose.yaml:mariadb.yaml:redis.yaml:prod.yaml}"
@@ -10,7 +11,8 @@ DB_PASSWORD="${DB_PASSWORD:?DB_PASSWORD is required}"
 
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DEST_DIR="${BACKUP_ROOT}/${SITE_NAME}/${TIMESTAMP}"
-mkdir -p "${DEST_DIR}"
+mkdir -p -m 0700 "${BACKUP_ROOT}/${SITE_NAME}" "${DEST_DIR}"
+chmod 0700 "${BACKUP_ROOT}/${SITE_NAME}" "${DEST_DIR}"
 
 IFS=':' read -r -a FILE_LIST <<< "${COMPOSE_FILES}"
 COMPOSE_ARGS=()

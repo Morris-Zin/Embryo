@@ -84,6 +84,8 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
 
         backup = (ROOT / "tools" / "ops" / "backup_site.sh").read_text(encoding="utf-8")
         restore = (ROOT / "tools" / "ops" / "restore_verify.sh").read_text(encoding="utf-8")
+        self.assertIn("umask 077", backup)
+        self.assertIn("chmod 0700", backup)
         self.assertIn("--single-transaction", backup)
         self.assertIn("--master-data=2", backup)
         self.assertIn("sha256sum", backup)

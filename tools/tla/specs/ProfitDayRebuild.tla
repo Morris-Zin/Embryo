@@ -1,18 +1,4 @@
 ---------------------------- MODULE ProfitDayRebuild ----------------------------
-(*
-TLA+ abstraction of ADR 0001 three-transaction dirty-day profit rebuild in
-backend-rust/crates/khitmee-profit/src/scheduler.rs::rebuild_claimed_day().
-
-Action to implementation mapping:
-  MarkDirty      invoice/repost trigger incrementing dirty_generation on a day
-  Claim          Tx 1 claiming a dirty day with a fresh claim_token lease
-  TakeSnapshot   Tx 2 REPEATABLE READ consistent snapshot observing dirtyGen
-  ExpireClaim    claim lease expiring before Tx 3 commits, allowing re-claim
-  Publish        Tx 3 FOR UPDATE conditional CAS checking claim_token and
-                 marking the day clean only if dirty_generation matches the
-                 snapshotted generation
-  AbortStale     worker aborting when its claim token or lease is superseded
-*)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Workers, MaxGen, MaxClaims, CheckCas
