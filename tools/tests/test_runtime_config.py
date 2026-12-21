@@ -48,8 +48,20 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         self.assertIn("KHITMEE_SALE_POSTING_HOOK_URL:", prod)
         self.assertIn("queue-sale-posting:", prod)
         self.assertIn("http://127.0.0.1:8088/livez", prod)
+        self.assertIn("http://127.0.0.1:8089/livez", prod)
         self.assertIn("--log-bin=mariadb-bin", prod)
         self.assertIn("--binlog-format=ROW", prod)
+        self.assertIn(
+            "./nginx-prod-edge.conf.template:/templates/nginx/frappe.conf.template:ro",
+            prod,
+        )
+
+        prod_nginx = (RUNTIME_DIR / "nginx-prod-edge.conf.template").read_text(encoding="utf-8")
+        self.assertIn("unix:/run/khitmee-sock/edge.sock", prod_nginx)
+        self.assertIn("upstream socketio-server", prod_nginx)
+        self.assertIn("limit_conn rad_edge_export 4;", prod_nginx)
+        self.assertIn("internal_scheduler", prod_nginx)
+        self.assertIn("/internal/parity/", prod_nginx)
 
     def test_dockerfile_and_nginx_and_backup_scripts_are_hardened(self) -> None:
         dockerfile = (ROOT / "backend-rust" / "Dockerfile").read_text(encoding="utf-8")
@@ -73,6 +85,8 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         self.assertIn("sha256sum", backup)
         self.assertNotIn("/var/run/docker.sock", backup)
         self.assertIn("sha256sum -c SHA256SUMS", restore)
+        self.assertNotIn("| head", restore)
+        self.assertIn("awk 'NR <= 40 { print }'", restore)
 
 
 if __name__ == "__main__":

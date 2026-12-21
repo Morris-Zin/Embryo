@@ -1488,25 +1488,36 @@ pub async fn cleanup_expired_exports(
         remove_file_quietly(path);
     }
 
-    let active_uuids: std::collections::HashSet<String> = sqlx::query_scalar(&format!(
+    match sqlx::query_scalar::<_, String>(&format!(
         "SELECT `export_uuid` FROM `{}` WHERE `status` != 'Expired' AND `export_uuid` IS NOT NULL",
         schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
     ))
     .fetch_all(pool)
     .await
-    .unwrap_or_default()
-    .into_iter()
-    .collect();
-
-    if let Some(export_dir) = resolve_export_paths(config, &config.site_name, "00000000-0000-0000-0000-000000000000")
-        .ok()
-        .and_then(|(_, final_path)| final_path.parent().map(std::path::Path::to_path_buf))
     {
-        sweep_orphan_export_files(
-            &export_dir,
-            &active_uuids,
-            std::time::Duration::from_secs(6 * 3600),
-        );
+        Ok(rows) => {
+            let active_uuids: std::collections::HashSet<String> = rows.into_iter().collect();
+            if let Some(export_dir) = resolve_export_paths(
+                config,
+                &config.site_name,
+                "00000000-0000-0000-0000-000000000000",
+            )
+            .ok()
+            .and_then(|(_, final_path)| final_path.parent().map(std::path::Path::to_path_buf))
+            {
+                sweep_orphan_export_files(
+                    &export_dir,
+                    &active_uuids,
+                    std::time::Duration::from_secs(6 * 3600),
+                );
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "skipping orphan export file sweep because active export query failed"
+            );
+        }
     }
 
     let seg_dir = crate::segment_store::resolve_segment_dir(config, &config.site_name);

@@ -148,6 +148,7 @@ services:
   frontend:
     volumes:
       - sites:/home/frappe/frappe-bench/sites
+      - ./nginx-prod-edge.conf.template:/templates/nginx/frappe.conf.template:ro
       - edge-sock:/run/khitmee-sock
     depends_on:
       backend:

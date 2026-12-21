@@ -16,7 +16,7 @@ fi
 gzip -t "${BACKUP_DIR}/database.sql.gz"
 tar -tzf "${BACKUP_DIR}/site-files.tar.gz" >/dev/null
 
-HEADER="$(gzip -dc "${BACKUP_DIR}/database.sql.gz" | head -n 40)"
+HEADER="$(gzip -dc "${BACKUP_DIR}/database.sql.gz" | awk 'NR <= 40 { print }')"
 if ! grep -q "CHANGE MASTER TO\|MariaDB dump\|MySQL dump" <<< "${HEADER}"; then
 	echo "SQL dump header verification failed in ${BACKUP_DIR}/database.sql.gz" >&2
 	exit 1
