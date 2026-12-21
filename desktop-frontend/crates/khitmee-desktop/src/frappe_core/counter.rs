@@ -1690,26 +1690,109 @@ pub(crate) fn load_fixture_catalog(
 }
 
 #[cfg(feature = "encrypted-catalog")]
+fn default_catalog_data_dir() -> std::path::PathBuf {
+    if let Ok(path) = env::var("KHITMEE_NATIVE_DATA_DIR") {
+        if !path.trim().is_empty() {
+            return std::path::PathBuf::from(path);
+        }
+    }
+    if let Ok(path) = env::var("KHITMEE_STATE_DIR") {
+        if !path.trim().is_empty() {
+            return std::path::PathBuf::from(path).join("catalog");
+        }
+    }
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        if !local.is_empty() {
+            return std::path::PathBuf::from(local).join("Khitmee").join("catalog");
+        }
+    }
+    env::temp_dir().join("khitmee-native-pilot")
+}
+
+#[cfg(feature = "encrypted-catalog")]
+fn catalog_scope(
+    base_url: &str,
+    username: &str,
+    warehouse: &str,
+    price_list: &str,
+    customer: Option<&str>,
+) -> String {
+    serde_json::to_string(&["erp", base_url, username, warehouse, price_list, customer.unwrap_or("")])
+        .unwrap_or_else(|_| format!("erp|{base_url}|{username}|{warehouse}|{price_list}|{}", customer.unwrap_or("")))
+}
+
+#[cfg(feature = "encrypted-catalog")]
+fn quarantine_corrupt_catalog(db_path: &std::path::Path) {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    for suffix in ["", "-wal", "-shm"] {
+        let candidate = if suffix.is_empty() {
+            db_path.to_path_buf()
+        } else {
+            let mut raw = db_path.as_os_str().to_os_string();
+            raw.push(suffix);
+            std::path::PathBuf::from(raw)
+        };
+        if candidate.exists() {
+            let mut quarantined = candidate.as_os_str().to_os_string();
+            quarantined.push(format!(".corrupt-{stamp}"));
+            let _ = std::fs::rename(&candidate, quarantined);
+        }
+    }
+}
+
+#[cfg(feature = "encrypted-catalog")]
+fn is_corrupt_key_error(err: &(dyn std::error::Error + 'static)) -> bool {
+    if err.downcast_ref::<std::io::Error>().is_some() {
+        return false;
+    }
+    let text = err.to_string().to_ascii_lowercase();
+    text.contains("invalid catalog key length")
+        || text.contains("decrypt")
+        || text.contains("dpapi")
+        || text.contains("cryptunprotectdata")
+}
+
+#[cfg(feature = "encrypted-catalog")]
+fn open_catalog_store_with_recovery(
+    key_path: &std::path::Path,
+    db_path: &std::path::Path,
+) -> Result<EncryptedStore, Box<dyn std::error::Error + Send + Sync>> {
+    let key = match load_or_create_key(key_path) {
+        Ok(key) => key,
+        Err(error) if key_path.exists() && is_corrupt_key_error(error.as_ref()) => {
+            quarantine_corrupt_catalog(db_path);
+            let _ = std::fs::remove_file(key_path);
+            load_or_create_key(key_path)?
+        }
+        Err(error) => return Err(error),
+    };
+    match EncryptedStore::open(db_path, &hex_key(&key)) {
+        Ok(store) => Ok(store),
+        Err(error) if db_path.exists() && khitmee_catalog::is_corruption_error(error.as_ref()) => {
+            quarantine_corrupt_catalog(db_path);
+            EncryptedStore::open(db_path, &hex_key(&key))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(feature = "encrypted-catalog")]
 pub(crate) fn load_live_catalog_scoped(
     client: &ErpClient,
     config: &ErpRuntimeConfig,
     warehouse: &str,
     customer: Option<&str>,
 ) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
-    let data_dir = env::var("KHITMEE_NATIVE_DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| env::temp_dir().join("khitmee-native-pilot"));
+    let data_dir = default_catalog_data_dir();
     let key_path = data_dir.join("catalog.key");
     let db_path = data_dir.join("catalog-live.sqlite");
-    let key = load_or_create_key(&key_path)?;
-    let store = EncryptedStore::open(&db_path, &hex_key(&key))?;
-    let customer_key = customer.unwrap_or("");
-    let scope = format!(
-        "erp:{}:{}:{}:{}:{}",
-        config.base_url, config.username, warehouse, config.price_list, customer_key
-    );
+    let store = open_catalog_store_with_recovery(&key_path, &db_path)?;
+    let scope = catalog_scope(&config.base_url, &config.username, warehouse, &config.price_list, customer);
     let prior_token = store.sync_token(&scope)?;
-    sync_live_catalog_with_client(client, config, warehouse, customer, &store, &prior_token)
+    sync_live_catalog_with_client(client, config, warehouse, customer, &store, &scope, &prior_token)
 }
 
 #[cfg(feature = "encrypted-catalog")]
@@ -1719,13 +1802,10 @@ fn sync_live_catalog_with_client(
     warehouse: &str,
     customer: Option<&str>,
     store: &EncryptedStore,
+    scope: &str,
     prior_token: &str,
 ) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
-    let scope = format!(
-        "erp:{}:{}:{}:{}:{}",
-        config.base_url, config.username, warehouse, config.price_list, customer.unwrap_or("")
-    );
-    let payload = client.sync_catalog(
+    let payload = match client.sync_catalog(
         warehouse,
         &config.price_list,
         if prior_token.is_empty() {
@@ -1734,7 +1814,17 @@ fn sync_live_catalog_with_client(
             Some(prior_token)
         },
         customer,
-    )?;
+    ) {
+        Ok(payload) => payload,
+        Err(error) => {
+            if !khitmee_erp::is_session_expired_error(error.as_ref())
+                && store.item_count(scope).unwrap_or(0) > 0
+            {
+                return store.rows(scope);
+            }
+            return Err(error);
+        }
+    };
     if payload.get("complete").and_then(|value| value.as_bool()) == Some(false) {
         return Err("ERP catalog response is incomplete for the server catalog cap".into());
     }
@@ -1747,13 +1837,16 @@ fn sync_live_catalog_with_client(
     let reset = payload
         .get("reset")
         .and_then(|value| value.as_bool())
-        .unwrap_or(true);
+        .unwrap_or_else(|| prior_token.is_empty());
     let sync_token = payload
         .get("sync_token")
         .and_then(|value| value.as_str())
         .unwrap_or_default();
-    store.apply_sync(&scope, reset, sync_token, &items)?;
-    store.rows(&scope)
+    if !reset && sync_token.is_empty() {
+        return Err("ERP catalog delta response is missing sync_token".into());
+    }
+    store.apply_sync(scope, reset, sync_token, &items)?;
+    store.rows(scope)
 }
 
 pub(crate) fn apply_context_catalog(state: &mut PilotState, rows: Vec<CatalogItem>) {

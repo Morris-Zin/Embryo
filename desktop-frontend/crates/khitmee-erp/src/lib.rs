@@ -47,10 +47,49 @@ pub struct SaleItem {
     pub rate: Option<f64>,
 }
 
+const DEFAULT_HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const DEFAULT_HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const PRINT_COMPANION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+pub(crate) fn default_http_client_builder() -> reqwest::blocking::ClientBuilder {
+    Client::builder()
+        .connect_timeout(DEFAULT_HTTP_CONNECT_TIMEOUT)
+        .timeout(DEFAULT_HTTP_TIMEOUT)
+}
+
+fn validate_print_endpoint(endpoint: &str) -> Result<Url, ErpError> {
+    let url = Url::parse(endpoint.trim())
+        .map_err(|err| ErpError(format!("invalid print companion URL: {err}")))?;
+    match url.scheme() {
+        "https" => Ok(url),
+        "http" => {
+            let is_loopback = match url.host_str() {
+                Some(host) if host.eq_ignore_ascii_case("localhost") => true,
+                Some(host) => host
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback()),
+                None => false,
+            };
+            if is_loopback {
+                Ok(url)
+            } else {
+                Err(ErpError(
+                    "print companion endpoint must use loopback http:// or https://".to_owned(),
+                ))
+            }
+        }
+        _ => Err(ErpError(
+            "print companion endpoint must use http:// or https://".to_owned(),
+        )),
+    }
+}
+
 impl ErpClient {
     pub fn login(base_url: &str, username: &str, password: &str) -> ErpResult<Self> {
         let base_url = base_url.trim_end_matches('/').to_owned();
-        let client = Client::builder().cookie_store(true).build()?;
+        let client = default_http_client_builder().cookie_store(true).build()?;
         let response = client
             .post(format!("{base_url}/api/method/login"))
             .json(&json!({"usr": username, "pwd": password}))
@@ -111,7 +150,9 @@ impl ErpClient {
         let jar = Arc::new(Jar::default());
         let secure = if url.scheme() == "https" { "; Secure" } else { "" };
         jar.add_cookie_str(&format!("sid={sid}; Path=/; HttpOnly{secure}"), &url);
-        let client = Client::builder().cookie_provider(jar.clone()).build()?;
+        let client = default_http_client_builder()
+            .cookie_provider(jar.clone())
+            .build()?;
         Ok(Self {
             base_url,
             username: String::new(),
@@ -485,10 +526,12 @@ impl ErpClient {
     }
 
     pub fn print_receipt(endpoint: &str, token: &str, payload: &Value) -> ErpResult<Value> {
+        let validated_url = validate_print_endpoint(endpoint)?;
         let client = Client::builder()
-            .timeout(std::time::Duration::from_millis(2500))
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(PRINT_COMPANION_TIMEOUT)
             .build()?;
-        let mut request = client.post(endpoint).json(payload);
+        let mut request = client.post(validated_url).json(payload);
         if !token.is_empty() {
             request = request.header("X-Khitmee-Print-Token", token);
         }
@@ -595,7 +638,38 @@ pub fn friendly_message(err: &(dyn Error + 'static)) -> String {
 /// Returns true when an ERP failure indicates that the authenticated session is no longer valid.
 pub fn is_session_expired_error(err: &(dyn Error + 'static)) -> bool {
     let text = err.to_string().to_ascii_lowercase();
-    text.contains("http 403") || text.contains("session expired") || text.contains("guest")
+    if text.contains("http 401")
+        || text.contains("401 unauthorized")
+        || text.contains("authenticationerror")
+        || text.contains("session expired")
+        || text.contains("invalid session")
+        || text.contains("session stopped")
+        || text.contains("not logged in")
+        || text.contains("login required")
+        || text.contains("logged in as guest")
+        || text.contains("user is guest")
+        || text.contains("guest user")
+        || text.contains("guest is not permitted")
+    {
+        return true;
+    }
+    if let Some(body) = parse_embedded_json(&err.to_string()) {
+        if body
+            .get("exc_type")
+            .and_then(Value::as_str)
+            .is_some_and(|exc| exc == "AuthenticationError" || exc == "SessionStopped")
+        {
+            return true;
+        }
+        if body
+            .get("session_expired")
+            .and_then(Value::as_i64)
+            .is_some_and(|flag| flag == 1)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn find_reqwest_error<'a>(
@@ -791,13 +865,32 @@ mod friendly_message_tests {
     }
 
     #[test]
-    fn session_expiry_detects_http_403_and_guest() {
+    fn session_expiry_detects_auth_failures_without_tripping_on_403_or_guest_names() {
         assert!(crate::is_session_expired_error(&ErpError(
-            "HTTP 403: forbidden".to_owned()
+            "ERP request failed with HTTP 401: Unauthorized".to_owned()
         )));
         assert!(crate::is_session_expired_error(&ErpError(
             "Session expired (Guest)".to_owned()
         )));
+        assert!(crate::is_session_expired_error(&ErpError(
+            r#"{"exc_type":"AuthenticationError","session_expired":1}"#.to_owned()
+        )));
+        assert!(!crate::is_session_expired_error(&ErpError(
+            "HTTP 403: PermissionError: Insufficient Permission for Company".to_owned()
+        )));
+        assert!(!crate::is_session_expired_error(&ErpError(
+            "Customer Guest House is disabled".to_owned()
+        )));
+    }
+
+    #[test]
+    fn print_endpoint_validation_allows_loopback_and_https_only() {
+        assert!(super::validate_print_endpoint("http://127.0.0.1:9191/print").is_ok());
+        assert!(super::validate_print_endpoint("http://localhost:9191/print").is_ok());
+        assert!(super::validate_print_endpoint("http://[::1]:9191/print").is_ok());
+        assert!(super::validate_print_endpoint("https://printer.local/print").is_ok());
+        assert!(super::validate_print_endpoint("http://192.168.1.50:9191/print").is_err());
+        assert!(super::validate_print_endpoint("file:///etc/passwd").is_err());
     }
 }
 

@@ -38,8 +38,11 @@ pub(crate) struct PilotState {
     pub(crate) counter_print_generation: crate::runtime::RouteGeneration,
     pub(crate) counter_submission: Option<String>,
     pub(crate) pending_sale: Option<super::sale_posting::PendingSale>,
+    pub(crate) pending_transfer: Option<super::sale_posting::PendingTransfer>,
     pub(crate) corrects_sale: Option<String>,
     pub(crate) pending_counter_prints: std::collections::VecDeque<crate::PendingCounterPrint>,
+    pub(crate) counter_recovery_owner: Option<(String, String)>,
+    pub(crate) close_warned_at: Option<std::time::Instant>,
     pub(crate) invoice_filter: String,
     pub(crate) invoice_limit: usize,
     pub(crate) invoice_sort_ascending: bool,
@@ -205,6 +208,7 @@ impl PilotState {
     pub(crate) fn clear_counter_submission(&mut self) {
         self.counter_submission = None;
         self.pending_sale = None;
+        self.pending_transfer = None;
         self.corrects_sale = None;
     }
 
@@ -258,6 +262,19 @@ pub(crate) struct InvoiceSeed {
 }
 
 pub(crate) fn new_client_voucher_id() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::getrandom(&mut bytes).is_ok() {
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        return format!(
+            "native-{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5],
+            bytes[6], bytes[7],
+            bytes[8], bytes[9],
+            bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
+        );
+    }
     format!(
         "native-{}-{}",
         std::process::id(),
@@ -379,7 +396,11 @@ pub(crate) fn edited_quantity(value: &str) -> Option<f64> {
     if trimmed.is_empty() {
         Some(0.0)
     } else {
-        trimmed.parse::<f64>().ok().map(|parsed| parsed.max(0.0))
+        trimmed
+            .parse::<f64>()
+            .ok()
+            .filter(|parsed| parsed.is_finite())
+            .map(|parsed| parsed.max(0.0))
     }
 }
 
@@ -407,7 +428,27 @@ pub(crate) static FRAPPE_SESSION_USER: std::sync::OnceLock<String> = std::sync::
 
 #[cfg(test)]
 mod tests {
-    use super::choose_default_warehouse;
+    use super::{choose_default_warehouse, edited_quantity, new_client_voucher_id};
+
+    #[test]
+    fn client_voucher_ids_are_random_uuid_v4_strings() {
+        let first = new_client_voucher_id();
+        let second = new_client_voucher_id();
+        assert!(first.starts_with("native-"));
+        assert_eq!(first.len(), "native-".len() + 36);
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn edited_quantity_rejects_nan_and_infinity() {
+        assert_eq!(edited_quantity("NaN"), None);
+        assert_eq!(edited_quantity("inf"), None);
+        assert_eq!(edited_quantity("-inf"), None);
+        assert_eq!(edited_quantity("infinity"), None);
+        assert_eq!(edited_quantity(""), Some(0.0));
+        assert_eq!(edited_quantity("-5"), Some(0.0));
+        assert_eq!(edited_quantity("0.0004"), Some(0.0004));
+    }
 
     fn warehouses() -> Vec<(String, String)> {
         vec![

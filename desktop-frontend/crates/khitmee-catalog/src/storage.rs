@@ -1,9 +1,31 @@
 use crate::models::CatalogItem;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, ErrorCode};
 use std::error::Error;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn is_corruption_error(err: &(dyn Error + 'static)) -> bool {
+    let mut current: Option<&(dyn Error + 'static)> = Some(err);
+    while let Some(cause) = current {
+        if let Some(sqlite_err) = cause.downcast_ref::<rusqlite::Error>() {
+            if let rusqlite::Error::SqliteFailure(ffi_err, _) = sqlite_err {
+                return matches!(
+                    ffi_err.code,
+                    ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase
+                );
+            }
+        }
+        let text = cause.to_string().to_ascii_lowercase();
+        if text.contains("file is not a database")
+            || text.contains("database disk image is malformed")
+        {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
+}
 
 fn unix_seconds() -> i64 {
     SystemTime::now()
@@ -22,6 +44,7 @@ impl EncryptedStore {
             std::fs::create_dir_all(parent)?;
         }
         let connection = Connection::open(path)?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
         connection.execute_batch(&format!("PRAGMA key = \"x'{hex_key}'\";"))?;
         connection.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -79,7 +102,7 @@ impl EncryptedStore {
             transaction.execute("DELETE FROM catalog_rows WHERE scope = ?1", params![scope])?;
         }
         for item in items {
-            if item.item_code.is_empty() || item.item_code.len() > 140 {
+            if item.item_code.is_empty() || item.item_code.chars().count() > 140 {
                 continue;
             }
             if item.deleted {
@@ -196,5 +219,46 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("db-shm"));
         let _ = std::fs::remove_file(path.with_extension("db-wal"));
+    }
+
+    #[test]
+    fn accepts_myanmar_utf8_item_codes_up_to_140_characters() {
+        let path = temp_path("myanmar-code.db");
+        let _ = std::fs::remove_file(&path);
+        let key = hex_key(&[9u8; 32]);
+        let store = EncryptedStore::open(&path, &key).unwrap();
+        let myanmar_code = "ဆန်".repeat(30);
+        assert!(myanmar_code.len() > 140);
+        assert!(myanmar_code.chars().count() <= 140);
+        store
+            .apply_sync("scope", true, "token-mm", &[item(&myanmar_code, false)])
+            .unwrap();
+        let rows = store.rows("scope").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].item_code, myanmar_code);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+    }
+
+    #[test]
+    fn corruption_classifier_matches_invalid_db_and_rejects_transient_errors() {
+        let path = temp_path("corrupt-classify.db");
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, b"definitely-not-a-sqlcipher-database").unwrap();
+        let err = EncryptedStore::open(&path, &hex_key(&[5u8; 32]))
+            .err()
+            .expect("corrupt file should fail to open");
+        assert!(is_corruption_error(err.as_ref()));
+        let _ = std::fs::remove_file(&path);
+
+        let busy = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            Some("database is locked".to_owned()),
+        );
+        assert!(!is_corruption_error(&busy));
+
+        let io_err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied");
+        assert!(!is_corruption_error(&io_err));
     }
 }

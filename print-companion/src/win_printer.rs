@@ -197,17 +197,23 @@ mod windows_impl {
     use std::env;
     use std::ffi::c_void;
     use std::fs;
-    use std::path::PathBuf;
-    use std::process::Command;
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, ExitStatus, Stdio};
     use std::ptr;
     use std::slice;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::thread;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
     use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::Graphics::Printing::{
-        ClosePrinter, EnumPrintersW, EndDocPrinter, EndPagePrinter, GetDefaultPrinterW,
-        OpenPrinterW, StartDocPrinterW, StartPagePrinter, WritePrinter, DOC_INFO_1W,
-        PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_INFO_2W,
+        AbortPrinter, ClosePrinter, EndDocPrinter, EndPagePrinter, EnumPrintersW,
+        GetDefaultPrinterW, OpenPrinterW, StartDocPrinterW, StartPagePrinter, WritePrinter,
+        DOC_INFO_1W, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_INFO_2W,
     };
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(25);
+    const STALE_TEMP_AGE: Duration = Duration::from_secs(600);
 
     struct PrinterHandle(HANDLE);
 
@@ -219,13 +225,31 @@ mod windows_impl {
         }
     }
 
+    struct TempCleanup {
+        files: Vec<PathBuf>,
+        dirs: Vec<PathBuf>,
+    }
+
+    impl Drop for TempCleanup {
+        fn drop(&mut self) {
+            for path in &self.files {
+                let _ = fs::remove_file(path);
+            }
+            for dir in &self.dirs {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
+
     pub fn raw_print(printer_name: &str, bytes: &[u8]) -> Result<(), PrintError> {
         let resolved_name = resolve_printer_name(printer_name)?;
         let printer_wide = wide(&resolved_name);
         let mut handle = ptr::null_mut();
         let opened = unsafe { OpenPrinterW(printer_wide.as_ptr(), &mut handle, ptr::null()) };
         if opened == 0 {
-            return Err(last_error(format!("OpenPrinterW failed for '{resolved_name}'")));
+            return Err(last_error(format!(
+                "OpenPrinterW failed for '{resolved_name}'"
+            )));
         }
         let _handle_guard = PrinterHandle(handle);
 
@@ -267,20 +291,26 @@ mod windows_impl {
                     offset += written as usize;
                 }
             }
-            unsafe {
-                EndPagePrinter(handle);
+            if write_error.is_none() && unsafe { EndPagePrinter(handle) } == 0 {
+                write_error = Some(last_error("EndPagePrinter failed"));
             }
         }
 
-        if unsafe { EndDocPrinter(handle) } == 0 && write_error.is_none() {
-            write_error = Some(last_error("EndDocPrinter failed"));
+        if let Some(err) = write_error {
+            unsafe {
+                AbortPrinter(handle);
+            }
+            return Err(err);
         }
 
-        if let Some(err) = write_error {
-            Err(err)
-        } else {
-            Ok(())
+        if unsafe { EndDocPrinter(handle) } == 0 {
+            unsafe {
+                AbortPrinter(handle);
+            }
+            return Err(last_error("EndDocPrinter failed"));
         }
+
+        Ok(())
     }
 
     pub fn list_printers_winspool() -> Result<Vec<String>, PrintError> {
@@ -329,14 +359,17 @@ mod windows_impl {
     }
 
     pub fn list_printers_powershell() -> Result<Vec<String>, PrintError> {
-        let output = Command::new("powershell.exe")
+        let mut cmd = Command::new("powershell.exe");
+        cmd.creation_flags(CREATE_NO_WINDOW)
             .args([
                 "-NoProfile",
+                "-NonInteractive",
                 "-Command",
                 "Get-Printer | Select-Object -ExpandProperty Name",
             ])
-            .output()
-            .map_err(|err| PrintError::new(format!("failed to run PowerShell printer query: {err}")))?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = run_output_with_timeout(&mut cmd, Duration::from_secs(10), "PowerShell printer query")?;
         if !output.status.success() {
             return Err(PrintError::new(format!(
                 "PowerShell printer query failed: {}",
@@ -356,6 +389,9 @@ mod windows_impl {
         voucher_no: &str,
         html: &str,
     ) -> Result<(), PrintError> {
+        let temp_dir = env::temp_dir();
+        cleanup_stale_a4_temps(&temp_dir);
+
         let stem = format!(
             "khitmee-a4-{}-{}",
             std::process::id(),
@@ -366,37 +402,61 @@ mod windows_impl {
         );
         let safe_voucher: String = voucher_no
             .chars()
-            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                    ch
+                } else {
+                    '_'
+                }
+            })
             .collect();
-        let html_path = env::temp_dir().join(format!("{stem}-{safe_voucher}.html"));
-        let pdf_path = env::temp_dir().join(format!("{stem}-{safe_voucher}.pdf"));
+        let html_path = temp_dir.join(format!("{stem}-{safe_voucher}.html"));
+        let pdf_path = temp_dir.join(format!("{stem}-{safe_voucher}.pdf"));
+        let profile_dir = temp_dir.join(format!("{stem}-profile"));
         fs::write(&html_path, html)?;
+
+        let mut cleanup = TempCleanup {
+            files: vec![html_path.clone(), pdf_path.clone()],
+            dirs: vec![profile_dir.clone()],
+        };
 
         let mut pdf_ready = false;
         if let Some(browser) = find_browser() {
-            let status = Command::new(browser)
-                .arg("--headless")
+            let mut cmd = Command::new(browser);
+            cmd.creation_flags(CREATE_NO_WINDOW)
+                .arg("--headless=new")
                 .arg("--disable-gpu")
                 .arg("--no-first-run")
+                .arg("--no-default-browser-check")
                 .arg("--no-pdf-header-footer")
+                .arg(format!("--user-data-dir={}", profile_dir.display()))
                 .arg(format!("--print-to-pdf={}", pdf_path.display()))
                 .arg(file_url(&html_path))
-                .status();
-            pdf_ready = matches!(status, Ok(status) if status.success()) && pdf_path.exists();
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            if let Ok(status) = run_status_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT, "browser PDF render") {
+                pdf_ready = status.success() && pdf_path.exists();
+            }
         }
 
         if pdf_ready {
             if let Some(sumatra) = find_sumatra() {
                 let mut command = Command::new(sumatra);
+                command.creation_flags(CREATE_NO_WINDOW);
                 if printer_name.trim().is_empty() {
                     command.arg("-print-to-default");
                 } else {
                     command.arg("-print-to").arg(printer_name);
                 }
-                command.arg("-silent").arg(&pdf_path);
-                let status = command.status();
-                if matches!(status, Ok(status) if status.success()) {
-                    return Ok(());
+                command
+                    .arg("-silent")
+                    .arg(&pdf_path)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                if let Ok(status) = run_status_with_timeout(&mut command, SUBPROCESS_TIMEOUT, "SumatraPDF print") {
+                    if status.success() {
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -406,12 +466,115 @@ mod windows_impl {
                 .map(|default| default.eq_ignore_ascii_case(printer_name.trim()))
                 .unwrap_or(false);
         if uses_default {
+            cleanup.files.retain(|path| path != &html_path);
             return powershell_print_html(&html_path);
         }
 
         Err(PrintError::new(
             "A4 printing to a named printer needs SumatraPDF plus Edge/Chrome headless printing, or set that printer as the Windows default",
         ))
+    }
+
+    fn cleanup_stale_a4_temps(temp_dir: &Path) {
+        let Ok(entries) = fs::read_dir(temp_dir) else {
+            return;
+        };
+        let now = SystemTime::now();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if !name_str.starts_with("khitmee-a4-") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let Ok(modified) = meta.modified() else {
+                continue;
+            };
+            let Ok(age) = now.duration_since(modified) else {
+                continue;
+            };
+            if age < STALE_TEMP_AGE {
+                continue;
+            }
+            if meta.is_dir() {
+                let _ = fs::remove_dir_all(entry.path());
+            } else {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    fn wait_child_with_timeout(
+        child: &mut Child,
+        timeout: Duration,
+        label: &str,
+    ) -> Result<ExitStatus, PrintError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match child.try_wait()? {
+                Some(status) => return Ok(status),
+                None if Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(PrintError::new(format!(
+                        "{label} timed out after {}s",
+                        timeout.as_secs()
+                    )));
+                }
+                None => thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+
+    fn run_status_with_timeout(
+        cmd: &mut Command,
+        timeout: Duration,
+        label: &str,
+    ) -> Result<ExitStatus, PrintError> {
+        let mut child = cmd
+            .spawn()
+            .map_err(|err| PrintError::new(format!("failed to start {label}: {err}")))?;
+        wait_child_with_timeout(&mut child, timeout, label)
+    }
+
+    fn run_output_with_timeout(
+        cmd: &mut Command,
+        timeout: Duration,
+        label: &str,
+    ) -> Result<std::process::Output, PrintError> {
+        let mut child = cmd
+            .spawn()
+            .map_err(|err| PrintError::new(format!("failed to start {label}: {err}")))?;
+        let stdout_handle = child.stdout.take().map(|mut pipe| {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
+                buf
+            })
+        });
+        let stderr_handle = child.stderr.take().map(|mut pipe| {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
+                buf
+            })
+        });
+        let status = wait_child_with_timeout(&mut child, timeout, label)?;
+        let stdout = stdout_handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        let stderr = stderr_handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        })
     }
 
     fn resolve_printer_name(printer_name: &str) -> Result<String, PrintError> {
@@ -438,16 +601,26 @@ mod windows_impl {
         Ok(String::from_utf16_lossy(&buffer[..end]))
     }
 
-    fn powershell_print_html(path: &std::path::Path) -> Result<(), PrintError> {
+    fn powershell_print_html(path: &Path) -> Result<(), PrintError> {
         let path_text = path.to_string_lossy().replace('\'', "''");
         let script = format!(
             "Start-Process -FilePath '{}' -Verb Print -WindowStyle Hidden",
             path_text
         );
-        let output = Command::new("powershell.exe")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
-            .output()
-            .map_err(|err| PrintError::new(format!("failed to start PowerShell print helper: {err}")))?;
+        let mut cmd = Command::new("powershell.exe");
+        cmd.creation_flags(CREATE_NO_WINDOW)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &script,
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output =
+            run_output_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT, "PowerShell print helper")?;
         if output.status.success() {
             Ok(())
         } else {
@@ -461,7 +634,8 @@ mod windows_impl {
     fn find_browser() -> Option<PathBuf> {
         let program_files_x86 = env::var("ProgramFiles(x86)")
             .unwrap_or_else(|_| r"C:\Program Files (x86)".to_string());
-        let program_files = env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+        let program_files =
+            env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
         [
             PathBuf::from(&program_files_x86).join(r"Microsoft\Edge\Application\msedge.exe"),
             PathBuf::from(&program_files).join(r"Microsoft\Edge\Application\msedge.exe"),
@@ -486,7 +660,7 @@ mod windows_impl {
         candidates.into_iter().find(|path| path.exists())
     }
 
-    fn file_url(path: &std::path::Path) -> String {
+    fn file_url(path: &Path) -> String {
         let raw = path.to_string_lossy().replace('\\', "/");
         let mut encoded = String::new();
         for byte in raw.bytes() {
@@ -559,8 +733,16 @@ mod tests {
             .unwrap();
 
         assert_eq!(artifacts.len(), 2);
-        assert!(artifacts.iter().any(|path| path.file_name().unwrap().to_string_lossy().ends_with("SINV_0001.escpos.bin")));
-        assert!(artifacts.iter().any(|path| path.file_name().unwrap().to_string_lossy().ends_with("SINV_0001.txt")));
+        assert!(artifacts.iter().any(|path| path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with("SINV_0001.escpos.bin")));
+        assert!(artifacts.iter().any(|path| path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with("SINV_0001.txt")));
         assert_eq!(fs::read(&artifacts[0]).unwrap(), b"escpos-bytes");
         assert!(dir.exists());
     }
@@ -574,7 +756,14 @@ mod tests {
             .unwrap();
 
         assert_eq!(artifacts.len(), 1);
-        assert!(artifacts[0].file_name().unwrap().to_string_lossy().ends_with("SINV-0002.a4.html"));
-        assert_eq!(fs::read_to_string(&artifacts[0]).unwrap(), "<html>test</html>");
+        assert!(artifacts[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with("SINV-0002.a4.html"));
+        assert_eq!(
+            fs::read_to_string(&artifacts[0]).unwrap(),
+            "<html>test</html>"
+        );
     }
 }

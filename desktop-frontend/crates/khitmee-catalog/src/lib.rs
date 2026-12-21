@@ -13,4 +13,4 @@ pub use index::CatalogIndex;
 pub use keyring::{hex_key, load_or_create_key};
 pub use models::{CatalogItem, SyncPayload};
 #[cfg(feature = "sqlcipher")]
-pub use storage::EncryptedStore;
+pub use storage::{is_corruption_error, EncryptedStore};

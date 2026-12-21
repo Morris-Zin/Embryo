@@ -12,6 +12,7 @@ encrypted-catalog = ["khitmee-catalog/sqlcipher"]
 [dependencies]
 khitmee-catalog = { path = "../khitmee-catalog", default-features = false }
 khitmee-erp = { path = "../khitmee-erp" }
+getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 slint = { workspace = true, features = ["unstable-winit-030"] }

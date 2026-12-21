@@ -24,12 +24,61 @@ pub fn render_a4_html(payload: &ReceiptPayload) -> String {
         );
     }
 
+    if let Some(subtotal) = payload.subtotal {
+        let differs_from_total = payload
+            .total
+            .is_some_and(|total| (total - subtotal).abs() > 1e-9);
+        if payload.rounding_adjustment.is_some() || differs_from_total {
+            let _ = write!(
+                rows,
+                r#"<tr class="summary-row"><td colspan="4">Subtotal</td><td class="num">{}</td></tr>"#,
+                escape_html(&format_money(subtotal)),
+            );
+        }
+    }
+    if let Some(adj) = payload.rounding_adjustment {
+        if adj.abs() > 1e-9 {
+            let _ = write!(
+                rows,
+                r#"<tr class="summary-row"><td colspan="4">Rounding</td><td class="num">{}</td></tr>"#,
+                escape_html(&format_money(adj)),
+            );
+        }
+    }
     if let Some(total) = payload.total {
         let _ = write!(
             rows,
             r#"<tr class="total-row"><td colspan="4">TOTAL</td><td class="num">{}</td></tr>"#,
             escape_html(&format_money(total)),
         );
+    }
+    if let Some(mode) = payload
+        .payment_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
+        let _ = write!(
+            rows,
+            r#"<tr class="summary-row"><td colspan="4">Payment</td><td class="num">{}</td></tr>"#,
+            escape_html(mode),
+        );
+    }
+    if let Some(paid) = payload.paid_amount {
+        let _ = write!(
+            rows,
+            r#"<tr class="summary-row"><td colspan="4">Paid</td><td class="num">{}</td></tr>"#,
+            escape_html(&format_money(paid)),
+        );
+    }
+    if let Some(change) = payload.change_amount {
+        if change.abs() > 1e-9 {
+            let _ = write!(
+                rows,
+                r#"<tr class="summary-row"><td colspan="4">Change</td><td class="num">{}</td></tr>"#,
+                escape_html(&format_money(change)),
+            );
+        }
     }
 
     format!(
@@ -42,7 +91,7 @@ pub fn render_a4_html(payload: &ReceiptPayload) -> String {
 @page {{ size: A4; margin: 16mm; }}
 * {{ box-sizing: border-box; }}
 html, body {{ margin: 0; padding: 0; }}
-body {{ font-family: Arial, Helvetica, sans-serif; color: #111827; font-size: 12pt; line-height: 1.45; }}
+body {{ font-family: "Pyidaungsu", "Myanmar Text", "Noto Sans Myanmar", "Padauk", Arial, Helvetica, sans-serif; color: #111827; font-size: 12pt; line-height: 1.45; }}
 .document {{ max-width: 178mm; margin: 0 auto; }}
 .header {{ text-align: center; border-bottom: 2px solid #111827; padding-bottom: 5mm; margin-bottom: 5mm; }}
 .shop {{ font-size: 17pt; font-weight: 700; margin-bottom: 1.5mm; }}
@@ -141,6 +190,14 @@ mod tests {
             }],
             total: Some(58800.0),
             footer: "Thank you!".to_string(),
+            currency: None,
+            currency_precision: None,
+            subtotal: None,
+            rounding_adjustment: None,
+            payment_mode: None,
+            paid_amount: None,
+            change_amount: None,
+            reprint: false,
         }
     }
 

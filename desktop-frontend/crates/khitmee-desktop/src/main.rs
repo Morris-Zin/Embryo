@@ -93,13 +93,13 @@ thread_local! {
     static PILOT_STATE: RefCell<Option<Rc<RefCell<PilotState>>>> = RefCell::new(None);
 }
 
-#[derive(Clone)]
-struct PendingCounterPrint {
-    voucher_no: String,
-    endpoint: String,
-    token: String,
-    payload: serde_json::Value,
-    attempted: bool,
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PendingCounterPrint {
+    pub(crate) voucher_no: String,
+    pub(crate) endpoint: String,
+    pub(crate) token: String,
+    pub(crate) payload: serde_json::Value,
+    pub(crate) attempted: bool,
 }
 
 fn start_counter_print(app: &AppWindow, state: &mut PilotState, receipt: &str) {
@@ -136,13 +136,17 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
                             "sent to printer"
                         };
                         state.pending_counter_prints.retain(|receipt| receipt.voucher_no != voucher_no);
+                        let _ = frappe_core::sale_posting::save_counter_recovery(&state);
                         format!("Submitted {voucher_no} — {note}.")
                     }
-                    Err(error) => format!(
-                        "Submitted {} — print failed: {}",
-                        voucher_no,
-                        khitmee_erp::friendly_message(error.as_ref())
-                    ),
+                    Err(error) => {
+                        let _ = frappe_core::sale_posting::save_counter_recovery(&state);
+                        format!(
+                            "Submitted {} — print failed: {}",
+                            voucher_no,
+                            khitmee_erp::friendly_message(error.as_ref())
+                        )
+                    }
                 };
                 app.set_counter_print_retry(state.pending_counter_prints.iter().any(|receipt| receipt.attempted));
                 app.set_status_text(message.into());
@@ -179,18 +183,37 @@ fn reset_counter_draft(app: &AppWindow, state: &mut PilotState) {
 }
 
 fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
+    clear_counter_session_inner(app, state, false);
+}
+
+fn clear_counter_session_preserving_pending(app: &AppWindow, state: &mut PilotState) {
+    clear_counter_session_inner(app, state, true);
+}
+
+fn clear_counter_session_inner(app: &AppWindow, state: &mut PilotState, preserve_pending: bool) {
     state.counter_boot_generation.bump();
     state.counter_submit_generation.bump();
     state.counter_print_generation.bump();
-    state.clear_counter_submission();
-    state.pending_counter_prints.clear();
+    let _ = frappe_core::sale_posting::save_counter_recovery(state);
+    if !preserve_pending {
+        state.clear_counter_submission();
+        state.pending_counter_prints.clear();
+        state.counter_recovery_owner = None;
+    }
     app.set_counter_submit_busy(false);
     app.set_counter_sale_review(false);
+    app.set_counter_transfer_review(false);
     app.set_counter_print_busy(false);
     app.set_counter_loading(false);
     app.set_counter_load_error("".into());
     app.set_counter_pricing_ready(false);
-    app.set_counter_print_retry(false);
+    app.set_counter_print_retry(
+        preserve_pending
+            && state
+                .pending_counter_prints
+                .iter()
+                .any(|receipt| receipt.attempted),
+    );
     state.counter_boot_pending = None;
     state.counter_boot_mode = None;
     state.counter_draft_mode = None;
@@ -209,7 +232,9 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     clear_invoice_detail(app, state);
     state.invoice_detail_name.clear();
     state.sysdefaults = Default::default();
-    reset_counter_draft(app, state);
+    if !preserve_pending {
+        reset_counter_draft(app, state);
+    }
     sync_counter_choice_models(app, state);
 }
 
@@ -367,7 +392,9 @@ fn load_counter_route(
             clear_invoice_detail(app, state);
         }
         if counter_mode(screen).is_some() {
-            app.set_counter_loading(true);
+            if !state.counter_submission_pending() {
+                app.set_counter_loading(true);
+            }
         } else {
             app.set_shell_busy(true);
         }
@@ -384,6 +411,7 @@ fn load_counter_route(
         }
         0 | 1 | 4 => {
             if state.counter_submission_pending() {
+                app.set_counter_loading(false);
                 return;
             }
             let mode = counter_mode(screen).expect("editable counter screen");
@@ -462,6 +490,63 @@ fn resume_counter_after_submit(app: &AppWindow, state: &mut PilotState) {
     });
 }
 
+fn handle_transfer_submit_result(
+    app: &AppWindow,
+    state: &mut PilotState,
+    client_voucher_id: &str,
+    result: khitmee_erp::ErpResult<serde_json::Value>,
+    endpoint: String,
+    token: String,
+    is_replay: bool,
+) {
+    match result {
+        Ok(response)
+            if response["voucher_no"]
+                .as_str()
+                .is_some_and(|name| !name.is_empty()) =>
+        {
+            state.pending_transfer = None;
+            finish_counter_post(app, state, client_voucher_id, Ok(response), endpoint, token);
+        }
+        Ok(_) => {
+            let _ = frappe_core::sale_posting::save_counter_recovery(state);
+            app.set_counter_submit_busy(false);
+            app.set_counter_transfer_review(true);
+            app.set_status_text(
+                format!(
+                    "Transfer {client_voucher_id} unconfirmed (ERPNext did not return a voucher number). Click Retry Transfer to replay safely."
+                )
+                .into(),
+            );
+        }
+        Err(error) if frappe_core::sale_posting::is_transfer_idempotency_conflict(error.as_ref()) => {
+            state.client_voucher_id = new_client_voucher_id();
+            state.pending_transfer = None;
+            finish_counter_post(app, state, client_voucher_id, Err(error), String::new(), String::new());
+        }
+        Err(error)
+            if is_replay
+                || frappe_core::sale_posting::is_uncertain_transfer_error(error.as_ref()) =>
+        {
+            let _ = frappe_core::sale_posting::save_counter_recovery(state);
+            app.set_counter_submit_busy(false);
+            app.set_counter_transfer_review(true);
+            app.set_status_text(
+                format!(
+                    "Transfer {} unconfirmed ({}). Click Retry Transfer to reconcile safely.",
+                    client_voucher_id,
+                    khitmee_erp::friendly_message(error.as_ref())
+                )
+                .into(),
+            );
+        }
+        Err(error) => {
+            state.pending_transfer = None;
+            finish_counter_post(app, state, client_voucher_id, Err(error), String::new(), String::new());
+        }
+    }
+}
+
 fn finish_counter_post(
     app: &AppWindow,
     state: &mut PilotState,
@@ -478,16 +563,19 @@ fn finish_counter_post(
     }
     app.set_counter_submit_busy(false);
     app.set_counter_sale_review(false);
+    app.set_counter_transfer_review(false);
     refresh_voucher(app, state);
     resume_counter_after_submit(app, state);
     let response = match result {
         Ok(response) => response,
         Err(error) => {
+            let _ = frappe_core::sale_posting::save_counter_recovery(state);
             app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
             return;
         }
     };
     let Some(voucher_no) = voucher(&response) else {
+        let _ = frappe_core::sale_posting::save_counter_recovery(state);
         app.set_status_text("ERPNext did not confirm a posted voucher.".into());
         return;
     };
@@ -495,12 +583,14 @@ fn finish_counter_post(
         state.pending_counter_prints.push_back(PendingCounterPrint {
             voucher_no: voucher_no.clone(), endpoint, token, payload: payload.clone(), attempted: false,
         });
+        let _ = frappe_core::sale_posting::save_counter_recovery(state);
         if app.get_counter_print_busy() {
             app.set_status_text(format!("Submitted {voucher_no} — receipt queued.").into());
         } else {
             start_counter_print(app, state, &voucher_no);
         }
     } else {
+        let _ = frappe_core::sale_posting::save_counter_recovery(state);
         app.set_status_text(format!("Submitted {voucher_no} — receipt payload missing.").into());
     }
 }
@@ -822,8 +912,11 @@ fn main() -> Result<(), slint::PlatformError> {
         counter_print_generation: Default::default(),
         counter_submission: None,
         pending_sale: None,
+        pending_transfer: None,
         corrects_sale: None,
         pending_counter_prints: Default::default(),
+        counter_recovery_owner: None,
+        close_warned_at: None,
         invoice_filter: String::new(),
         invoice_limit: 20,
         invoice_sort_ascending: false,
@@ -1314,7 +1407,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .iter_mut()
                 .find(|line| line.item.item_code == code.as_str())
             {
-                line.qty = ((line.qty + 1.0) * 1000.0).round() / 1000.0;
+                line.qty = ((line.qty + 1.0) * 10_000.0).round() / 10_000.0;
             }
             refresh_voucher(&app, &state);
         }
@@ -1334,7 +1427,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .iter()
                 .position(|line| line.item.item_code == code.as_str())
             {
-                let next = ((lines[position].qty - 1.0) * 1000.0).round() / 1000.0;
+                let next = ((lines[position].qty - 1.0) * 10_000.0).round() / 10_000.0;
                 if next <= 0.0 {
                     lines.remove(position);
                 } else {
@@ -1477,6 +1570,58 @@ fn main() -> Result<(), slint::PlatformError> {
                 frappe_core::sale_posting::check_sale_now(&app, &state.borrow());
                 return;
             }
+            if app.get_counter_transfer_review() && counter_mode(app.get_current_screen()) == Some("transfer") {
+                let pending = state.borrow().pending_transfer.clone();
+                let client = state.borrow().erp_client.clone();
+                if let (Some(transfer), Some(client)) = (pending, client) {
+                    let generation = state.borrow().counter_submit_generation.bump();
+                    app.set_counter_transfer_review(false);
+                    app.set_counter_submit_busy(true);
+                    app.set_status_text("Retrying pending transfer…".into());
+                    let (endpoint, token) = transfer.print.clone();
+                    let client_voucher_id = transfer.client_voucher_id.clone();
+                    let warehouse = transfer.warehouse.clone();
+                    let target_warehouse = transfer.target_warehouse.clone();
+                    let transfer_mode = transfer.transfer_mode.clone();
+                    let outgoing_stock_entry = transfer.outgoing_stock_entry.clone();
+                    let items = transfer.items.clone();
+                    let print_format = transfer.print_format.clone();
+                    crate::runtime::spawn_erp(
+                        app.as_weak(),
+                        move || {
+                            let result = client.submit_transfer(
+                                &client_voucher_id, &warehouse, &target_warehouse, &transfer_mode,
+                                (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()),
+                                &items, &print_format,
+                            );
+                            if let (Ok(response), Ok(path)) = (&result, env::var("KHITMEE_NATIVE_OUTCOME")) {
+                                write_native_outcome(&path, &client_voucher_id, response);
+                            }
+                            (client_voucher_id, result)
+                        },
+                        move |app, (client_voucher_id, result)| {
+                            PILOT_STATE.with(|slot| {
+                                let slot = slot.borrow();
+                                let Some(state) = slot.as_ref() else { return };
+                                let mut state = state.borrow_mut();
+                                if !state.counter_submit_generation.is_current(generation) {
+                                    return;
+                                }
+                                handle_transfer_submit_result(
+                                    &app,
+                                    &mut state,
+                                    &client_voucher_id,
+                                    result,
+                                    endpoint,
+                                    token,
+                                    true,
+                                );
+                            });
+                        },
+                    );
+                    return;
+                }
+            }
             if counter_draft_locked(&app) {
                 return;
             }
@@ -1559,6 +1704,33 @@ fn main() -> Result<(), slint::PlatformError> {
                 frappe_core::sale_posting::start_sale(&app, &mut state, client, submission, (endpoint, token), generation);
                 return;
             }
+            {
+                let mut state_ref = state.borrow_mut();
+                state_ref.counter_recovery_owner = Some((
+                    client.base_url().to_owned(),
+                    client.username().to_owned(),
+                ));
+                state_ref.pending_transfer = Some(frappe_core::sale_posting::PendingTransfer {
+                    client_voucher_id: client_voucher_id.clone(),
+                    warehouse: warehouse.clone(),
+                    target_warehouse: target_warehouse.clone(),
+                    transfer_mode: transfer_mode.clone(),
+                    outgoing_stock_entry: outgoing_stock_entry.clone(),
+                    items: items.clone(),
+                    print_format: print_format.clone(),
+                    print: (endpoint.clone(), token.clone()),
+                });
+                if let Err(err) = frappe_core::sale_posting::save_counter_recovery(&state_ref) {
+                    state_ref.pending_transfer = None;
+                    let _ = state_ref.finish_counter_submission(&client_voucher_id, false);
+                    app.set_counter_submit_busy(false);
+                    app.set_counter_transfer_review(false);
+                    app.set_status_text(
+                        format!("Cannot save local recovery journal ({err}). Check disk space before submitting.").into(),
+                    );
+                    return;
+                }
+            }
             crate::runtime::spawn_erp(
                 app.as_weak(),
                 move || {
@@ -1577,9 +1749,18 @@ fn main() -> Result<(), slint::PlatformError> {
                         let slot = slot.borrow();
                         let Some(state) = slot.as_ref() else { return };
                         let mut state = state.borrow_mut();
-                        if state.counter_submit_generation.is_current(generation) {
-                            finish_counter_post(&app, &mut state, &client_voucher_id, result, endpoint, token);
+                        if !state.counter_submit_generation.is_current(generation) {
+                            return;
                         }
+                        handle_transfer_submit_result(
+                            &app,
+                            &mut state,
+                            &client_voucher_id,
+                            result,
+                            endpoint,
+                            token,
+                            false,
+                        );
                     });
                 },
             );
@@ -2128,6 +2309,30 @@ fn main() -> Result<(), slint::PlatformError> {
         let restore_path = restore_path.to_owned();
         move || {
             if let Some(app) = app.upgrade() {
+                {
+                    let mut state_ref = state.borrow_mut();
+                    let has_pending_work = state_ref.pending_sale.is_some()
+                        || state_ref.pending_transfer.is_some()
+                        || state_ref.counter_submission_pending()
+                        || !state_ref.pending_counter_prints.is_empty();
+                    if has_pending_work {
+                        let save_result = frappe_core::sale_posting::save_counter_recovery(&state_ref);
+                        let now = std::time::Instant::now();
+                        let recently_warned = state_ref
+                            .close_warned_at
+                            .is_some_and(|at| now.saturating_duration_since(at) < std::time::Duration::from_secs(5));
+                        if !recently_warned {
+                            state_ref.close_warned_at = Some(now);
+                            let warning = match save_result {
+                                Ok(()) => "Pending sale or unprinted receipt in progress — wait or click Close again to exit (recovery saved).".to_owned(),
+                                Err(err) => format!("Pending sale or receipt in progress and recovery could NOT be saved ({err}) — wait before closing."),
+                            };
+                            app.set_status_text(warning.into());
+                            return CloseRequestResponse::KeepWindowShown;
+                        }
+                    }
+                    state_ref.close_warned_at = None;
+                }
                 let size = app.window().size();
                 let position = app.window().position();
                 let desk = desk.borrow();

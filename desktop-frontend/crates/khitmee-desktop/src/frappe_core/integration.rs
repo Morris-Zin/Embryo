@@ -1710,6 +1710,9 @@ fn finish_authenticated_navigation(
     {
         let mut state_ref = state.borrow_mut();
         let mut desk_ref = desk.borrow_mut();
+        if let Some(client) = state_ref.erp_client.clone() {
+            super::sale_posting::recover_pending_counter_state(app, &mut state_ref, &client);
+        }
         load_desk_route(app, &mut state_ref, &mut desk_ref, route, false);
         sync_workspace_to_ui(app, &desk_ref);
         if let Route::Home { workspace } = desk_ref.router.current() {
@@ -1878,6 +1881,9 @@ fn force_session_expired(
         desk_ref.pending_workspace_cards = None;
         desk_ref.write.state.quick_entry.close();
         desk_ref.write.state.confirm_dialog.close();
+        if let Some(client) = desk_ref.workspace.client() {
+            super::route_cache::forget_boot(client);
+        }
         desk_ref
             .workspace
             .expire_local_session("Session expired, please sign in again");
@@ -1890,7 +1896,7 @@ fn force_session_expired(
         sync_write_dialogs_to_ui(app, &desk_ref);
     }
     let mut state_ref = state.borrow_mut();
-    clear_counter_session(app, &mut state_ref);
+    clear_counter_session_preserving_pending(app, &mut state_ref);
     state_ref.erp_client = None;
     clear_route_cache(&mut state_ref);
     let mut desk_ref = desk.borrow_mut();

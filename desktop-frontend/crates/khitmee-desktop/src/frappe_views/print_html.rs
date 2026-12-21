@@ -482,6 +482,28 @@ html,body {{ margin: 0; background: white; }}
 /// theme variables. Edge loads this file from an isolated profile, so embed those same-origin
 /// stylesheets with the authenticated client instead of depending on a second network render.
 #[cfg(any(windows, test))]
+fn is_safe_erp_resource_path(path: &str, allowed_prefixes: &[&str], require_css: bool) -> bool {
+    let base = path.split('#').next().unwrap_or(path);
+    let route = base.split('?').next().unwrap_or(base);
+    if !allowed_prefixes.iter().any(|prefix| route.starts_with(prefix)) {
+        return false;
+    }
+    if route.contains('\0') || route.contains('\\') {
+        return false;
+    }
+    let lower = base.to_ascii_lowercase();
+    if lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00") {
+        return false;
+    }
+    if route.split('/').any(|segment| segment == ".." || segment == ".") {
+        return false;
+    }
+    if require_css && !route.to_ascii_lowercase().ends_with(".css") {
+        return false;
+    }
+    true
+}
+
 fn inline_public_stylesheets(html: &str, origin: &str, fetch: &impl Fn(&str) -> Option<Vec<u8>>) -> String {
     const MAX_STYLESHEETS: usize = 12;
     const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -502,7 +524,7 @@ fn inline_public_stylesheets(html: &str, origin: &str, fetch: &impl Fn(&str) -> 
             } else {
                 return tag;
             };
-            if !path.starts_with("/assets/") && !path.starts_with("/files/") {
+            if !is_safe_erp_resource_path(path, &["/assets/", "/files/"], true) {
                 return tag;
             }
             let path = path.split('#').next().unwrap_or(path).to_owned();
@@ -550,6 +572,9 @@ fn inline_private_resources(text: &str, origin: &str, fetch: &impl Fn(&str) -> O
     pattern
         .replace_all(text, |captures: &regex::Captures| {
             let path = captures[1].to_owned();
+            if !is_safe_erp_resource_path(&path, &["/private/files/"], false) {
+                return captures[0].to_owned();
+            }
             if let Some((_, uri)) = cache.iter().find(|(seen, _)| seen == &path) {
                 return uri.clone().unwrap_or_else(|| captures[0].to_owned());
             }
@@ -797,5 +822,15 @@ mod tests {
         for (input, expected) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
             assert_eq!(base64_encode(input.as_bytes()), expected);
         }
+    }
+
+    #[test]
+    fn resource_inlining_blocks_path_traversal_and_non_css_stylesheets() {
+        assert!(!is_safe_erp_resource_path("/assets/../api/method/x.css", &["/assets/", "/files/"], true));
+        assert!(!is_safe_erp_resource_path("/assets/%2e%2e/secret.css", &["/assets/", "/files/"], true));
+        assert!(!is_safe_erp_resource_path("/assets/secret.js", &["/assets/", "/files/"], true));
+        assert!(is_safe_erp_resource_path("/assets/css/print.css?v=1", &["/assets/", "/files/"], true));
+        assert!(!is_safe_erp_resource_path("/private/files/../site_config.json", &["/private/files/"], false));
+        assert!(is_safe_erp_resource_path("/private/files/logo.png", &["/private/files/"], false));
     }
 }
