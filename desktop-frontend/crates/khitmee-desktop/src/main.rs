@@ -203,6 +203,7 @@ fn clear_counter_session_inner(app: &AppWindow, state: &mut PilotState, preserve
     }
     app.set_counter_submit_busy(false);
     app.set_counter_sale_review(false);
+    app.set_counter_transfer_review(false);
     app.set_counter_print_busy(false);
     app.set_counter_loading(false);
     app.set_counter_load_error("".into());
@@ -503,6 +504,7 @@ fn finish_counter_post(
     }
     app.set_counter_submit_busy(false);
     app.set_counter_sale_review(false);
+    app.set_counter_transfer_review(false);
     refresh_voucher(app, state);
     resume_counter_after_submit(app, state);
     let response = match result {
@@ -851,6 +853,7 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_transfer: None,
         corrects_sale: None,
         pending_counter_prints: Default::default(),
+        counter_recovery_owner: None,
         close_warned_at: None,
         invoice_filter: String::new(),
         invoice_limit: 20,
@@ -1505,12 +1508,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 frappe_core::sale_posting::check_sale_now(&app, &state.borrow());
                 return;
             }
-            if app.get_counter_sale_review() && counter_mode(app.get_current_screen()) == Some("transfer") {
+            if app.get_counter_transfer_review() && counter_mode(app.get_current_screen()) == Some("transfer") {
                 let pending = state.borrow().pending_transfer.clone();
                 let client = state.borrow().erp_client.clone();
                 if let (Some(transfer), Some(client)) = (pending, client) {
                     let generation = state.borrow().counter_submit_generation.bump();
-                    app.set_counter_sale_review(false);
+                    app.set_counter_transfer_review(false);
                     app.set_counter_submit_busy(true);
                     app.set_status_text("Retrying pending transfer…".into());
                     let (endpoint, token) = transfer.print.clone();
@@ -1551,10 +1554,10 @@ fn main() -> Result<(), slint::PlatformError> {
                                     Err(error) if frappe_core::sale_posting::is_uncertain_transfer_error(error.as_ref()) => {
                                         frappe_core::sale_posting::save_counter_recovery(&state);
                                         app.set_counter_submit_busy(false);
-                                        app.set_counter_sale_review(true);
+                                        app.set_counter_transfer_review(true);
                                         app.set_status_text(
                                             format!(
-                                                "Transfer {} still unconfirmed ({}). Click Submit to retry safely.",
+                                                "Transfer {} still unconfirmed ({}). Click Retry Transfer to replay safely.",
                                                 client_voucher_id,
                                                 khitmee_erp::friendly_message(error.as_ref())
                                             )
@@ -1660,6 +1663,10 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             {
                 let mut state_ref = state.borrow_mut();
+                state_ref.counter_recovery_owner = Some((
+                    client.base_url().to_owned(),
+                    client.username().to_owned(),
+                ));
                 state_ref.pending_transfer = Some(frappe_core::sale_posting::PendingTransfer {
                     client_voucher_id: client_voucher_id.clone(),
                     warehouse: warehouse.clone(),
@@ -1702,10 +1709,10 @@ fn main() -> Result<(), slint::PlatformError> {
                             Err(error) if frappe_core::sale_posting::is_uncertain_transfer_error(error.as_ref()) => {
                                 frappe_core::sale_posting::save_counter_recovery(&state);
                                 app.set_counter_submit_busy(false);
-                                app.set_counter_sale_review(true);
+                                app.set_counter_transfer_review(true);
                                 app.set_status_text(
                                     format!(
-                                        "Transfer {} unconfirmed ({}). Click Submit to retry safely.",
+                                        "Transfer {} unconfirmed ({}). Click Retry Transfer to replay safely.",
                                         client_voucher_id,
                                         khitmee_erp::friendly_message(error.as_ref())
                                     )

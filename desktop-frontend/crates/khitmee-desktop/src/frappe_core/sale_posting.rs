@@ -63,6 +63,14 @@ pub(crate) fn save_counter_recovery(state: &PilotState) {
     let Some(client) = state.erp_client.as_ref() else {
         return;
     };
+    let owner = (client.base_url().to_owned(), client.username().to_owned());
+    if state
+        .counter_recovery_owner
+        .as_ref()
+        .is_some_and(|existing| existing != &owner)
+    {
+        return;
+    }
     let Some(path) = recovery_path(client) else {
         return;
     };
@@ -89,11 +97,28 @@ fn load_counter_recovery(client: &ErpClient) -> Option<CounterRecoveryJournal> {
     (journal.version == 1).then_some(journal)
 }
 
+fn reset_in_memory_recovery_for_identity_change(state: &mut PilotState, owner: &(String, String)) -> bool {
+    let changed = state.counter_recovery_owner.as_ref() != Some(owner);
+    if changed {
+        state.clear_counter_submission();
+        state.pending_counter_prints.clear();
+        state.counter_recovery_owner = Some(owner.clone());
+    }
+    changed
+}
+
 pub(crate) fn recover_pending_counter_state(
     app: &AppWindow,
     state: &mut PilotState,
     client: &ErpClient,
 ) {
+    let current_owner = (client.base_url().to_owned(), client.username().to_owned());
+    if reset_in_memory_recovery_for_identity_change(state, &current_owner) {
+        app.set_counter_submit_busy(false);
+        app.set_counter_sale_review(false);
+        app.set_counter_transfer_review(false);
+        app.set_counter_print_retry(false);
+    }
     if let Some(journal) = load_counter_recovery(client) {
         if state.pending_sale.is_none() {
             state.pending_sale = journal.pending_sale;
@@ -117,15 +142,14 @@ pub(crate) fn recover_pending_counter_state(
         .pending_counter_prints
         .iter()
         .any(|receipt| receipt.attempted);
-    if has_retry_prints {
-        app.set_counter_print_retry(true);
-    }
+    app.set_counter_print_retry(has_retry_prints);
 
     if let Some(pending) = state.pending_sale.clone() {
         let generation = state.counter_submit_generation.bump();
         state.counter_submission = Some(pending.submission.client_voucher_id.clone());
         app.set_counter_submit_busy(true);
         app.set_counter_sale_review(false);
+        app.set_counter_transfer_review(false);
         app.set_status_text("Recovering pending sale status…".into());
         dispatch_sale(
             app,
@@ -141,10 +165,11 @@ pub(crate) fn recover_pending_counter_state(
     if let Some(transfer) = state.pending_transfer.as_ref() {
         state.counter_submission = Some(transfer.client_voucher_id.clone());
         app.set_counter_submit_busy(false);
-        app.set_counter_sale_review(true);
+        app.set_counter_sale_review(false);
+        app.set_counter_transfer_review(true);
         app.set_status_text(
             format!(
-                "Transfer {} needs retry confirmation. Click Submit to retry the exact transfer safely.",
+                "Transfer {} needs retry confirmation. Click Retry Transfer to replay safely.",
                 transfer.client_voucher_id
             )
             .into(),
@@ -333,6 +358,10 @@ pub(crate) fn start_sale(
     print: (String, String),
     generation: u64,
 ) {
+    state.counter_recovery_owner = Some((
+        client.base_url().to_owned(),
+        client.username().to_owned(),
+    ));
     state.pending_sale = Some(PendingSale {
         submission: submission.clone(),
         request_id: None,
@@ -705,5 +734,33 @@ mod tests {
         assert!(is_transfer_idempotency_conflict(&khitmee_erp::ErpError(
             "HTTP 409: idempotency_conflict".into()
         )));
+    }
+
+    #[test]
+    fn switching_account_clears_previous_accounts_in_memory_pending_state() {
+        let mut state = PilotState::default();
+        let account_a = ("http://erp.local".to_owned(), "cashier_a@example.com".to_owned());
+        let account_b = ("http://erp.local".to_owned(), "cashier_b@example.com".to_owned());
+        state.counter_recovery_owner = Some(account_a.clone());
+        state.counter_submission = Some("client".into());
+        state.pending_sale = Some(pending());
+        state.pending_counter_prints.push_back(crate::PendingCounterPrint {
+            voucher_no: "SINV-A".into(),
+            endpoint: "http://127.0.0.1:9191/print".into(),
+            token: "tok".into(),
+            payload: json!({"voucher_no": "SINV-A"}),
+            attempted: true,
+        });
+
+        assert!(!reset_in_memory_recovery_for_identity_change(&mut state, &account_a));
+        assert!(state.pending_sale.is_some());
+        assert_eq!(state.pending_counter_prints.len(), 1);
+
+        assert!(reset_in_memory_recovery_for_identity_change(&mut state, &account_b));
+        assert!(state.pending_sale.is_none());
+        assert!(state.pending_transfer.is_none());
+        assert!(state.counter_submission.is_none());
+        assert!(state.pending_counter_prints.is_empty());
+        assert_eq!(state.counter_recovery_owner, Some(account_b));
     }
 }

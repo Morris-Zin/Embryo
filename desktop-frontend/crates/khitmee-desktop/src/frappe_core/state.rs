@@ -41,6 +41,7 @@ pub(crate) struct PilotState {
     pub(crate) pending_transfer: Option<super::sale_posting::PendingTransfer>,
     pub(crate) corrects_sale: Option<String>,
     pub(crate) pending_counter_prints: std::collections::VecDeque<crate::PendingCounterPrint>,
+    pub(crate) counter_recovery_owner: Option<(String, String)>,
     pub(crate) close_warned_at: Option<std::time::Instant>,
     pub(crate) invoice_filter: String,
     pub(crate) invoice_limit: usize,

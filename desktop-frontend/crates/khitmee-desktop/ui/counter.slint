@@ -957,8 +957,8 @@ export component CounterScreen inherits FocusScope {
             y: 10px;
             width: 188px;
             height: Theme.control-height-lg;
-            text: root.check-sale ? "Check Sale   F9" : "Submit & Print   F9";
-            accessible-name: root.check-sale ? "Check Sale" : "Submit & Print";
+            text: root.check-sale ? (root.sales-mode ? "Check Sale   F9" : "Retry Transfer   F9") : "Submit & Print   F9";
+            accessible-name: root.check-sale ? (root.sales-mode ? "Check Sale" : "Retry Transfer") : "Submit & Print";
             enabled: root.check-sale || (!root.submit-busy && root.pricing-ready && root.voucher-lines.length > 0);
             clicked => { root.submit-voucher(); }
         }

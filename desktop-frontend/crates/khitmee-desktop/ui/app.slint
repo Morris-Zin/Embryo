@@ -162,6 +162,7 @@ export component AppWindow inherits Window {
     in-out property <string> print-format: "voucher";
     in property <bool> counter-submit-busy: false;
     in property <bool> counter-sale-review: false;
+    in property <bool> counter-transfer-review: false;
     in property <bool> counter-pricing-ready: false;
     in property <bool> counter-print-retry: false;
     in property <bool> counter-print-busy: false;
@@ -895,6 +896,7 @@ export component AppWindow inherits Window {
         outgoing-stock-entry <=> root.counter-outgoing-entry;
         submit-request: root.counter-submit-request;
         submit-busy: root.counter-submit-busy || root.counter-loading || root.shell-busy;
+        check-sale: root.counter-transfer-review && !root.counter-loading && !root.shell-busy;
         pricing-ready: root.counter-pricing-ready;
         print-retry: root.counter-print-retry;
         print-busy: root.counter-print-busy;
