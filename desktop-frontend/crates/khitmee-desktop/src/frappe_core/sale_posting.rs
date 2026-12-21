@@ -189,31 +189,59 @@ pub(crate) fn recover_pending_counter_state(
 }
 
 pub(crate) fn is_uncertain_transfer_error(err: &(dyn std::error::Error + 'static)) -> bool {
-    let text = err.to_string().to_ascii_lowercase();
-    if text.contains("idempotency_conflict") {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    let mut combined = String::new();
+    while let Some(cause) = current {
+        if let Some(reqwest_err) = cause.downcast_ref::<reqwest::Error>() {
+            if reqwest_err.is_timeout()
+                || reqwest_err.is_connect()
+                || reqwest_err.is_request()
+                || reqwest_err.is_body()
+                || reqwest_err.is_decode()
+            {
+                return true;
+            }
+            if let Some(status) = reqwest_err.status() {
+                let code = status.as_u16();
+                if matches!(code, 408 | 429 | 500..=599) {
+                    return true;
+                }
+            }
+        }
+        if cause.downcast_ref::<std::io::Error>().is_some() {
+            return true;
+        }
+        if !combined.is_empty() {
+            combined.push(' ');
+        }
+        combined.push_str(&cause.to_string().to_ascii_lowercase());
+        current = cause.source();
+    }
+    if combined.contains("idempotency_conflict") {
         return false;
     }
-    if text.contains("http 400")
-        || text.contains("http 403")
-        || text.contains("http 404")
-        || text.contains("http 417")
-        || text.contains("http 422")
-        || text.contains("validationerror")
-        || text.contains("permissionerror")
+    if combined.contains("http 400")
+        || combined.contains("http 403")
+        || combined.contains("http 404")
+        || combined.contains("http 417")
+        || combined.contains("http 422")
+        || combined.contains("validationerror")
+        || combined.contains("permissionerror")
     {
         return false;
     }
-    text.contains("timed out")
-        || text.contains("timeout")
-        || text.contains("connection")
-        || text.contains("broken pipe")
-        || text.contains("reset by peer")
-        || text.contains("http 408")
-        || text.contains("http 429")
-        || text.contains("http 500")
-        || text.contains("http 502")
-        || text.contains("http 503")
-        || text.contains("http 504")
+    combined.contains("timed out")
+        || combined.contains("timeout")
+        || combined.contains("connection")
+        || combined.contains("error sending request")
+        || combined.contains("broken pipe")
+        || combined.contains("reset by peer")
+        || combined.contains("http 408")
+        || combined.contains("http 429")
+        || combined.contains("http 500")
+        || combined.contains("http 502")
+        || combined.contains("http 503")
+        || combined.contains("http 504")
 }
 
 pub(crate) fn is_transfer_idempotency_conflict(err: &(dyn std::error::Error + 'static)) -> bool {
@@ -734,6 +762,27 @@ mod tests {
         assert!(is_transfer_idempotency_conflict(&khitmee_erp::ErpError(
             "HTTP 409: idempotency_conflict".into()
         )));
+    }
+
+    #[test]
+    fn transfer_error_classification_detects_real_reqwest_transport_failures() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                drop(stream);
+            }
+        });
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(2))
+            .build()
+            .expect("client");
+        let err = client
+            .post(format!("http://{addr}/api/method/khitmee_ops.api.vouchers.submit_transfer"))
+            .send()
+            .expect_err("dropped socket should fail");
+        let _ = handle.join();
+        assert!(is_uncertain_transfer_error(&err));
     }
 
     #[test]
