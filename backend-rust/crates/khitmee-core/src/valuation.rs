@@ -722,4 +722,226 @@ mod tests {
         assert_eq!(out_res.stock_value, dec("400.00"));
         assert_eq!(out_res.stock_value_difference, dec("-100.00"));
     }
+
+    #[test]
+    fn exact_decimal_stock_value_diff_preserves_transfer_fifo_layer_coalescing() {
+        let ctx = ValuationContext {
+            valuation_method: ValuationMethod::Fifo,
+            currency_precision: 2,
+            float_precision: 2,
+            rounding_method: RoundingMethod::Commercial,
+        };
+        let mut src = WarehouseValuationState::from_prev_sle(
+            dec("7.5"),
+            dec("22.5"),
+            dec("168.75"),
+            Some("[[7.5, 22.5]]"),
+        )
+        .unwrap();
+        let mut dst = WarehouseValuationState::from_prev_sle(
+            dec("3.5"),
+            dec("22.5"),
+            dec("78.75"),
+            Some("[[3.5, 22.5]]"),
+        )
+        .unwrap();
+
+        let out1 = process_outgoing(&mut src, dec("1.25"), ctx).unwrap();
+        let rate1 = decimal_from_python_f64(
+            decimal_to_clean_f64((-out1.stock_value_difference).round_dp(9)) / 1.25,
+        );
+        let in1 = process_incoming(&mut dst, dec("1.25"), rate1, ctx).unwrap();
+        assert_eq!(in1.stock_queue_json, "[[3.5, 22.5], [1.25, 22.496000000000002]]");
+
+        let mut src = WarehouseValuationState::from_prev_sle(
+            out1.qty_after_transaction.round_dp(9),
+            out1.valuation_rate.round_dp(9),
+            out1.stock_value.round_dp(9),
+            Some(&out1.stock_queue_json),
+        )
+        .unwrap();
+        let mut dst = WarehouseValuationState::from_prev_sle(
+            in1.qty_after_transaction.round_dp(9),
+            in1.valuation_rate.round_dp(9),
+            in1.stock_value.round_dp(9),
+            Some(&in1.stock_queue_json),
+        )
+        .unwrap();
+
+        let out2 = process_outgoing(&mut src, dec("1.25"), ctx).unwrap();
+        assert_eq!(out2.stock_value_difference.round_dp(9), dec("-28.12"));
+        let rate2 = decimal_from_python_f64(
+            decimal_to_clean_f64((-out2.stock_value_difference).round_dp(9)) / 1.25,
+        );
+        let in2 = process_incoming(&mut dst, dec("1.25"), rate2, ctx).unwrap();
+        assert_eq!(in2.stock_queue_json, "[[3.5, 22.5], [2.5, 22.496000000000002]]");
+
+        let parsed = parse_stock_queue(Some("[[2.4589999999999996, 9.995], [2.0, 11.005]]")).unwrap();
+        assert_eq!(
+            serialize_stock_queue(&parsed, false),
+            "[[2.4589999999999996, 9.995], [2.0, 11.005]]"
+        );
+    }
+
+    #[test]
+    fn randomized_multi_step_valuation_preserves_roundtrip_and_conservation() {
+        let mut state_seed: u64 = 0x2026_1221_9e37_79b9;
+        let mut next_u64 = || {
+            state_seed ^= state_seed << 13;
+            state_seed ^= state_seed >> 7;
+            state_seed ^= state_seed << 17;
+            state_seed
+        };
+
+        let qty_choices = [
+            dec("0.125"),
+            dec("0.25"),
+            dec("0.333"),
+            dec("0.5"),
+            dec("1.0"),
+            dec("1.25"),
+            dec("1.5"),
+        ];
+        let rate_choices = [
+            dec("9.995"),
+            dec("11.005"),
+            dec("13.33"),
+            dec("17.345"),
+            dec("22.5"),
+            dec("33.335"),
+        ];
+        let rounding_methods = [
+            RoundingMethod::BankersLegacy,
+            RoundingMethod::Bankers,
+            RoundingMethod::Commercial,
+        ];
+        let valuation_methods = [ValuationMethod::Fifo, ValuationMethod::MovingAverage];
+
+        for rm in rounding_methods {
+            for vm in valuation_methods {
+                let ctx = ValuationContext {
+                    valuation_method: vm,
+                    currency_precision: 2,
+                    float_precision: 2,
+                    rounding_method: rm,
+                };
+                let init_q1 = dec("12.5");
+                let init_r1 = rate_choices[(next_u64() as usize) % rate_choices.len()];
+                let init_v1 = flt_python_decimal(init_q1 * init_r1, Some(2), rm);
+                let init_q2 = dec("5.0");
+                let init_r2 = rate_choices[(next_u64() as usize) % rate_choices.len()];
+                let init_v2 = flt_python_decimal(init_q2 * init_r2, Some(2), rm);
+
+                let init_queue_1 = match vm {
+                    ValuationMethod::Fifo => serialize_stock_queue(&[FifoLayer::new(init_q1, init_r1)], false),
+                    ValuationMethod::MovingAverage => "[]".to_string(),
+                };
+                let init_queue_2 = match vm {
+                    ValuationMethod::Fifo => serialize_stock_queue(&[FifoLayer::new(init_q2, init_r2)], false),
+                    ValuationMethod::MovingAverage => "[]".to_string(),
+                };
+
+                let mut wh1 = WarehouseValuationState::from_prev_sle(
+                    init_q1,
+                    init_r1,
+                    init_v1,
+                    Some(&init_queue_1),
+                )
+                .unwrap();
+                let mut wh2 = WarehouseValuationState::from_prev_sle(
+                    init_q2,
+                    init_r2,
+                    init_v2,
+                    Some(&init_queue_2),
+                )
+                .unwrap();
+
+                for _step in 0..50 {
+                    let op = next_u64() % 3;
+                    let q = qty_choices[(next_u64() as usize) % qty_choices.len()];
+                    match op {
+                        0 => {
+                            let r = rate_choices[(next_u64() as usize) % rate_choices.len()];
+                            let out = process_incoming(&mut wh1, q, r, ctx).unwrap();
+                            assert!(out.qty_after_transaction >= Decimal::ZERO);
+                            assert!(out.stock_value >= Decimal::ZERO);
+                            if vm == ValuationMethod::Fifo {
+                                let reparsed = parse_stock_queue(Some(&out.stock_queue_json)).unwrap();
+                                assert_eq!(
+                                    serialize_stock_queue(&reparsed, out.qty_after_transaction.is_zero()),
+                                    out.stock_queue_json
+                                );
+                            }
+                            wh1 = WarehouseValuationState::from_prev_sle(
+                                out.qty_after_transaction.round_dp(9),
+                                out.valuation_rate.round_dp(9),
+                                out.stock_value.round_dp(9),
+                                Some(&out.stock_queue_json),
+                            )
+                            .unwrap();
+                        }
+                        1 => {
+                            if wh1.qty_after_transaction >= q {
+                                if let Ok(out) = process_outgoing(&mut wh1, q, ctx) {
+                                    assert!(out.qty_after_transaction >= Decimal::ZERO);
+                                    assert!(out.stock_value >= Decimal::ZERO);
+                                    if out.qty_after_transaction.is_zero() {
+                                        assert!(out.stock_value.is_zero());
+                                    }
+                                    if vm == ValuationMethod::Fifo {
+                                        let reparsed = parse_stock_queue(Some(&out.stock_queue_json)).unwrap();
+                                        assert_eq!(
+                                            serialize_stock_queue(&reparsed, out.qty_after_transaction.is_zero()),
+                                            out.stock_queue_json
+                                        );
+                                    }
+                                    wh1 = WarehouseValuationState::from_prev_sle(
+                                        out.qty_after_transaction.round_dp(9),
+                                        out.valuation_rate.round_dp(9),
+                                        out.stock_value.round_dp(9),
+                                        Some(&out.stock_queue_json),
+                                    )
+                                    .unwrap();
+                                }
+                            }
+                        }
+                        _ => {
+                            if wh1.qty_after_transaction >= q {
+                                if let Ok(out_leg) = process_outgoing(&mut wh1, q, ctx) {
+                                    let outward_val = (-out_leg.stock_value_difference).round_dp(9);
+                                    let in_rate = decimal_from_python_f64(
+                                        decimal_to_clean_f64(outward_val) / decimal_to_clean_f64(q),
+                                    );
+                                    let in_leg = process_incoming(&mut wh2, q, in_rate, ctx).unwrap();
+                                    let net_diff = (out_leg.stock_value_difference + in_leg.stock_value_difference).abs();
+                                    assert!(net_diff <= dec("0.02"), "transfer residual exceeded 2 cents: {net_diff}");
+                                    if vm == ValuationMethod::Fifo {
+                                        let reparsed_in = parse_stock_queue(Some(&in_leg.stock_queue_json)).unwrap();
+                                        assert_eq!(
+                                            serialize_stock_queue(&reparsed_in, in_leg.qty_after_transaction.is_zero()),
+                                            in_leg.stock_queue_json
+                                        );
+                                    }
+                                    wh1 = WarehouseValuationState::from_prev_sle(
+                                        out_leg.qty_after_transaction.round_dp(9),
+                                        out_leg.valuation_rate.round_dp(9),
+                                        out_leg.stock_value.round_dp(9),
+                                        Some(&out_leg.stock_queue_json),
+                                    )
+                                    .unwrap();
+                                    wh2 = WarehouseValuationState::from_prev_sle(
+                                        in_leg.qty_after_transaction.round_dp(9),
+                                        in_leg.valuation_rate.round_dp(9),
+                                        in_leg.stock_value.round_dp(9),
+                                        Some(&in_leg.stock_queue_json),
+                                    )
+                                    .unwrap();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

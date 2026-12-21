@@ -244,6 +244,7 @@ pub struct CustomerRowDto {
     pub customer_name: String,
     pub customer_group: Option<String>,
     pub territory: Option<String>,
+    pub default_currency: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
