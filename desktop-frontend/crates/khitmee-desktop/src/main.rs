@@ -490,6 +490,57 @@ fn resume_counter_after_submit(app: &AppWindow, state: &mut PilotState) {
     });
 }
 
+fn handle_transfer_submit_result(
+    app: &AppWindow,
+    state: &mut PilotState,
+    client_voucher_id: &str,
+    result: khitmee_erp::ErpResult<serde_json::Value>,
+    endpoint: String,
+    token: String,
+) {
+    match result {
+        Ok(response)
+            if response["voucher_no"]
+                .as_str()
+                .is_some_and(|name| !name.is_empty()) =>
+        {
+            state.pending_transfer = None;
+            finish_counter_post(app, state, client_voucher_id, Ok(response), endpoint, token);
+        }
+        Ok(_) => {
+            let _ = frappe_core::sale_posting::save_counter_recovery(state);
+            app.set_counter_submit_busy(false);
+            app.set_counter_transfer_review(true);
+            app.set_status_text(
+                format!(
+                    "Transfer {client_voucher_id} unconfirmed (ERPNext did not return a voucher number). Click Retry Transfer to replay safely."
+                )
+                .into(),
+            );
+        }
+        Err(error) if frappe_core::sale_posting::is_uncertain_transfer_error(error.as_ref()) => {
+            let _ = frappe_core::sale_posting::save_counter_recovery(state);
+            app.set_counter_submit_busy(false);
+            app.set_counter_transfer_review(true);
+            app.set_status_text(
+                format!(
+                    "Transfer {} unconfirmed ({}). Click Retry Transfer to replay safely.",
+                    client_voucher_id,
+                    khitmee_erp::friendly_message(error.as_ref())
+                )
+                .into(),
+            );
+        }
+        Err(error) => {
+            if frappe_core::sale_posting::is_transfer_idempotency_conflict(error.as_ref()) {
+                state.client_voucher_id = new_client_voucher_id();
+            }
+            state.pending_transfer = None;
+            finish_counter_post(app, state, client_voucher_id, Err(error), String::new(), String::new());
+        }
+    }
+}
+
 fn finish_counter_post(
     app: &AppWindow,
     state: &mut PilotState,
@@ -1550,32 +1601,14 @@ fn main() -> Result<(), slint::PlatformError> {
                                 if !state.counter_submit_generation.is_current(generation) {
                                     return;
                                 }
-                                match result {
-                                    Ok(response) => {
-                                        state.pending_transfer = None;
-                                        finish_counter_post(&app, &mut state, &client_voucher_id, Ok(response), endpoint, token);
-                                    }
-                                    Err(error) if frappe_core::sale_posting::is_uncertain_transfer_error(error.as_ref()) => {
-                                        let _ = frappe_core::sale_posting::save_counter_recovery(&state);
-                                        app.set_counter_submit_busy(false);
-                                        app.set_counter_transfer_review(true);
-                                        app.set_status_text(
-                                            format!(
-                                                "Transfer {} still unconfirmed ({}). Click Retry Transfer to replay safely.",
-                                                client_voucher_id,
-                                                khitmee_erp::friendly_message(error.as_ref())
-                                            )
-                                            .into(),
-                                        );
-                                    }
-                                    Err(error) => {
-                                        if frappe_core::sale_posting::is_transfer_idempotency_conflict(error.as_ref()) {
-                                            state.client_voucher_id = new_client_voucher_id();
-                                        }
-                                        state.pending_transfer = None;
-                                        finish_counter_post(&app, &mut state, &client_voucher_id, Err(error), String::new(), String::new());
-                                    }
-                                }
+                                handle_transfer_submit_result(
+                                    &app,
+                                    &mut state,
+                                    &client_voucher_id,
+                                    result,
+                                    endpoint,
+                                    token,
+                                );
                             });
                         },
                     );
@@ -1712,32 +1745,14 @@ fn main() -> Result<(), slint::PlatformError> {
                         if !state.counter_submit_generation.is_current(generation) {
                             return;
                         }
-                        match result {
-                            Ok(response) => {
-                                state.pending_transfer = None;
-                                finish_counter_post(&app, &mut state, &client_voucher_id, Ok(response), endpoint, token);
-                            }
-                            Err(error) if frappe_core::sale_posting::is_uncertain_transfer_error(error.as_ref()) => {
-                                let _ = frappe_core::sale_posting::save_counter_recovery(&state);
-                                app.set_counter_submit_busy(false);
-                                app.set_counter_transfer_review(true);
-                                app.set_status_text(
-                                    format!(
-                                        "Transfer {} unconfirmed ({}). Click Retry Transfer to replay safely.",
-                                        client_voucher_id,
-                                        khitmee_erp::friendly_message(error.as_ref())
-                                    )
-                                    .into(),
-                                );
-                            }
-                            Err(error) => {
-                                if frappe_core::sale_posting::is_transfer_idempotency_conflict(error.as_ref()) {
-                                    state.client_voucher_id = new_client_voucher_id();
-                                }
-                                state.pending_transfer = None;
-                                finish_counter_post(&app, &mut state, &client_voucher_id, Err(error), String::new(), String::new());
-                            }
-                        }
+                        handle_transfer_submit_result(
+                            &app,
+                            &mut state,
+                            &client_voucher_id,
+                            result,
+                            endpoint,
+                            token,
+                        );
                     });
                 },
             );
