@@ -13,6 +13,7 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         self.assertIn("max-size:", compose)
         self.assertIn("max-file:", compose)
         self.assertIn("bench worker --queue sale-posting,short,default", compose)
+        self.assertIn("khitmee_stock_lock_protocol", compose)
         self.assertIn("healthcheck:", compose)
         self.assertIn("/api/method/ping", compose)
 
@@ -50,6 +51,8 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         self.assertIn("http://127.0.0.1:8088/livez", prod)
         self.assertIn("http://127.0.0.1:8089/livez", prod)
         self.assertIn("KHITMEE_DB_COUNTER_RESERVE: ${KHITMEE_DB_COUNTER_RESERVE:-1}", prod)
+        self.assertIn('o: "size=4m,mode=1775,uid=999,gid=999"', prod)
+        self.assertIn('o: "size=4m,mode=1770,uid=1000,gid=1000"', prod)
         self.assertIn("--log-bin=mariadb-bin", prod)
         self.assertIn("--binlog-format=ROW", prod)
         self.assertIn(

@@ -1,4 +1,8 @@
 services:
+  configurator:
+    environment:
+      KHITMEE_STOCK_LOCK_PROTOCOL: ${KHITMEE_STOCK_LOCK_PROTOCOL:-adr0003}
+
   db:
     environment:
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in production}
@@ -164,10 +168,10 @@ volumes:
     driver_opts:
       type: tmpfs
       device: tmpfs
-      o: "size=4m,mode=1770"
+      o: "size=4m,mode=1775,uid=999,gid=999"
   edge-sock:
     driver: local
     driver_opts:
       type: tmpfs
       device: tmpfs
-      o: "size=4m,mode=1770"
+      o: "size=4m,mode=1770,uid=1000,gid=1000"
