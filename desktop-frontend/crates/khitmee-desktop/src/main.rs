@@ -497,6 +497,7 @@ fn handle_transfer_submit_result(
     result: khitmee_erp::ErpResult<serde_json::Value>,
     endpoint: String,
     token: String,
+    is_replay: bool,
 ) {
     match result {
         Ok(response)
@@ -518,13 +519,21 @@ fn handle_transfer_submit_result(
                 .into(),
             );
         }
-        Err(error) if frappe_core::sale_posting::is_uncertain_transfer_error(error.as_ref()) => {
+        Err(error) if frappe_core::sale_posting::is_transfer_idempotency_conflict(error.as_ref()) => {
+            state.client_voucher_id = new_client_voucher_id();
+            state.pending_transfer = None;
+            finish_counter_post(app, state, client_voucher_id, Err(error), String::new(), String::new());
+        }
+        Err(error)
+            if is_replay
+                || frappe_core::sale_posting::is_uncertain_transfer_error(error.as_ref()) =>
+        {
             let _ = frappe_core::sale_posting::save_counter_recovery(state);
             app.set_counter_submit_busy(false);
             app.set_counter_transfer_review(true);
             app.set_status_text(
                 format!(
-                    "Transfer {} unconfirmed ({}). Click Retry Transfer to replay safely.",
+                    "Transfer {} unconfirmed ({}). Click Retry Transfer to reconcile safely.",
                     client_voucher_id,
                     khitmee_erp::friendly_message(error.as_ref())
                 )
@@ -532,9 +541,6 @@ fn handle_transfer_submit_result(
             );
         }
         Err(error) => {
-            if frappe_core::sale_posting::is_transfer_idempotency_conflict(error.as_ref()) {
-                state.client_voucher_id = new_client_voucher_id();
-            }
             state.pending_transfer = None;
             finish_counter_post(app, state, client_voucher_id, Err(error), String::new(), String::new());
         }
@@ -1608,6 +1614,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                     result,
                                     endpoint,
                                     token,
+                                    true,
                                 );
                             });
                         },
@@ -1752,6 +1759,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             result,
                             endpoint,
                             token,
+                            false,
                         );
                     });
                 },
