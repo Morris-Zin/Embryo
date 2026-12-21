@@ -15,11 +15,11 @@ This runbook covers deploying, verifying, backing up, and rolling back Khitmee-E
    - Set `TRUST_UPSTREAM_FORWARDED_PROTO=on` and pin `UPSTREAM_REAL_IP_ADDRESS` to the trusted reverse proxy IP.
 3. **VPS Sizing Matrix**
 
-| Host Profile | `MARIADB_BUFFER_POOL_SIZE` | `MARIADB_MAX_CONNECTIONS` | `KHITMEE_DB_POOL_MAX` | `KHITMEE_DB_COUNTER_RESERVE` | `REDIS_QUEUE_MAXMEMORY` |
+| Host Profile | `MARIADB_BUFFER_POOL_SIZE` | `MARIADB_MAX_CONNECTIONS` | `KHITMEE_DB_POOL_MAX` | `KHITMEE_DB_COUNTER_RESERVE` (bool) | `REDIS_QUEUE_MAXMEMORY` |
 |---|---|---|---|---|---|
 | 2 GiB / 2 vCPU | `320M` | `40` | `4` | `1` | `64mb` |
-| 4 GiB / 2–4 vCPU | `1024M` | `100` | `6` | `2` | `128mb` |
-| 8 GiB / 4 vCPU | `2048M` | `150` | `8` | `2` | `256mb` |
+| 4 GiB / 2–4 vCPU | `1024M` | `100` | `6` | `1` | `128mb` |
+| 8 GiB / 4 vCPU | `2048M` | `150` | `8` | `1` | `256mb` |
 
 ## 2. Build & Deploy
 

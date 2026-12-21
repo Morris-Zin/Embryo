@@ -49,6 +49,7 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         self.assertIn("queue-sale-posting:", prod)
         self.assertIn("http://127.0.0.1:8088/livez", prod)
         self.assertIn("http://127.0.0.1:8089/livez", prod)
+        self.assertIn("KHITMEE_DB_COUNTER_RESERVE: ${KHITMEE_DB_COUNTER_RESERVE:-1}", prod)
         self.assertIn("--log-bin=mariadb-bin", prod)
         self.assertIn("--binlog-format=ROW", prod)
         self.assertIn(
