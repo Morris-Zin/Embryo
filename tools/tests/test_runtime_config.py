@@ -64,6 +64,7 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         self.assertIn("unix:/run/khitmee-sock/edge.sock", prod_nginx)
         self.assertIn("upstream socketio-server", prod_nginx)
         self.assertIn("limit_conn rad_edge_export 4;", prod_nginx)
+        self.assertIn("limit_except GET POST PUT DELETE HEAD { deny all; }", prod_nginx)
         self.assertIn("internal_scheduler", prod_nginx)
         self.assertIn("/internal/parity/", prod_nginx)
 
