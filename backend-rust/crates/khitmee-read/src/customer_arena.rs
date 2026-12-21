@@ -21,12 +21,14 @@ pub struct CustomerSourceRow {
     pub customer_name: String,
     pub customer_group: Option<String>,
     pub territory: Option<String>,
+    pub default_currency: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct CompactCustomerEntry {
     group_idx: u16,
     territory_idx: u16,
+    currency_idx: u16,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +108,7 @@ pub struct CustomerArena {
     customer_names: CompressedStringColumn,
     groups: Vec<Box<str>>,
     territories: Vec<Box<str>>,
+    currencies: Vec<Box<str>>,
     entries: Vec<CompactCustomerEntry>,
     search_index: OnceLock<CustomerSearchIndex>,
 }
@@ -162,6 +165,7 @@ impl CustomerArena {
         }));
         let mut groups: Vec<Box<str>> = Vec::new();
         let mut territories: Vec<Box<str>> = Vec::new();
+        let mut currencies: Vec<Box<str>> = Vec::new();
         let mut entries = Vec::with_capacity(rows.len());
 
         let intern_opt = |table: &mut Vec<Box<str>>, val: Option<&str>| -> u16 {
@@ -181,15 +185,18 @@ impl CustomerArena {
         for row in rows {
             let group_idx = intern_opt(&mut groups, row.customer_group.as_deref());
             let territory_idx = intern_opt(&mut territories, row.territory.as_deref());
+            let currency_idx = intern_opt(&mut currencies, row.default_currency.as_deref());
 
             entries.push(CompactCustomerEntry {
                 group_idx,
                 territory_idx,
+                currency_idx,
             });
         }
 
         groups.shrink_to_fit();
         territories.shrink_to_fit();
+        currencies.shrink_to_fit();
         entries.shrink_to_fit();
 
         Self {
@@ -198,6 +205,7 @@ impl CustomerArena {
             customer_names,
             groups,
             territories,
+            currencies,
             entries,
             search_index: OnceLock::new(),
         }
@@ -235,6 +243,11 @@ impl CustomerArena {
                 None
             } else {
                 Some(self.territories[entry.territory_idx as usize].to_string())
+            },
+            default_currency: if entry.currency_idx == u16::MAX {
+                None
+            } else {
+                Some(self.currencies[entry.currency_idx as usize].to_string())
             },
         }
     }
@@ -429,6 +442,7 @@ impl CustomerArena {
             + self.customer_names.estimated_memory_bytes()
             + table_bytes(&self.groups)
             + table_bytes(&self.territories)
+            + table_bytes(&self.currencies)
             + self.entries.capacity() * std::mem::size_of::<CompactCustomerEntry>()
             + self.search_index.get().map_or(0, |idx| {
                 (idx.ascii_byte_rows.capacity() + idx.ngrams.capacity())
@@ -665,7 +679,7 @@ async fn fetch_customer_watermark(pool: &MySqlPool) -> Result<CustomerWatermark,
 
 async fn load_customers_from_db(pool: &MySqlPool) -> Result<Vec<CustomerSourceRow>, EngineError> {
     let rows = sqlx::raw_sql(
-        "SELECT name, COALESCE(customer_name, name) AS customer_name, customer_group, territory \
+        "SELECT name, COALESCE(customer_name, name) AS customer_name, customer_group, territory, default_currency \
          FROM `tabCustomer` WHERE disabled = 0 ORDER BY customer_name ASC",
     )
     .fetch_all(pool)
@@ -678,6 +692,7 @@ async fn load_customers_from_db(pool: &MySqlPool) -> Result<Vec<CustomerSourceRo
             customer_name: row.try_get("customer_name")?,
             customer_group: row.try_get("customer_group")?,
             territory: row.try_get("territory")?,
+            default_currency: row.try_get("default_currency")?,
         });
     }
     Ok(out)
@@ -694,6 +709,7 @@ mod tests {
                 customer_name: format!("Customer {i:04} Shop"),
                 customer_group: Some("Commercial".into()),
                 territory: Some("Myanmar".into()),
+                default_currency: None,
             })
             .collect()
     }
@@ -706,6 +722,7 @@ mod tests {
             customer_name: "Yangon မြန်မာ Mart".into(),
             customer_group: Some("Retail".into()),
             territory: None,
+            default_currency: Some("MMK".into()),
         });
         let arena = CustomerArena::build(rows, None);
 
@@ -804,6 +821,7 @@ mod tests {
                     customer_name,
                     customer_group: Some(GROUPS[i % GROUPS.len()].into()),
                     territory: (i % 11 != 0).then(|| TERRITORIES[i % TERRITORIES.len()].into()),
+                    default_currency: (i % 7 == 0).then(|| "MMK".into()),
                 }
             })
             .collect();
@@ -909,6 +927,7 @@ mod tests {
                 } else {
                     Some(self.territories[entry.territory_idx as usize].to_string())
                 },
+                default_currency: None,
             }
         }
 
@@ -1000,6 +1019,7 @@ mod tests {
             customer_name: truncated_pool_str(reference_cname(row)).to_string(),
             customer_group: row.customer_group.clone(),
             territory: row.territory.clone(),
+            default_currency: row.default_currency.clone(),
         }
     }
 
@@ -1141,6 +1161,7 @@ mod tests {
                 },
                 customer_group: (i % 2 == 0).then(|| "Retail".to_string()),
                 territory: None,
+                default_currency: (i % 3 == 0).then(|| "USD".to_string()),
             })
             .collect();
         rows.sort_by(|a, b| {
@@ -1184,7 +1205,7 @@ mod tests {
         arena.search_page(Some("mart"), 0, 50);
         assert!(arena.search_index.get().is_some());
         assert!(pagination_bytes < arena.estimated_memory_bytes());
-        assert_eq!(std::mem::size_of::<CompactCustomerEntry>(), 4);
+        assert_eq!(std::mem::size_of::<CompactCustomerEntry>(), 6);
         assert_eq!(std::mem::size_of::<CompressedStringEntry>(), 8);
         let bytes = arena.estimated_memory_bytes();
         println!(
@@ -1240,6 +1261,38 @@ mod tests {
             optimized_samples[optimized_samples.len() / 2],
             baseline_samples[baseline_samples.len() / 2],
         )
+    }
+
+    #[test]
+    fn customer_row_dto_projects_default_currency() {
+        let arena = CustomerArena::build(
+            vec![
+                CustomerSourceRow {
+                    name: "CUST-1".to_string(),
+                    customer_name: "Alpha Trading".to_string(),
+                    customer_group: Some("Commercial".to_string()),
+                    territory: Some("Yangon".to_string()),
+                    default_currency: Some("MMK".to_string()),
+                },
+                CustomerSourceRow {
+                    name: "CUST-2".to_string(),
+                    customer_name: "Beta Trading".to_string(),
+                    customer_group: Some("Commercial".to_string()),
+                    territory: Some("Mandalay".to_string()),
+                    default_currency: None,
+                },
+            ],
+            None,
+        );
+        let page = arena.search_page(None, 0, 10);
+        assert_eq!(page.customers.len(), 2);
+        assert_eq!(page.customers[0].default_currency.as_deref(), Some("MMK"));
+        assert_eq!(page.customers[1].default_currency, None);
+        let json = serde_json::to_value(&page.customers[0]).unwrap();
+        assert_eq!(json["default_currency"], "MMK");
+        let json2 = serde_json::to_value(&page.customers[1]).unwrap();
+        assert!(json2.get("default_currency").is_some());
+        assert!(json2["default_currency"].is_null());
     }
 
     #[test]

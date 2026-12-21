@@ -584,7 +584,9 @@ pub fn extract_frappe_params(uri: &Uri, headers: &HeaderMap, body: &Bytes) -> Ma
 
     if content_type.contains("application/x-www-form-urlencoded") || content_type.is_empty() {
         if let Ok(text) = std::str::from_utf8(body) {
-            insert_urlencoded_params(text, &mut params);
+            let mut form_params = Map::new();
+            insert_urlencoded_params(text, &mut form_params);
+            params.extend(form_params);
         }
     }
 
@@ -599,7 +601,7 @@ fn insert_urlencoded_params(input: &str, params: &mut Map<String, Value>) {
         };
         let key = url_decode(raw_key);
         let value = url_decode(kv.next().unwrap_or(""));
-        params.insert(key, Value::String(value));
+        params.entry(key).or_insert(Value::String(value));
     }
 }
 
@@ -2502,9 +2504,31 @@ mod tests {
             .parse()
             .unwrap();
         let params = extract_frappe_params(&uri, &HeaderMap::new(), &Bytes::new());
-        assert_eq!(params.get("dup").and_then(Value::as_str), Some("last"));
+        assert_eq!(params.get("dup").and_then(Value::as_str), Some("first"));
         assert_eq!(params.get("bad").and_then(Value::as_str), Some("�%xx% "));
         assert_eq!(params.get("plus").and_then(Value::as_str), Some("a b"));
+
+        let mut h_form = HeaderMap::new();
+        h_form.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/x-www-form-urlencoded"),
+        );
+        let form_params = extract_frappe_params(
+            &uri,
+            &h_form,
+            &Bytes::from_static(b"dup=form1&dup=form2"),
+        );
+        assert_eq!(form_params.get("dup").and_then(Value::as_str), Some("form1"));
+        assert_eq!(form_params.get("plus").and_then(Value::as_str), Some("a b"));
+
+        let mut h_json = HeaderMap::new();
+        h_json.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        let json_params = extract_frappe_params(&uri, &h_json, &Bytes::from_static(b"{\"dup\":\"json\"}"));
+        assert_eq!(json_params.get("dup").and_then(Value::as_str), Some("json"));
+        assert_eq!(json_params.get("plus").and_then(Value::as_str), Some("a b"));
     }
 
     #[test]

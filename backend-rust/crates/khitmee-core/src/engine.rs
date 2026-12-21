@@ -662,7 +662,7 @@ impl DirectLedgerEngine {
             let vctx = ValuationContext {
                 valuation_method: line.valuation_method,
                 currency_precision: g.currency_precision,
-                float_precision: g.float_precision,
+                float_precision: g.profit_day_float_precision,
                 rounding_method: rm,
             };
             let sle_out = match process_outgoing(state, line.stock_qty, vctx) {
@@ -1311,7 +1311,7 @@ impl DirectLedgerEngine {
             let vctx = ValuationContext {
                 valuation_method: line.valuation_method,
                 currency_precision: g.currency_precision,
-                float_precision: g.float_precision,
+                float_precision: g.profit_day_float_precision,
                 rounding_method: rm,
             };
 
@@ -1327,9 +1327,9 @@ impl DirectLedgerEngine {
                 }
             };
 
+            let outward_value = (-out_sle.stock_value_difference).round_dp(9);
             let inward_rate = decimal_from_python_f64(
-                decimal_to_clean_f64(-out_sle.stock_value_difference)
-                    / decimal_to_clean_f64(line.transfer_qty),
+                decimal_to_clean_f64(outward_value) / decimal_to_clean_f64(line.transfer_qty),
             );
 
             // Incoming leg into target warehouse
@@ -2304,7 +2304,7 @@ fn build_rtt1_sql(
     // 5. `tabDefaultValue` defaults for Profit Day State flags
     sql.push_str(
         "SELECT 5 AS `__rs`, `defkey`, `defvalue` FROM `tabDefaultValue` \
-         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method', 'number_format', 'letter_head', 'language');\n",
+         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method', 'disable_rounded_total', 'number_format', 'letter_head', 'language');\n",
     );
 
     // 6. `tabWarehouse` lookup (resolves `company` before RTT #2!)
@@ -2520,11 +2520,18 @@ fn parse_rtt1_rows(
     let profit_day_currency_precision = def_map
         .get("currency_precision")
         .and_then(|s| s.trim().parse::<i32>().ok())
+        .filter(|&v| v != 0)
         .unwrap_or(3);
     let profit_day_float_precision = def_map
         .get("float_precision")
         .and_then(|s| s.trim().parse::<i32>().ok())
+        .filter(|&v| v != 0)
         .unwrap_or(2);
+    let singles_disable_rounded_total = parse_bool(get_s("Global Defaults", "disable_rounded_total"));
+    let default_disable_rounded_total = def_map
+        .get("disable_rounded_total")
+        .map(|s| parse_bool(Some(s.as_str())));
+    let disable_rounded_total = default_disable_rounded_total.unwrap_or(singles_disable_rounded_total);
 
     let singles = SinglesSnapshot {
         rounding_method,
@@ -2540,7 +2547,7 @@ fn parse_rtt1_rows(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string),
-        disable_rounded_total: parse_bool(get_s("Global Defaults", "disable_rounded_total")),
+        disable_rounded_total,
         allow_negative_stock: parse_bool(get_s("Stock Settings", "allow_negative_stock")),
         auto_insert_price_list_rate_if_missing: parse_bool(get_s(
             "Stock Settings",

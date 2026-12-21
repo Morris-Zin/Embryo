@@ -375,10 +375,17 @@ pub fn format_python_float(value: f64) -> String {
     }
 }
 
-/// Convert a `Decimal` to `f64` folding `-0.0` to `+0.0`.
+/// Convert a `Decimal` to the exact closest IEEE-754 `f64` (matching Python `float()`), folding `-0.0` to `+0.0`.
 #[inline]
 pub fn decimal_to_clean_f64(d: Decimal) -> f64 {
-    let f = d.to_f64().unwrap_or(0.0);
+    if d.is_zero() {
+        return 0.0;
+    }
+    let normalized = d.normalize();
+    let f = normalized
+        .to_string()
+        .parse::<f64>()
+        .unwrap_or_else(|_| normalized.to_f64().unwrap_or(0.0));
     if f == 0.0 { 0.0 } else { f }
 }
 
@@ -483,5 +490,25 @@ mod tests {
         assert_eq!(round_off_if_near_zero(dec("0.00000001"), 7), Decimal::ZERO);
         assert_eq!(round_off_if_near_zero(dec("-0.00000005"), 7), Decimal::ZERO);
         assert_eq!(round_off_if_near_zero(dec("0.0000001"), 7), dec("0.0000001"));
+    }
+
+    #[test]
+    fn decimal_to_clean_f64_matches_exact_ieee754_for_scale9_and_17digit_values() {
+        let scale9 = Decimal::from_str("28.120000000").unwrap();
+        assert_eq!(decimal_to_clean_f64(scale9).to_bits(), 28.12_f64.to_bits());
+        assert_eq!(
+            (decimal_to_clean_f64(scale9) / 1.25_f64).to_bits(),
+            (28.12_f64 / 1.25_f64).to_bits()
+        );
+        for s in [
+            "22.496000000000002",
+            "2.1259999999999994",
+            "2.4589999999999996",
+            "140.630000000",
+        ] {
+            let d = Decimal::from_str(s).unwrap();
+            let expected: f64 = s.parse().unwrap();
+            assert_eq!(decimal_to_clean_f64(d).to_bits(), expected.to_bits(), "mismatch for {s}");
+        }
     }
 }
