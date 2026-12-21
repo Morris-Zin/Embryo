@@ -8,19 +8,31 @@ services:
         condition: service_healthy
 
   db:
-    image: mariadb:11.8
+    image: ${MARIADB_IMAGE:-mariadb:11.8}
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
-      start_period: 5s
+      start_period: 10s
       interval: 5s
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --skip-character-set-client-handshake
       - --innodb-snapshot-isolation=OFF
+      - --transaction-isolation=REPEATABLE-READ
+      - --innodb-buffer-pool-size=${MARIADB_BUFFER_POOL_SIZE:-512M}
+      - --innodb-log-file-size=${MARIADB_LOG_FILE_SIZE:-128M}
+      - --innodb-flush-log-at-trx-commit=1
+      - --innodb-lock-wait-timeout=${MARIADB_LOCK_WAIT_TIMEOUT:-20}
+      - --max-connections=${MARIADB_MAX_CONNECTIONS:-64}
+      - --max-allowed-packet=64M
     environment:
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-123}
       MARIADB_AUTO_UPGRADE: 1

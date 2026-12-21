@@ -210,7 +210,11 @@ async fn main() -> anyhow::Result<()> {
         match tokio::net::UnixListener::bind(&sock_path) {
             Ok(uds_listener) => {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o666));
+                let mode = std::env::var("KHITMEE_EDGE_SOCKET_MODE")
+                    .ok()
+                    .and_then(|raw| u32::from_str_radix(raw.trim().trim_start_matches("0o"), 8).ok())
+                    .unwrap_or(0o660);
+                let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(mode));
                 let uds_app = app.clone();
                 let cleanup_path = sock_path.clone();
                 tracing::info!(edge_socket = %sock_path.display(), "khitmee-edge unix socket listening");

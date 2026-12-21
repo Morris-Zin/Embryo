@@ -65,6 +65,7 @@ pub struct AppState {
 
 pub fn build_router(state: AppState) -> Router {
     let router = Router::new()
+        .route("/livez", get(livez))
         .route("/healthz", get(healthz))
         .route("/metrics", get(metrics_handler));
 
@@ -85,6 +86,13 @@ pub fn build_router(state: AppState) -> Router {
     router
         .fallback(any(dispatch_request))
         .with_state(state)
+}
+
+async fn livez() -> Json<Value> {
+    Json(json!({
+        "status": "ok",
+        "service": "khitmee-edge",
+    }))
 }
 
 async fn healthz(State(state): State<AppState>) -> Json<Value> {

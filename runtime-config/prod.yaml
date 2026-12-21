@@ -1,0 +1,172 @@
+services:
+  db:
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in production}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --innodb-snapshot-isolation=OFF
+      - --transaction-isolation=REPEATABLE-READ
+      - --innodb-buffer-pool-size=${MARIADB_BUFFER_POOL_SIZE:-1024M}
+      - --innodb-log-file-size=${MARIADB_LOG_FILE_SIZE:-256M}
+      - --innodb-flush-log-at-trx-commit=1
+      - --innodb-flush-method=O_DIRECT
+      - --innodb-lock-wait-timeout=${MARIADB_LOCK_WAIT_TIMEOUT:-20}
+      - --max-connections=${MARIADB_MAX_CONNECTIONS:-100}
+      - --max-allowed-packet=64M
+      - --server-id=${MARIADB_SERVER_ID:-1}
+      - --log-bin=mariadb-bin
+      - --binlog-format=ROW
+      - --binlog-row-image=FULL
+      - --expire-logs-days=${MARIADB_BINLOG_EXPIRE_DAYS:-7}
+      - --gtid-strict-mode=1
+      - --socket=/run/mysqld/mysqld.sock
+    volumes:
+      - db-data:/var/lib/mysql
+      - db-sock:/run/mysqld
+
+  backend:
+    environment:
+      KHITMEE_SCHEDULER_TOKEN: ${KHITMEE_SCHEDULER_TOKEN:?KHITMEE_SCHEDULER_TOKEN must be set in production}
+      KHITMEE_ORACLE_AUTH: ${KHITMEE_SCHEDULER_TOKEN:?KHITMEE_SCHEDULER_TOKEN must be set in production}
+      KHITMEE_PARITY_INTERNAL_ENABLED: "0"
+      KHITMEE_STOCK_LOCK_PROTOCOL: ${KHITMEE_STOCK_LOCK_PROTOCOL:-adr0003}
+
+  khitmee-edge:
+    image: ${KHITMEE_EDGE_IMAGE:?KHITMEE_EDGE_IMAGE must point to a pinned khitmee-edge release image}
+    pull_policy: ${PULL_POLICY:-if_not_present}
+    restart: unless-stopped
+    platform: linux/amd64
+    user: "1000:1000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    environment:
+      KHITMEE_EDGE_BIND: "127.0.0.1:8088"
+      KHITMEE_EDGE_SOCKET: /run/khitmee-sock/edge.sock
+      KHITMEE_EDGE_SOCKET_MODE: "0660"
+      KHITMEE_DB_SOCKET: /run/mysqld/mysqld.sock
+      KHITMEE_SITE_NAME: ${FRAPPE_SITE_NAME_HEADER:?FRAPPE_SITE_NAME_HEADER must be set in production}
+      KHITMEE_SITES_DIR: /home/frappe/frappe-bench/sites
+      KHITMEE_ORACLE_URL: http://backend:8000
+      KHITMEE_REDIS_URL: redis://redis-cache:6379/0
+      KHITMEE_DB_POOL_MAX: ${KHITMEE_DB_POOL_MAX:-6}
+      KHITMEE_DB_COUNTER_RESERVE: ${KHITMEE_DB_COUNTER_RESERVE:-2}
+      KHITMEE_DB_SCAN_POOL_MAX: ${KHITMEE_DB_SCAN_POOL_MAX:-2}
+      KHITMEE_STOCK_LOCK_PROTOCOL: ${KHITMEE_STOCK_LOCK_PROTOCOL:-adr0003}
+      KHITMEE_EDGE_FASTPATH_BIN_FIRST: "0"
+      KHITMEE_SCHEDULER_ENABLED: "0"
+      KHITMEE_PARITY_INTERNAL_ENABLED: "0"
+      RUST_LOG: ${KHITMEE_EDGE_LOG:-info}
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites:rw
+      - db-sock:/run/mysqld
+      - edge-sock:/run/khitmee-sock
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/livez"]
+      start_period: 10s
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  khitmee-scheduler:
+    image: ${KHITMEE_EDGE_IMAGE:?KHITMEE_EDGE_IMAGE must point to a pinned khitmee-edge release image}
+    pull_policy: ${PULL_POLICY:-if_not_present}
+    restart: unless-stopped
+    platform: linux/amd64
+    user: "1000:1000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    environment:
+      KHITMEE_EDGE_BIND: "127.0.0.1:8089"
+      KHITMEE_DB_SOCKET: /run/mysqld/mysqld.sock
+      KHITMEE_SITE_NAME: ${FRAPPE_SITE_NAME_HEADER:?FRAPPE_SITE_NAME_HEADER must be set in production}
+      KHITMEE_SITES_DIR: /home/frappe/frappe-bench/sites
+      KHITMEE_ORACLE_URL: http://backend:8000
+      KHITMEE_REDIS_URL: redis://redis-cache:6379/0
+      KHITMEE_DB_POOL_MAX: ${KHITMEE_DB_MAINTENANCE_POOL_MAX:-4}
+      KHITMEE_DB_MAINTENANCE_POOL_MAX: ${KHITMEE_DB_MAINTENANCE_POOL_MAX:-4}
+      KHITMEE_SCHEDULER_ONLY: "1"
+      KHITMEE_SCHEDULER_ENABLED: "1"
+      KHITMEE_SCHEDULER_TOKEN: ${KHITMEE_SCHEDULER_TOKEN:?KHITMEE_SCHEDULER_TOKEN must be set in production}
+      KHITMEE_ORACLE_AUTH: ${KHITMEE_SCHEDULER_TOKEN:?KHITMEE_SCHEDULER_TOKEN must be set in production}
+      KHITMEE_REPOST_HOOK_URL: http://backend:8000/api/method/khitmee_ops.api.internal_scheduler.trigger_repost_entries
+      KHITMEE_SALE_POSTING_HOOK_URL: http://backend:8000/api/method/khitmee_ops.api.internal_scheduler.trigger_dispatch_pending_sales
+      KHITMEE_PARITY_INTERNAL_ENABLED: "0"
+      RUST_LOG: ${KHITMEE_EDGE_LOG:-info}
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites:rw
+      - db-sock:/run/mysqld
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8089/livez"]
+      start_period: 10s
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  queue-sale-posting:
+    image: ${CUSTOM_IMAGE:-frappe/erpnext}:${CUSTOM_TAG:-$ERPNEXT_VERSION}
+    pull_policy: ${PULL_POLICY:-if_not_present}
+    restart: unless-stopped
+    platform: linux/amd64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    command: bench worker --queue sale-posting
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+
+  frontend:
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - edge-sock:/run/khitmee-sock
+    depends_on:
+      backend:
+        condition: service_healthy
+      khitmee-edge:
+        condition: service_healthy
+      websocket:
+        condition: service_started
+
+volumes:
+  db-sock:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4m,mode=1770"
+  edge-sock:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4m,mode=1770"

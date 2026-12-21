@@ -455,6 +455,52 @@ pub fn invalidate_day_segments(
     }
 }
 
+pub fn sweep_segment_store(
+    dir: &Path,
+    max_files: usize,
+    orphan_tmp_age: std::time::Duration,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0usize;
+    let mut live_segments: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        if name.ends_with(".tmp") {
+            if now.duration_since(modified).unwrap_or_default() >= orphan_tmp_age
+                && std::fs::remove_file(&path).is_ok()
+            {
+                removed += 1;
+            }
+            continue;
+        }
+        if name.ends_with(".kps") {
+            live_segments.push((modified, path));
+        }
+    }
+    if live_segments.len() > max_files {
+        live_segments.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        for (_, path) in live_segments.into_iter().skip(max_files) {
+            if std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,6 +561,31 @@ mod tests {
             assert_eq!(actual[0].to_bits(), expected[0].to_bits());
             assert_eq!(actual[1].to_bits(), expected[1].to_bits());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sweep_segment_store_prunes_excess_files_and_orphan_tmps() {
+        let dir = std::env::temp_dir().join(format!(
+            "khitmee_segment_sweep_{}_{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".orphan.tmp"), b"stale").unwrap();
+        std::fs::write(dir.join("a.kps"), b"1").unwrap();
+        std::fs::write(dir.join("b.kps"), b"2").unwrap();
+        std::fs::write(dir.join("c.kps"), b"3").unwrap();
+
+        let removed = sweep_segment_store(&dir, 2, std::time::Duration::ZERO);
+        assert_eq!(removed, 2);
+        let remaining: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+            .collect();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().all(|name| name.ends_with(".kps")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

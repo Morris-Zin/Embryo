@@ -4,16 +4,60 @@ services:
       REDIS_CACHE: redis-cache:6379
       REDIS_QUEUE: redis-queue:6379
     depends_on:
-      - redis-cache
-      - redis-queue
+      redis-cache:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
 
   redis-cache:
-    image: redis:8.6-alpine
+    image: ${REDIS_IMAGE:-redis:8.6-alpine}
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    command:
+      - redis-server
+      - --maxmemory
+      - ${REDIS_CACHE_MAXMEMORY:-128mb}
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --tcp-keepalive
+      - "60"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
 
   redis-queue:
-    image: redis:8.6-alpine
+    image: ${REDIS_IMAGE:-redis:8.6-alpine}
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - ${REDIS_QUEUE_MAXMEMORY:-128mb}
+      - --maxmemory-policy
+      - noeviction
+      - --tcp-keepalive
+      - "60"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
     volumes:
       - redis-queue-data:/data
 

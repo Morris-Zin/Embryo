@@ -431,6 +431,52 @@ fn prune_scope_snapshots(dir: &Path, company: &str, descendants: &[String], keep
     }
 }
 
+pub fn sweep_stock_snapshots(
+    dir: &Path,
+    max_total_files: usize,
+    orphan_tmp_age: std::time::Duration,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0usize;
+    let mut live_snapshots: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        if name.ends_with(".tmp") {
+            if now.duration_since(modified).unwrap_or_default() >= orphan_tmp_age
+                && std::fs::remove_file(&path).is_ok()
+            {
+                removed += 1;
+            }
+            continue;
+        }
+        if name.ends_with(".ksb") {
+            live_snapshots.push((modified, path));
+        }
+    }
+    if live_snapshots.len() > max_total_files {
+        live_snapshots.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        for (_, path) in live_snapshots.into_iter().skip(max_total_files) {
+            if std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 pub fn write_snapshot_atomic(
     dir: &Path,
     stamp: &StockSnapshotStamp,
@@ -769,6 +815,30 @@ mod tests {
 
         std::fs::write(&path, &original).unwrap();
         assert!(try_read_verified_snapshot(&dir, &stamp, day).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sweep_stock_snapshots_caps_total_files_and_cleans_orphan_tmps() {
+        let dir = std::env::temp_dir().join(format!(
+            "khitmee_snap_sweep_{}_{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".partial.tmp"), b"tmp").unwrap();
+        for idx in 0..4 {
+            std::fs::write(dir.join(format!("snap_{idx}.ksb")), b"data").unwrap();
+        }
+        let removed = sweep_stock_snapshots(&dir, 2, std::time::Duration::ZERO);
+        assert_eq!(removed, 3);
+        let remaining: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+            .collect();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().all(|name| name.ends_with(".ksb")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

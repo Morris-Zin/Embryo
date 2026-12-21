@@ -1005,7 +1005,9 @@ pub fn summary_columns(group_by: SummaryGroupBy) -> Vec<Value> {
 }
 
 /// Uncached active-database check matching `setup/indexes.py::verify_repost_triggers_installed`.
-pub async fn verify_repost_triggers_installed(pool: &Pool<MySql>) -> Result<bool, EngineError> {
+pub async fn verify_repost_triggers_installed_on_conn(
+    conn: &mut MySqlConnection,
+) -> Result<bool, EngineError> {
     let rows = sqlx::query(
         "SELECT `TRIGGER_NAME` \
          FROM `information_schema`.`TRIGGERS` \
@@ -1016,7 +1018,7 @@ pub async fn verify_repost_triggers_installed(pool: &Pool<MySql>) -> Result<bool
     .bind(REQUIRED_RIV_TRIGGERS[0])
     .bind(REQUIRED_RIV_TRIGGERS[1])
     .bind(REQUIRED_RIV_TRIGGERS[2])
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
 
     let mut found = 0usize;
@@ -1027,6 +1029,12 @@ pub async fn verify_repost_triggers_installed(pool: &Pool<MySql>) -> Result<bool
         }
     }
     Ok(found == REQUIRED_RIV_TRIGGERS.len())
+}
+
+/// Uncached active-database check matching `setup/indexes.py::verify_repost_triggers_installed`.
+pub async fn verify_repost_triggers_installed(pool: &Pool<MySql>) -> Result<bool, EngineError> {
+    let mut conn = pool.acquire().await?;
+    verify_repost_triggers_installed_on_conn(&mut conn).await
 }
 
 /// Expand a warehouse filter to all nested-set descendants (`lft >= lft AND rgt <= rgt`) in 1 RTT.
