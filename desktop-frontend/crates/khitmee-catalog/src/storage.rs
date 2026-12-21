@@ -1,9 +1,31 @@
 use crate::models::CatalogItem;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, ErrorCode};
 use std::error::Error;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn is_corruption_error(err: &(dyn Error + 'static)) -> bool {
+    let mut current: Option<&(dyn Error + 'static)> = Some(err);
+    while let Some(cause) = current {
+        if let Some(sqlite_err) = cause.downcast_ref::<rusqlite::Error>() {
+            if let rusqlite::Error::SqliteFailure(ffi_err, _) = sqlite_err {
+                return matches!(
+                    ffi_err.code,
+                    ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase
+                );
+            }
+        }
+        let text = cause.to_string().to_ascii_lowercase();
+        if text.contains("file is not a database")
+            || text.contains("database disk image is malformed")
+        {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
+}
 
 fn unix_seconds() -> i64 {
     SystemTime::now()
@@ -217,5 +239,26 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("db-shm"));
         let _ = std::fs::remove_file(path.with_extension("db-wal"));
+    }
+
+    #[test]
+    fn corruption_classifier_matches_invalid_db_and_rejects_transient_errors() {
+        let path = temp_path("corrupt-classify.db");
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, b"definitely-not-a-sqlcipher-database").unwrap();
+        let err = EncryptedStore::open(&path, &hex_key(&[5u8; 32]))
+            .err()
+            .expect("corrupt file should fail to open");
+        assert!(is_corruption_error(err.as_ref()));
+        let _ = std::fs::remove_file(&path);
+
+        let busy = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            Some("database is locked".to_owned()),
+        );
+        assert!(!is_corruption_error(&busy));
+
+        let io_err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied");
+        assert!(!is_corruption_error(&io_err));
     }
 }

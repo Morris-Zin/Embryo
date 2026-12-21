@@ -1744,21 +1744,34 @@ fn quarantine_corrupt_catalog(db_path: &std::path::Path) {
 }
 
 #[cfg(feature = "encrypted-catalog")]
+fn is_corrupt_key_error(err: &(dyn std::error::Error + 'static)) -> bool {
+    if err.downcast_ref::<std::io::Error>().is_some() {
+        return false;
+    }
+    let text = err.to_string().to_ascii_lowercase();
+    text.contains("invalid catalog key length")
+        || text.contains("decrypt")
+        || text.contains("dpapi")
+        || text.contains("cryptunprotectdata")
+}
+
+#[cfg(feature = "encrypted-catalog")]
 fn open_catalog_store_with_recovery(
     key_path: &std::path::Path,
     db_path: &std::path::Path,
 ) -> Result<EncryptedStore, Box<dyn std::error::Error + Send + Sync>> {
     let key = match load_or_create_key(key_path) {
         Ok(key) => key,
-        Err(_) => {
+        Err(error) if key_path.exists() && is_corrupt_key_error(error.as_ref()) => {
             quarantine_corrupt_catalog(db_path);
             let _ = std::fs::remove_file(key_path);
             load_or_create_key(key_path)?
         }
+        Err(error) => return Err(error),
     };
     match EncryptedStore::open(db_path, &hex_key(&key)) {
         Ok(store) => Ok(store),
-        Err(_) if db_path.exists() => {
+        Err(error) if db_path.exists() && khitmee_catalog::is_corruption_error(error.as_ref()) => {
             quarantine_corrupt_catalog(db_path);
             EncryptedStore::open(db_path, &hex_key(&key))
         }
