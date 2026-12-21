@@ -136,11 +136,11 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
                             "sent to printer"
                         };
                         state.pending_counter_prints.retain(|receipt| receipt.voucher_no != voucher_no);
-                        frappe_core::sale_posting::save_counter_recovery(&state);
+                        let _ = frappe_core::sale_posting::save_counter_recovery(&state);
                         format!("Submitted {voucher_no} — {note}.")
                     }
                     Err(error) => {
-                        frappe_core::sale_posting::save_counter_recovery(&state);
+                        let _ = frappe_core::sale_posting::save_counter_recovery(&state);
                         format!(
                             "Submitted {} — print failed: {}",
                             voucher_no,
@@ -194,7 +194,7 @@ fn clear_counter_session_inner(app: &AppWindow, state: &mut PilotState, preserve
     state.counter_boot_generation.bump();
     state.counter_submit_generation.bump();
     state.counter_print_generation.bump();
-    frappe_core::sale_posting::save_counter_recovery(state);
+    let _ = frappe_core::sale_posting::save_counter_recovery(state);
     if !preserve_pending {
         state.clear_counter_submission();
         state.pending_counter_prints.clear();
@@ -512,11 +512,13 @@ fn finish_counter_post(
     let response = match result {
         Ok(response) => response,
         Err(error) => {
+            let _ = frappe_core::sale_posting::save_counter_recovery(state);
             app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
             return;
         }
     };
     let Some(voucher_no) = voucher(&response) else {
+        let _ = frappe_core::sale_posting::save_counter_recovery(state);
         app.set_status_text("ERPNext did not confirm a posted voucher.".into());
         return;
     };
@@ -524,13 +526,14 @@ fn finish_counter_post(
         state.pending_counter_prints.push_back(PendingCounterPrint {
             voucher_no: voucher_no.clone(), endpoint, token, payload: payload.clone(), attempted: false,
         });
-        frappe_core::sale_posting::save_counter_recovery(state);
+        let _ = frappe_core::sale_posting::save_counter_recovery(state);
         if app.get_counter_print_busy() {
             app.set_status_text(format!("Submitted {voucher_no} — receipt queued.").into());
         } else {
             start_counter_print(app, state, &voucher_no);
         }
     } else {
+        let _ = frappe_core::sale_posting::save_counter_recovery(state);
         app.set_status_text(format!("Submitted {voucher_no} — receipt payload missing.").into());
     }
 }
@@ -1550,11 +1553,10 @@ fn main() -> Result<(), slint::PlatformError> {
                                 match result {
                                     Ok(response) => {
                                         state.pending_transfer = None;
-                                        frappe_core::sale_posting::save_counter_recovery(&state);
                                         finish_counter_post(&app, &mut state, &client_voucher_id, Ok(response), endpoint, token);
                                     }
                                     Err(error) if frappe_core::sale_posting::is_uncertain_transfer_error(error.as_ref()) => {
-                                        frappe_core::sale_posting::save_counter_recovery(&state);
+                                        let _ = frappe_core::sale_posting::save_counter_recovery(&state);
                                         app.set_counter_submit_busy(false);
                                         app.set_counter_transfer_review(true);
                                         app.set_status_text(
@@ -1571,7 +1573,6 @@ fn main() -> Result<(), slint::PlatformError> {
                                             state.client_voucher_id = new_client_voucher_id();
                                         }
                                         state.pending_transfer = None;
-                                        frappe_core::sale_posting::save_counter_recovery(&state);
                                         finish_counter_post(&app, &mut state, &client_voucher_id, Err(error), String::new(), String::new());
                                     }
                                 }
@@ -1679,7 +1680,16 @@ fn main() -> Result<(), slint::PlatformError> {
                     print_format: print_format.clone(),
                     print: (endpoint.clone(), token.clone()),
                 });
-                frappe_core::sale_posting::save_counter_recovery(&state_ref);
+                if let Err(err) = frappe_core::sale_posting::save_counter_recovery(&state_ref) {
+                    state_ref.pending_transfer = None;
+                    let _ = state_ref.finish_counter_submission(&client_voucher_id, false);
+                    app.set_counter_submit_busy(false);
+                    app.set_counter_transfer_review(false);
+                    app.set_status_text(
+                        format!("Cannot save local recovery journal ({err}). Check disk space before submitting.").into(),
+                    );
+                    return;
+                }
             }
             crate::runtime::spawn_erp(
                 app.as_weak(),
@@ -1705,11 +1715,10 @@ fn main() -> Result<(), slint::PlatformError> {
                         match result {
                             Ok(response) => {
                                 state.pending_transfer = None;
-                                frappe_core::sale_posting::save_counter_recovery(&state);
                                 finish_counter_post(&app, &mut state, &client_voucher_id, Ok(response), endpoint, token);
                             }
                             Err(error) if frappe_core::sale_posting::is_uncertain_transfer_error(error.as_ref()) => {
-                                frappe_core::sale_posting::save_counter_recovery(&state);
+                                let _ = frappe_core::sale_posting::save_counter_recovery(&state);
                                 app.set_counter_submit_busy(false);
                                 app.set_counter_transfer_review(true);
                                 app.set_status_text(
@@ -1726,7 +1735,6 @@ fn main() -> Result<(), slint::PlatformError> {
                                     state.client_voucher_id = new_client_voucher_id();
                                 }
                                 state.pending_transfer = None;
-                                frappe_core::sale_posting::save_counter_recovery(&state);
                                 finish_counter_post(&app, &mut state, &client_voucher_id, Err(error), String::new(), String::new());
                             }
                         }
@@ -2285,17 +2293,18 @@ fn main() -> Result<(), slint::PlatformError> {
                         || state_ref.counter_submission_pending()
                         || !state_ref.pending_counter_prints.is_empty();
                     if has_pending_work {
-                        frappe_core::sale_posting::save_counter_recovery(&state_ref);
+                        let save_result = frappe_core::sale_posting::save_counter_recovery(&state_ref);
                         let now = std::time::Instant::now();
                         let recently_warned = state_ref
                             .close_warned_at
                             .is_some_and(|at| now.saturating_duration_since(at) < std::time::Duration::from_secs(5));
                         if !recently_warned {
                             state_ref.close_warned_at = Some(now);
-                            app.set_status_text(
-                                "Pending sale or unprinted receipt in progress — wait or click Close again to exit (recovery saved)."
-                                    .into(),
-                            );
+                            let warning = match save_result {
+                                Ok(()) => "Pending sale or unprinted receipt in progress — wait or click Close again to exit (recovery saved).".to_owned(),
+                                Err(err) => format!("Pending sale or receipt in progress and recovery could NOT be saved ({err}) — wait before closing."),
+                            };
+                            app.set_status_text(warning.into());
                             return CloseRequestResponse::KeepWindowShown;
                         }
                     }

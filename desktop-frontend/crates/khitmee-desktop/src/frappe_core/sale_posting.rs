@@ -59,9 +59,39 @@ fn recovery_path(client: &ErpClient) -> Option<PathBuf> {
     )
 }
 
-pub(crate) fn save_counter_recovery(state: &PilotState) {
+fn write_recovery_atomic(path: &std::path::Path, journal: &CounterRecoveryJournal) -> Result<(), String> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| "recovery path has no parent directory".to_owned())?;
+    fs::create_dir_all(folder)
+        .map_err(|err| format!("failed to create recovery directory: {err}"))?;
+    let bytes = serde_json::to_vec(journal)
+        .map_err(|err| format!("failed to encode recovery journal: {err}"))?;
+    let staged = path.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        crate::new_client_voucher_id()
+    ));
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&staged)?;
+        std::io::Write::write_all(&mut file, &bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&staged);
+        return Err(format!("failed to write recovery journal: {err}"));
+    }
+    if let Err(err) = fs::rename(&staged, path) {
+        let _ = fs::remove_file(&staged);
+        return Err(format!("failed to commit recovery journal: {err}"));
+    }
+    Ok(())
+}
+
+pub(crate) fn save_counter_recovery(state: &PilotState) -> Result<(), String> {
     let Some(client) = state.erp_client.as_ref() else {
-        return;
+        return Ok(());
     };
     let owner = (client.base_url().to_owned(), client.username().to_owned());
     if state
@@ -69,17 +99,20 @@ pub(crate) fn save_counter_recovery(state: &PilotState) {
         .as_ref()
         .is_some_and(|existing| existing != &owner)
     {
-        return;
+        return Ok(());
     }
     let Some(path) = recovery_path(client) else {
-        return;
+        return Ok(());
     };
     if state.pending_sale.is_none()
         && state.pending_transfer.is_none()
         && state.pending_counter_prints.is_empty()
     {
-        let _ = fs::remove_file(path);
-        return;
+        match fs::remove_file(&path) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(format!("failed to remove recovery journal: {err}")),
+        }
     }
     let journal = CounterRecoveryJournal {
         version: 1,
@@ -87,7 +120,7 @@ pub(crate) fn save_counter_recovery(state: &PilotState) {
         pending_transfer: state.pending_transfer.clone(),
         pending_counter_prints: state.pending_counter_prints.iter().cloned().collect(),
     };
-    super::route_cache::write_cache(path, &journal);
+    write_recovery_atomic(&path, &journal)
 }
 
 fn load_counter_recovery(client: &ErpClient) -> Option<CounterRecoveryJournal> {
@@ -388,6 +421,7 @@ pub(crate) fn start_sale(
     print: (String, String),
     generation: u64,
 ) {
+    let id = submission.client_voucher_id.clone();
     state.counter_recovery_owner = Some((
         client.base_url().to_owned(),
         client.username().to_owned(),
@@ -398,7 +432,16 @@ pub(crate) fn start_sale(
         replay_allowed: true,
         print,
     });
-    save_counter_recovery(state);
+    if let Err(err) = save_counter_recovery(state) {
+        state.pending_sale = None;
+        let _ = state.finish_counter_submission(&id, false);
+        app.set_counter_submit_busy(false);
+        app.set_counter_sale_review(false);
+        app.set_status_text(
+            format!("Cannot save local recovery journal ({err}). Check disk space before submitting.").into(),
+        );
+        return;
+    }
     dispatch_sale(app, client, submission, generation, Operation::Submit, 1);
 }
 
@@ -449,7 +492,7 @@ fn dispatch_sale(
             };
             match outcome {
                 Progress::Wait { message, after_secs } => {
-                    save_counter_recovery(&state);
+                    let _ = save_counter_recovery(&state);
                     app.set_status_text(format!("{message} Wait before taking payment or releasing goods.").into());
                     if let Some(pending) = state.pending_sale.as_ref() {
                         arm_sale_check(&app, pending, client, generation, delay.max(after_secs).min(60));
@@ -467,7 +510,7 @@ fn dispatch_sale(
                     } else {
                         id.clone()
                     };
-                    save_counter_recovery(&state);
+                    let _ = save_counter_recovery(&state);
                     app.set_counter_sale_review(true);
                     app.set_status_text(format!("Sale {reference} requires review. {message} Wait before taking payment or releasing goods.").into());
                 }
@@ -479,7 +522,6 @@ fn dispatch_sale(
                         .unwrap_or_default();
                     state.pending_sale = None;
                     state.corrects_sale = None;
-                    save_counter_recovery(&state);
                     if let Ok(path) = env::var("KHITMEE_NATIVE_OUTCOME") {
                         write_native_outcome(&path, &id, &receipt);
                     }
@@ -488,7 +530,6 @@ fn dispatch_sale(
                 Progress::Conflict(message) => {
                     state.pending_sale = None;
                     state.client_voucher_id = new_client_voucher_id();
-                    save_counter_recovery(&state);
                     finish_counter_post(&app, &mut state, &id, Err(khitmee_erp::ErpError(message).into()), String::new(), String::new());
                 }
                 Progress::Failed(message) | Progress::Rejected(message) => {
@@ -501,7 +542,6 @@ fn dispatch_sale(
                         state.corrects_sale = Some(id.clone());
                         state.client_voucher_id = new_client_voucher_id();
                     }
-                    save_counter_recovery(&state);
                     finish_counter_post(&app, &mut state, &id, Err(khitmee_erp::ErpError(message).into()), String::new(), String::new());
                 }
             }
@@ -813,5 +853,20 @@ mod tests {
         assert!(state.counter_submission.is_none());
         assert!(state.pending_counter_prints.is_empty());
         assert_eq!(state.counter_recovery_owner, Some(account_b));
+    }
+
+    #[test]
+    fn write_recovery_atomic_surfaces_unwritable_path_errors() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let blocker = temp.path().join("not-a-directory");
+        fs::write(&blocker, b"file").expect("create blocker file");
+        let target = blocker.join("journal.json");
+        let journal = CounterRecoveryJournal {
+            version: 1,
+            pending_sale: Some(pending()),
+            pending_transfer: None,
+            pending_counter_prints: Vec::new(),
+        };
+        assert!(write_recovery_atomic(&target, &journal).is_err());
     }
 }
