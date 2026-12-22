@@ -123,6 +123,22 @@ bash tools/ops/restore_verify.sh /var/backups/khitmee/erp.khitmee.com/<TIMESTAMP
 To restore `database.sql.gz` into the target site database:
 
 ```bash
+set -a
+source runtime-config/.env
+set +a
+: "${FRAPPE_SITE_NAME_HEADER:?FRAPPE_SITE_NAME_HEADER must be set in runtime-config/.env}"
+: "${DB_PASSWORD:?DB_PASSWORD must be set in runtime-config/.env}"
+
+DB_NAME="$(
+  docker compose --env-file runtime-config/.env \
+    -f runtime-config/compose.yaml -f runtime-config/mariadb.yaml \
+    -f runtime-config/redis.yaml -f runtime-config/prod.yaml \
+    exec -T backend python3 -c \
+    "import json, sys; print(json.load(open('/home/frappe/frappe-bench/sites/' + sys.argv[1] + '/site_config.json'))['db_name'])" \
+    "$FRAPPE_SITE_NAME_HEADER"
+)"
+: "${DB_NAME:?Failed to resolve db_name from site_config.json}"
+
 gzip -dc /var/backups/khitmee/erp.khitmee.com/<TIMESTAMP>/database.sql.gz | \
   docker compose --env-file runtime-config/.env \
     -f runtime-config/compose.yaml -f runtime-config/mariadb.yaml \
