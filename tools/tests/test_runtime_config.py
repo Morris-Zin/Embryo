@@ -82,6 +82,7 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         app_dockerfile = (ROOT / "apps" / "khitmee_ops" / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("COPY --chown=1000:0 . /home/frappe/frappe-bench/apps/khitmee_ops", app_dockerfile)
         self.assertIn("pip install --no-cache-dir --no-deps", app_dockerfile)
+        self.assertIn("/home/frappe/frappe-bench/assets/khitmee_ops", app_dockerfile)
 
         nginx = (ROOT / "perf-suite" / "docker" / "nginx-radical.conf.template").read_text(
             encoding="utf-8"
