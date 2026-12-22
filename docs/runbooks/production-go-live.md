@@ -120,7 +120,7 @@ Verify every backup archive weekly with:
 bash tools/ops/restore_verify.sh /var/backups/khitmee/erp.khitmee.com/<TIMESTAMP>
 ```
 
-To restore `database.sql.gz` into the target site database:
+To restore `database.sql.gz` into the target site database (quiescing all traffic and DB writers before import, then restarting after verification):
 
 ```bash
 set -a
@@ -129,21 +129,26 @@ set +a
 : "${FRAPPE_SITE_NAME_HEADER:?FRAPPE_SITE_NAME_HEADER must be set in runtime-config/.env}"
 : "${DB_PASSWORD:?DB_PASSWORD must be set in runtime-config/.env}"
 
+COMPOSE=(docker compose --env-file runtime-config/.env
+  -f runtime-config/compose.yaml -f runtime-config/mariadb.yaml
+  -f runtime-config/redis.yaml -f runtime-config/prod.yaml)
+
 DB_NAME="$(
-  docker compose --env-file runtime-config/.env \
-    -f runtime-config/compose.yaml -f runtime-config/mariadb.yaml \
-    -f runtime-config/redis.yaml -f runtime-config/prod.yaml \
-    exec -T backend python3 -c \
+  "${COMPOSE[@]}" exec -T backend python3 -c \
     "import json, sys; print(json.load(open('/home/frappe/frappe-bench/sites/' + sys.argv[1] + '/site_config.json'))['db_name'])" \
     "$FRAPPE_SITE_NAME_HEADER"
 )"
 : "${DB_NAME:?Failed to resolve db_name from site_config.json}"
 
+"${COMPOSE[@]}" stop frontend khitmee-edge khitmee-scheduler backend \
+  queue-short queue-long queue-sale-posting scheduler websocket
+
 gzip -dc /var/backups/khitmee/erp.khitmee.com/<TIMESTAMP>/database.sql.gz | \
-  docker compose --env-file runtime-config/.env \
-    -f runtime-config/compose.yaml -f runtime-config/mariadb.yaml \
-    -f runtime-config/redis.yaml -f runtime-config/prod.yaml \
-    exec -T -e MYSQL_PWD="$DB_PASSWORD" db mariadb --user=root "$DB_NAME"
+  "${COMPOSE[@]}" exec -T -e MYSQL_PWD="$DB_PASSWORD" db mariadb --user=root "$DB_NAME"
+
+"${COMPOSE[@]}" up -d
+"${COMPOSE[@]}" exec -T backend \
+  bench --site "$FRAPPE_SITE_NAME_HEADER" execute khitmee_ops.setup.indexes.verify_repost_triggers_installed
 ```
 
 Because `runtime-config/prod.yaml` enables MariaDB `ROW` binlogs (`--log-bin=mariadb-bin --binlog-row-image=FULL --gtid-strict-mode=1 --expire-logs-days=7`), point-in-time recovery (PITR) replays binary logs from the `--master-data=2` coordinate recorded in `database.sql.gz`.
