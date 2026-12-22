@@ -37,6 +37,7 @@ services:
         bench set-config -g redis_socketio "redis://$$REDIS_QUEUE";
         bench set-config -gp socketio_port $$SOCKETIO_PORT;
         bench set-config -g chromium_path /usr/lib/chromium/chromium-headless-shell;
+        python3 -c 'import json, pathlib; p = pathlib.Path("sites/common_site_config.json"); cfg = json.loads(p.read_text()) if p.exists() else {}; cfg.setdefault("workers", {}).setdefault("sale-posting", {"timeout": 300}); p.write_text(json.dumps(cfg, indent=1, sort_keys=True) + "\n")';
         if [ -n "$$KHITMEE_STOCK_LOCK_PROTOCOL" ]; then bench set-config -g khitmee_stock_lock_protocol "$$KHITMEE_STOCK_LOCK_PROTOCOL"; fi;
     environment:
       DB_HOST: ${DB_HOST:-}

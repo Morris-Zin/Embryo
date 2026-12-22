@@ -89,8 +89,9 @@ fn db_pools(
         && !config.scheduler_only
         && !config.scheduler_enabled
     {
-        let counter = db_pool(connect_opts.clone(), 1, false);
-        let general = db_pool(connect_opts, config.db_pool_max - 1, false);
+        let counter_limit = (config.db_pool_max / 3).max(1);
+        let counter = db_pool(connect_opts.clone(), counter_limit, false);
+        let general = db_pool(connect_opts, config.db_pool_max - counter_limit, false);
         (general, counter)
     } else {
         let shared = db_pool(connect_opts, config.db_pool_max, config.search_only);
@@ -380,6 +381,13 @@ mod tests {
         assert_eq!(counter.options().get_max_connections(), 1);
         general.close().await;
         assert!(!counter.is_closed());
+
+        cfg.db_pool_max = 6;
+        let (general6, counter6) = db_pools(&cfg, MySqlConnectOptions::new(), true);
+        assert_eq!(general6.options().get_max_connections(), 4);
+        assert_eq!(counter6.options().get_max_connections(), 2);
+        general6.close().await;
+        assert!(!counter6.is_closed());
 
         for (limit, enabled, search_only, scheduler_only, scheduler_enabled) in [
             (3, false, false, false, false),
