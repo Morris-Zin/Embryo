@@ -16,6 +16,10 @@ chmod 0700 "${BACKUP_ROOT}/${SITE_NAME}" "${DEST_DIR}"
 
 IFS=':' read -r -a FILE_LIST <<< "${COMPOSE_FILES}"
 COMPOSE_ARGS=()
+COMPOSE_ENV_FILE="${COMPOSE_ENV_FILE:-${COMPOSE_DIR}/.env}"
+if [[ -f "${COMPOSE_ENV_FILE}" ]]; then
+	COMPOSE_ARGS+=(--env-file "${COMPOSE_ENV_FILE}")
+fi
 for f in "${FILE_LIST[@]}"; do
 	COMPOSE_ARGS+=(-f "${COMPOSE_DIR}/${f}")
 done

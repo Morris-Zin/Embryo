@@ -13,6 +13,8 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         self.assertIn("max-size:", compose)
         self.assertIn("max-file:", compose)
         self.assertIn("bench worker --queue sale-posting,short,default", compose)
+        self.assertIn("sale-posting", compose)
+        self.assertIn('"workers"', compose)
         self.assertIn("khitmee_stock_lock_protocol", compose)
         self.assertIn("healthcheck:", compose)
         self.assertIn("/api/method/ping", compose)
@@ -77,6 +79,10 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         self.assertIn("/livez", dockerfile)
         self.assertIn("chmod 0750 /run/khitmee-sock", dockerfile)
 
+        app_dockerfile = (ROOT / "apps" / "khitmee_ops" / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("COPY --chown=1000:0 . /home/frappe/frappe-bench/apps/khitmee_ops", app_dockerfile)
+        self.assertIn("pip install --no-cache-dir --no-deps", app_dockerfile)
+
         nginx = (ROOT / "perf-suite" / "docker" / "nginx-radical.conf.template").read_text(
             encoding="utf-8"
         )
@@ -89,6 +95,7 @@ class RuntimeConfigProdReadinessTest(unittest.TestCase):
         restore = (ROOT / "tools" / "ops" / "restore_verify.sh").read_text(encoding="utf-8")
         self.assertIn("umask 077", backup)
         self.assertIn("chmod 0700", backup)
+        self.assertIn("--env-file", backup)
         self.assertIn("--single-transaction", backup)
         self.assertIn("--master-data=2", backup)
         self.assertIn("sha256sum", backup)
