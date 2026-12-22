@@ -32,15 +32,29 @@ Set `CUSTOM_IMAGE=khitmee-erpnext-app`, `CUSTOM_TAG=v0.1.0`, and `KHITMEE_EDGE_I
 
 ### Fresh Site Bootstrap (First-Time Provisioning)
 
-Because `runtime-config/prod.yaml` enforces strict HTTP 200 healthchecks against `Host: $FRAPPE_SITE_NAME_HEADER` before starting `khitmee-edge`, `khitmee-scheduler`, and `frontend`, provision the site before bringing up the full stack:
+Because `runtime-config/prod.yaml` enforces strict HTTP 200 healthchecks against `Host: $FRAPPE_SITE_NAME_HEADER` before starting `khitmee-edge`, `khitmee-scheduler`, and `frontend`, provision the site before bringing up the full stack. Load `runtime-config/.env` into your shell first and export an initial `ADMIN_PASSWORD` for the `Administrator` user:
 
 ```bash
+set -a
+source runtime-config/.env
+set +a
+: "${FRAPPE_SITE_NAME_HEADER:?FRAPPE_SITE_NAME_HEADER must be set in runtime-config/.env}"
+: "${DB_PASSWORD:?DB_PASSWORD must be set in runtime-config/.env}"
+: "${ADMIN_PASSWORD:?Export ADMIN_PASSWORD for the initial Administrator account}"
+
 docker compose --env-file runtime-config/.env \
   -f runtime-config/compose.yaml \
   -f runtime-config/mariadb.yaml \
   -f runtime-config/redis.yaml \
   -f runtime-config/prod.yaml \
-  up -d db redis-cache redis-queue configurator
+  up -d db redis-cache redis-queue
+
+docker compose --env-file runtime-config/.env \
+  -f runtime-config/compose.yaml \
+  -f runtime-config/mariadb.yaml \
+  -f runtime-config/redis.yaml \
+  -f runtime-config/prod.yaml \
+  run --rm configurator
 
 docker compose --env-file runtime-config/.env \
   -f runtime-config/compose.yaml \
