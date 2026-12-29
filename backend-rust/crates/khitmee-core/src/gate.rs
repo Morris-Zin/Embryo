@@ -346,6 +346,21 @@ pub fn precheck_auth_and_items(
     Ok(None)
 }
 
+fn validate_ledger_precision(
+    settings: &GlobalAndCompanySnapshot,
+    quantities: &[Decimal],
+) -> Result<(), FallbackReason> {
+    if quantities
+        .iter()
+        .any(|qty| qty.normalize().scale() as i32 > settings.profit_day_float_precision)
+    {
+        return Err(FallbackReason::UnknownEdgeCase(
+            "stock_qty_exceeds_ledger_precision".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Validate EVERY Set A precondition for `submit_sale` against the locked snapshot.
 ///
 /// On ANY violation, returns `Err(FallbackReason)` so caller rolls back cleanly with 0 writes.
@@ -689,6 +704,7 @@ pub fn validate_sale_set_a(
             ));
         }
 
+        validate_ledger_precision(g, &[stock_qty, bin.actual_qty])?;
         let total_needed = cumulative_stock_qty
             .entry((code, wh.name.as_str()))
             .or_insert(Decimal::ZERO);
@@ -948,6 +964,7 @@ pub fn validate_transfer_set_a(
             ));
         }
 
+        validate_ledger_precision(g, &[transfer_qty, src_bin.actual_qty, dst_bin.actual_qty])?;
         let needed = cumulative_source_qty
             .entry(code)
             .or_insert(Decimal::ZERO);
@@ -1499,7 +1516,8 @@ mod tests {
         let mut target_bin = snap.bins.values().next().unwrap().clone();
         target_bin.bin_name = "target".into();
         let code = sale.items[0].item_code.clone();
-        snap.bins.insert((code.clone(), target.name.clone()), target_bin);
+        snap.bins
+            .insert((code.clone(), target.name.clone()), target_bin);
         snap.warehouses.insert(target.name.clone(), target.clone());
         let req = SubmitTransferRequest {
             client_voucher_id: "tr-fraction".into(),
