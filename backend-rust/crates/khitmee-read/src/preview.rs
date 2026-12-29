@@ -388,6 +388,25 @@ mod tests {
     }
 
     #[test]
+    fn quantity_edit_cannot_leave_the_previous_customer_balance() {
+        let mut doc = json!({
+            "doctype": "Sales Invoice", "__islocal": 1, "disable_rounded_total": 1,
+            "customer": "Mira", "company": "Juniper", "currency": "USD",
+            "party_account_currency": "USD", "outstanding_amount": 7.25,
+            "items": [{"qty": 3, "rate": 7.25}], "ignore_pricing_rule": 1
+        });
+        let edit = |doc: &Value| {
+            recalculate_preview(
+                &auth_admin(), doc, Some(1), "qty", 2, 3, RoundingMethod::Commercial,
+            ).unwrap()
+        };
+        let EngineOutcome::Handled(out) = edit(&doc) else { panic!("simple credit sale") };
+        assert_eq!(out["outstanding_amount"], 21.75);
+        doc["paid_amount"] = json!(5);
+        assert!(matches!(edit(&doc), EngineOutcome::Fallback(_)));
+    }
+
+    #[test]
     fn preview_respects_disabled_rounding_on_a_discounted_sale() {
         for flag in [json!(true), json!(1), json!("1")] {
             let doc = json!({
