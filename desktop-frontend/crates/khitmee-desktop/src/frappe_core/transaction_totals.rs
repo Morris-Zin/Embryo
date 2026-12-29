@@ -1663,11 +1663,7 @@ fn round_based_on_smallest_currency_fraction(
 ) -> f64 {
     if let Some(fraction) = defaults.smallest_currency_fraction {
         let multiplier = 10_f64.powi(precision as i32);
-        let remainder = if precision != 0 {
-            ((value * multiplier) % (fraction * multiplier)) / multiplier
-        } else {
-            value % fraction
-        };
+        let remainder = (value * multiplier).rem_euclid(fraction * multiplier) / multiplier;
         let remainder = round_js(remainder, precision, defaults.rounding_method);
         if remainder > fraction / 2.0 {
             value + (fraction - remainder)
