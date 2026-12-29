@@ -62,6 +62,14 @@ pub fn flt(value: f64, precision: Option<i32>, method: RoundingMethod) -> f64 {
     normalize_zero(out)
 }
 
+pub(crate) fn normalize_currency_zero(value: f64, precision: i32, method: RoundingMethod) -> f64 {
+    if flt(value, Some(precision), method) == 0.0 {
+        0.0
+    } else {
+        value
+    }
+}
+
 /// Convenience helper for rounding a `Decimal` through exact Frappe `flt()` semantics.
 pub fn flt_decimal(value: Decimal, precision: i32, method: RoundingMethod) -> f64 {
     let as_f64 = value.to_f64().unwrap_or(0.0);

@@ -30,6 +30,11 @@ class ZeroNetProfitTest(unittest.TestCase):
 		self.assertEqual(rows[-1]["gross_profit_%"], 0)
 		self.assertEqual(rows[-1]["selling_amount"], 0)
 		self.assertEqual(rows[-1]["gross_profit"], -0.10)
+		for group in groups.values():
+			group["buying_amount"] = group["base_amount"]
+		reversed_total = format_summary_groups(groups, {"group_by": "Warehouse"}, currency_precision=2)[-1]
+		self.assertEqual(reversed_total["buying_amount"], 0)
+		self.assertEqual(reversed_total["gross_profit"], 0)
 
 	def test_sales_and_returns_net_to_zero_across_invoices(self):
 		stub = SimpleNamespace(db=SimpleNamespace(get_default=lambda key: 2), _dict=dict)

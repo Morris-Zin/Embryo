@@ -44,6 +44,17 @@ fn offsetting_invoices_do_not_inflate_margin_on_zero_revenue() {
     assert_eq!(total.gross_profit_percent, 0.0);
     assert_eq!(total.selling_amount, 0.0);
     assert_eq!(total.gross_profit, -0.10);
+    let offset = 0.10 + 0.20 - 0.30;
+    let reversed = build_invoice_total_row(
+        offset,
+        offset,
+        true,
+        Some("USD"),
+        2,
+        RoundingMethod::BankersLegacy,
+    );
+    assert_eq!(reversed.buying_amount, 0.0);
+    assert_eq!(reversed.gross_profit, 0.0);
 }
 
 #[test]

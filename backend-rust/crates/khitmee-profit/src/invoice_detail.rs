@@ -22,7 +22,8 @@ use crate::authz::{
     ProfitAuthOutcome, authorize_profit_request_for_report, collect_link_filters,
 };
 use crate::rounding::{
-    SiteProfitFlags, flt, is_rounding_ambiguous, parse_site_profit_flags_from_pairs,
+    SiteProfitFlags, flt, is_rounding_ambiguous, normalize_currency_zero,
+    parse_site_profit_flags_from_pairs,
 };
 use crate::sql_batch::{
     raw_execute_conn, raw_fetch_all_conn, row_i64, row_naive_time, row_rs_tag, sql_in_list,
@@ -588,6 +589,10 @@ pub fn build_invoice_total_row(
     currency_precision: i32,
     rounding_method: RoundingMethod,
 ) -> InvoiceRenderedRow {
+    let total_base_amount =
+        normalize_currency_zero(total_base_amount, currency_precision, rounding_method);
+    let total_buying_amount =
+        normalize_currency_zero(total_buying_amount, currency_precision, rounding_method);
     let total_gross = flt(
         if total_buying_amount < 0.0 {
             total_base_amount + total_buying_amount.abs()
@@ -3041,7 +3046,7 @@ fn resolve_sle_buying_raw_cached(
                         .and_then(|method| average_rate_from_boundary(boundary, qty, method))
                 });
                 let average_rate = boundary_rate
-                    .or(context.last_valuation_rate)
+                    .or(context.last_valuation_rate.filter(|rate| *rate != 0.0))
                     .or(item_fallback_rate);
                 return average_rate.map(|rate| qty * rate);
             }
