@@ -3723,6 +3723,40 @@ mod tests {
     }
 
     #[test]
+    fn zero_last_valuation_uses_item_rate_in_return_detail() {
+        let records = vec![sle_record("SII-1", 0, 0, 0.0, 0.0, 2.0)];
+        let latest = build_latest_sle_index(&records);
+        let line = &records[0];
+        let key = (
+            line.item_code.clone(),
+            line.warehouse.clone(),
+            line.voucher_no.clone(),
+            line.voucher_detail_no.clone(),
+        );
+        let context = ZeroPredecessorContext {
+            predecessor_stock_value: Some(0.0),
+            boundary_sle: None,
+            last_valuation_rate: Some(0.0),
+        };
+        let contexts = HashMap::from([(key, context)]);
+        let cost = resolve_sle_buying_raw_cached(
+            &line.item_code,
+            &line.warehouse,
+            &line.voucher_no,
+            &line.voucher_detail_no,
+            -2.0,
+            &latest,
+            &records,
+            &HashSet::new(),
+            &contexts,
+            2,
+            Some(7.50),
+            Some("FIFO"),
+        );
+        assert_eq!(cost, Some(-15.0));
+    }
+
+    #[test]
     fn predecessor_values_resolve_through_borrowed_keys() {
         let record = sle_record("SII-1", 0, 0, 100.0, 100.0, 4.0);
         let records = vec![record];

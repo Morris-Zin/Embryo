@@ -1951,6 +1951,38 @@ mod tests {
     }
 
     #[test]
+    fn cash_refunds_round_to_the_nearest_five_cents_like_sales() {
+        let defaults = SysDefaults {
+            smallest_currency_fraction_value: Some(0.05),
+            ..SysDefaults::default()
+        };
+        for cents in 1000..1100 {
+            for sign in [-1, 1] {
+                let doc = json!({
+                    "doctype": "Sales Invoice", "currency": "MMK", "conversion_rate": 1,
+                    "is_return": i32::from(sign < 0),
+                    "items": [{"qty": sign, "rate": f64::from(cents) / 100.0}]
+                });
+                let out = calculate_transaction_totals(&doc, &settings(&defaults)).unwrap();
+                let expected = sign * ((cents + 2) / 5) * 5;
+                for (field, amount) in [
+                    ("rounded_total", expected),
+                    ("base_rounded_total", expected),
+                    ("rounding_adjustment", expected - sign * cents),
+                    ("base_rounding_adjustment", expected - sign * cents),
+                ] {
+                    let actual = out[field].as_f64().unwrap();
+                    assert!(
+                        (actual * 100.0 - f64::from(amount)).abs() < 1e-7,
+                        "{field} for {} cents was {actual}, expected {amount} cents",
+                        sign * cents
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn configured_rounding_matches_desk_halfway_values() {
         let methods = [
             "Banker's Rounding (legacy)",

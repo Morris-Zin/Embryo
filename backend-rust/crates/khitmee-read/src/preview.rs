@@ -388,6 +388,50 @@ mod tests {
     }
 
     #[test]
+    fn preview_respects_disabled_rounding_on_a_discounted_sale() {
+        for flag in [json!(true), json!(1), json!("1")] {
+            let doc = json!({
+                "doctype": "Sales Invoice", "__islocal": 1, "disable_rounded_total": flag,
+                "items": [{"qty": 3, "rate": 7.25, "price_list_rate": 10.0}]
+            });
+            let EngineOutcome::Handled(out) = recalculate_preview(
+                &auth_admin(), &doc, Some(1), "rate", 2, 3, RoundingMethod::Commercial,
+            ).unwrap() else { panic!("simple manual rate should be supported") };
+            assert_eq!(out["items"][0]["discount_amount"], 2.75);
+            assert_eq!(out["grand_total"], 21.75);
+            assert_eq!(out["rounded_total"], 0.0, "{flag}");
+            assert_eq!(out["rounding_adjustment"], 0.0);
+        }
+    }
+
+    #[test]
+    fn return_flags_cannot_be_mistaken_for_an_ordinary_sale() {
+        for flag in [json!(true), json!(1), json!("1")] {
+            let doc = json!({
+                "doctype": "Sales Invoice", "__islocal": 1, "is_return": flag,
+                "items": [{"qty": -1, "rate": 7.25}]
+            });
+            let result = recalculate_preview(
+                &auth_admin(), &doc, None, "items", 2, 3, RoundingMethod::Commercial,
+            ).unwrap();
+            assert!(matches!(result, EngineOutcome::Fallback(FallbackReason::ReturnOrDebitNote)), "{result:?}");
+        }
+    }
+
+    #[test]
+    fn rate_edit_does_not_replace_a_margin_and_percentage_with_a_markup() {
+        let doc = json!({
+            "doctype": "Sales Invoice", "__islocal": 1,
+            "items": [{"qty": 3, "rate": 8.50, "price_list_rate": 8.0, "margin_type": "Percentage",
+                "margin_rate_or_amount": 25, "discount_percentage": 15, "discount_amount": 1.50}]
+        });
+        let result = recalculate_preview(
+            &auth_admin(), &doc, Some(1), "rate", 2, 3, RoundingMethod::Commercial,
+        ).unwrap();
+        assert!(matches!(result, EngineOutcome::Fallback(FallbackReason::TaxesOrDiscountsPresent)), "{result:?}");
+    }
+
+    #[test]
     fn preview_fails_closed_on_taxes_or_non_sales_invoice() {
         let auth = auth_admin();
         let taxed = json!({

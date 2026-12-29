@@ -3471,6 +3471,64 @@ mod tests {
     }
 
     #[test]
+    fn zero_boundary_rates_defer_to_the_last_valuation() {
+        let boundary = ReplayAverageSle {
+            valuation_rate: 0.0,
+            stock_queue: "[[2, 0]]".to_string(),
+            voucher_type: "Sales Invoice".to_string(),
+            voucher_no: "HARBOR-01".to_string(),
+        };
+        for method in ["FIFO", "LIFO", "Moving Average"] {
+            assert_eq!(
+                average_rate_from_boundary(&boundary, 2.0, method),
+                None,
+                "{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_last_valuation_uses_item_rate_in_replayed_profit() {
+        let key: ReplaySleKey = ("Pen".into(), "Harbor".into(), "H-1".into(), "Line".into());
+        let posting = d(2026, 1, 1).and_hms_opt(10, 0, 0).unwrap();
+        let entry = ReplaySle {
+            name: "SLE-1".into(),
+            stock_value: 0.0,
+            stock_value_difference: 0.0,
+            actual_qty: -2.0,
+            posting_datetime: posting,
+            creation: posting,
+        };
+        let latest = HashMap::from([(key.clone(), entry)]);
+        let context = ZeroPredecessorContext {
+            predecessor_stock_value: Some(0.0),
+            boundary_sle: Some(ReplayAverageSle {
+                valuation_rate: 0.0,
+                stock_queue: "[[2, 0]]".into(),
+                voucher_type: "Sales Invoice".into(),
+                voucher_no: "H-1".into(),
+            }),
+            last_valuation_rate: Some(0.0),
+        };
+        let contexts = HashMap::from([(key, context)]);
+        let cost = resolve_replay_sle_buying_raw(
+            "Pen",
+            "Harbor",
+            "H-1",
+            "Line",
+            2.0,
+            &latest,
+            &HashSet::new(),
+            &contexts,
+            2,
+            Some(7.50),
+            Some("FIFO"),
+        )
+        .unwrap();
+        assert_eq!(cost, Some(15.0));
+    }
+
+    #[test]
     fn grouped_report_wire_shape_matches_erpnext_key_order() {
         let column = serde_json::to_string(&summary_columns(SummaryGroupBy::Monthly)[0]).unwrap();
         assert_eq!(

@@ -1442,6 +1442,103 @@ mod tests {
     }
 
     #[test]
+    fn sale_requires_ledger_precision_for_the_remaining_stock() {
+        let (mut req, mut snap) = sample_sale_snap();
+        req.items[0].qty = dec("9.996");
+        snap.global.profit_day_float_precision = 3;
+        let line = validate_sale_set_a(&req, &snap).unwrap().remove(0);
+        assert_eq!(line.stock_qty, dec("9.996"));
+        let bin = snap.bins.values().next().unwrap();
+        let mut state = crate::valuation::WarehouseValuationState::from_prev_sle(
+            bin.actual_qty,
+            bin.valuation_rate,
+            bin.stock_value,
+            bin.prev_sle_stock_queue.as_deref(),
+        )
+        .unwrap();
+        let ctx = crate::valuation::ValuationContext {
+            valuation_method: line.valuation_method,
+            currency_precision: snap.global.currency_precision,
+            float_precision: snap.global.profit_day_float_precision,
+            rounding_method: snap.global.rounding_method,
+        };
+        let sale = crate::valuation::process_outgoing(&mut state, line.stock_qty, ctx).unwrap();
+        assert_eq!(sale.qty_after_transaction, dec("0.004"));
+        assert_eq!(sale.stock_value, dec("0.10"));
+        assert_eq!(sale.stock_value_difference, dec("-249.90"));
+
+        snap.global.profit_day_float_precision = 2;
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::UnknownEdgeCase("stock_qty_exceeds_ledger_precision".into())
+        );
+    }
+
+    #[test]
+    fn sale_requires_ledger_precision_for_the_opening_balance() {
+        let (req, mut snap) = sample_sale_snap();
+        let bin = snap.bins.values_mut().next().unwrap();
+        bin.actual_qty = dec("10.004");
+        bin.prev_sle_qty = Some(bin.actual_qty);
+        bin.prev_sle_stock_queue = Some("[[10.004, 25]]".into());
+        bin.stock_value = dec("250.10");
+        bin.prev_sle_stock_value = Some(bin.stock_value);
+        snap.global.profit_day_float_precision = 2;
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::UnknownEdgeCase("stock_qty_exceeds_ledger_precision".into())
+        );
+    }
+
+    #[test]
+    fn transfer_requires_ledger_precision_after_unit_conversion() {
+        let (sale, mut snap) = sample_sale_snap();
+        let mut target = snap.warehouse.clone().unwrap();
+        target.name = "Shop 2 - KMD".into();
+        target.account = Some("Stock - Shop 2 - KMD".into());
+        let mut target_bin = snap.bins.values().next().unwrap().clone();
+        target_bin.bin_name = "target".into();
+        let code = sale.items[0].item_code.clone();
+        snap.bins.insert((code.clone(), target.name.clone()), target_bin);
+        snap.warehouses.insert(target.name.clone(), target.clone());
+        let req = SubmitTransferRequest {
+            client_voucher_id: "tr-fraction".into(),
+            source_warehouse: sale.warehouse,
+            target_warehouse: target.name.clone(),
+            transfer_mode: TransferMode::Direct,
+            outgoing_stock_entry: None,
+            items: vec![VoucherItemInput {
+                item_code: code.clone(),
+                qty: Decimal::ONE,
+                uom: Some("Sample".into()),
+                rate: None,
+            }],
+            printer_type: PrinterType::Voucher,
+        };
+        let mut transfer = TransferGateSnapshot {
+            posting_date: snap.posting_date,
+            global: snap.global,
+            source_warehouse: snap.warehouse,
+            target_warehouse: Some(target),
+            items: snap.items,
+            uom_conversions: BTreeMap::from([((code, "Sample".into()), dec("0.004"))]),
+            uom_whole_number: snap.uom_whole_number,
+            bins: snap.bins,
+            warehouses: snap.warehouses,
+        };
+        transfer.global.profit_day_float_precision = 3;
+        assert_eq!(
+            validate_transfer_set_a(&req, &transfer).unwrap()[0].transfer_qty,
+            dec("0.004")
+        );
+        transfer.global.profit_day_float_precision = 2;
+        assert_eq!(
+            validate_transfer_set_a(&req, &transfer).unwrap_err(),
+            FallbackReason::UnknownEdgeCase("stock_qty_exceeds_ledger_precision".into())
+        );
+    }
+
+    #[test]
     fn sale_stock_account_inherits_nearest_parent_warehouse_account() {
         let (req, mut snap) = sample_sale_snap();
         let parent = WarehouseSnapshot {
