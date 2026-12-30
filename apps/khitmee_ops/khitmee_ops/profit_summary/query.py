@@ -569,6 +569,10 @@ def format_summary_groups(groups, filters, *, currency_precision=3, float_precis
 		total_base += selling_val
 		total_buying += buying_val
 
+	if total_base and not _flt_value(total_base, currency_precision):
+		total_base = 0.0
+	if total_buying and not _flt_value(total_buying, currency_precision):
+		total_buying = 0.0
 	total_gross = _flt_value(total_base + abs(total_buying) if total_buying < 0 else total_base - total_buying)
 	data.append(
 		{

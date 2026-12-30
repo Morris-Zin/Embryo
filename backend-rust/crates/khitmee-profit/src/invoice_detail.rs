@@ -22,7 +22,8 @@ use crate::authz::{
     ProfitAuthOutcome, authorize_profit_request_for_report, collect_link_filters,
 };
 use crate::rounding::{
-    SiteProfitFlags, flt, is_rounding_ambiguous, parse_site_profit_flags_from_pairs,
+    SiteProfitFlags, flt, is_rounding_ambiguous, normalize_currency_zero,
+    parse_site_profit_flags_from_pairs,
 };
 use crate::sql_batch::{
     raw_execute_conn, raw_fetch_all_conn, row_i64, row_naive_time, row_rs_tag, sql_in_list,
@@ -588,6 +589,10 @@ pub fn build_invoice_total_row(
     currency_precision: i32,
     rounding_method: RoundingMethod,
 ) -> InvoiceRenderedRow {
+    let total_base_amount =
+        normalize_currency_zero(total_base_amount, currency_precision, rounding_method);
+    let total_buying_amount =
+        normalize_currency_zero(total_buying_amount, currency_precision, rounding_method);
     let total_gross = flt(
         if total_buying_amount < 0.0 {
             total_base_amount + total_buying_amount.abs()
@@ -3041,7 +3046,7 @@ fn resolve_sle_buying_raw_cached(
                         .and_then(|method| average_rate_from_boundary(boundary, qty, method))
                 });
                 let average_rate = boundary_rate
-                    .or(context.last_valuation_rate)
+                    .or(context.last_valuation_rate.filter(|rate| *rate != 0.0))
                     .or(item_fallback_rate);
                 return average_rate.map(|rate| qty * rate);
             }
@@ -3720,6 +3725,40 @@ mod tests {
             Some("FIFO"),
         );
         assert_eq!(resolved, Some(-15.43));
+    }
+
+    #[test]
+    fn zero_last_valuation_uses_item_rate_in_return_detail() {
+        let records = vec![sle_record("SII-1", 0, 0, 0.0, 0.0, 2.0)];
+        let latest = build_latest_sle_index(&records);
+        let line = &records[0];
+        let key = (
+            line.item_code.clone(),
+            line.warehouse.clone(),
+            line.voucher_no.clone(),
+            line.voucher_detail_no.clone(),
+        );
+        let context = ZeroPredecessorContext {
+            predecessor_stock_value: Some(0.0),
+            boundary_sle: None,
+            last_valuation_rate: Some(0.0),
+        };
+        let contexts = HashMap::from([(key, context)]);
+        let cost = resolve_sle_buying_raw_cached(
+            &line.item_code,
+            &line.warehouse,
+            &line.voucher_no,
+            &line.voucher_detail_no,
+            -2.0,
+            &latest,
+            &records,
+            &HashSet::new(),
+            &contexts,
+            2,
+            Some(7.50),
+            Some("FIFO"),
+        );
+        assert_eq!(cost, Some(-15.0));
     }
 
     #[test]

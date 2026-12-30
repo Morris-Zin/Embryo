@@ -38,7 +38,8 @@ use crate::invoice_detail::{
 };
 use crate::rounding::{
     SUMMARY_STORAGE_SCALE, SiteProfitFlags, flt, flt_decimal, is_rounding_ambiguous,
-    max_safe_abs_sum, parse_site_profit_flags_checked, resolve_site_now_fast,
+    max_safe_abs_sum, normalize_currency_zero, parse_site_profit_flags_checked,
+    resolve_site_now_fast,
 };
 use crate::sql_batch::{
     raw_execute_conn, raw_fetch_all_conn, row_i64, row_naive_time, row_rs_tag, row_u64,
@@ -884,6 +885,8 @@ fn format_ordered_summary_groups(
         total_buying += buying_val;
     }
 
+    let total_base = normalize_currency_zero(total_base, currency_precision, rounding_method);
+    let total_buying = normalize_currency_zero(total_buying, currency_precision, rounding_method);
     let total_gross = flt(
         if total_buying < 0.0 {
             total_base + total_buying.abs()
@@ -3041,6 +3044,7 @@ pub(crate) fn average_rate_from_boundary(
         "Moving Average" if boundary.valuation_rate.is_finite() => Some(boundary.valuation_rate),
         _ => None,
     }
+    .filter(|rate| *rate != 0.0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3087,7 +3091,7 @@ fn resolve_replay_sle_buying_raw(
                         .and_then(|method| average_rate_from_boundary(boundary, qty, method))
                 });
                 let average_rate = boundary_rate
-                    .or(context.last_valuation_rate)
+                    .or(context.last_valuation_rate.filter(|rate| *rate != 0.0))
                     .or(item_fallback_rate);
                 return Ok(average_rate.map(|rate| qty * rate));
             }
@@ -3468,6 +3472,64 @@ mod tests {
             average_rate_from_boundary(&boundary, 1.0, "Moving Average"),
             Some(12.5)
         );
+    }
+
+    #[test]
+    fn zero_boundary_rates_defer_to_the_last_valuation() {
+        let boundary = ReplayAverageSle {
+            valuation_rate: 0.0,
+            stock_queue: "[[2, 0]]".to_string(),
+            voucher_type: "Sales Invoice".to_string(),
+            voucher_no: "HARBOR-01".to_string(),
+        };
+        for method in ["FIFO", "LIFO", "Moving Average"] {
+            assert_eq!(
+                average_rate_from_boundary(&boundary, 2.0, method),
+                None,
+                "{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_last_valuation_uses_item_rate_in_replayed_profit() {
+        let key: ReplaySleKey = ("Pen".into(), "Harbor".into(), "H-1".into(), "Line".into());
+        let posting = d(2026, 1, 1).and_hms_opt(10, 0, 0).unwrap();
+        let entry = ReplaySle {
+            name: "SLE-1".into(),
+            stock_value: 0.0,
+            stock_value_difference: 0.0,
+            actual_qty: -2.0,
+            posting_datetime: posting,
+            creation: posting,
+        };
+        let latest = HashMap::from([(key.clone(), entry)]);
+        let context = ZeroPredecessorContext {
+            predecessor_stock_value: Some(0.0),
+            boundary_sle: Some(ReplayAverageSle {
+                valuation_rate: 0.0,
+                stock_queue: "[[2, 0]]".into(),
+                voucher_type: "Sales Invoice".into(),
+                voucher_no: "H-1".into(),
+            }),
+            last_valuation_rate: Some(0.0),
+        };
+        let contexts = HashMap::from([(key, context)]);
+        let cost = resolve_replay_sle_buying_raw(
+            "Pen",
+            "Harbor",
+            "H-1",
+            "Line",
+            2.0,
+            &latest,
+            &HashSet::new(),
+            &contexts,
+            2,
+            Some(7.50),
+            Some("FIFO"),
+        )
+        .unwrap();
+        assert_eq!(cost, Some(15.0));
     }
 
     #[test]
