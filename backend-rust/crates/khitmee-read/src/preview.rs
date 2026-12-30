@@ -109,7 +109,7 @@ pub fn recalculate_preview(
     }
 
     // Fail-closed Set B checks: taxes, discounts, multi-currency, returns, or pricing rules.
-    if obj.get("is_return").and_then(Value::as_i64).unwrap_or(0) != 0 {
+    if check_flag(obj.get("is_return")) {
         return Ok(EngineOutcome::fallback(FallbackReason::ReturnOrDebitNote));
     }
     let conv_rate = json_to_decimal(obj.get("conversion_rate")).unwrap_or(Decimal::ONE);
@@ -143,6 +143,14 @@ pub fn recalculate_preview(
         let Some(row_obj) = row.as_object() else {
             return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
         };
+        if non_zero_decimal(row_obj.get("discount_percentage"))
+            || non_zero_decimal(row_obj.get("discount_amount"))
+            || non_zero_decimal(row_obj.get("mapped_additional_discount_amount"))
+        {
+            return Ok(EngineOutcome::fallback(
+                FallbackReason::TaxesOrDiscountsPresent,
+            ));
+        }
         if non_empty_str(row_obj.get("pricing_rules"))
             || non_empty_str(row_obj.get("item_tax_template"))
             || non_empty_str(row_obj.get("dn_detail"))
@@ -156,6 +164,11 @@ pub fn recalculate_preview(
     if field == "items" && items_val.is_empty() {
         clear_empty_invoice_totals(&mut doc);
         return Ok(EngineOutcome::handled(Value::Object(doc)));
+    }
+
+    let disable_rounded_total = check_flag(doc.get("disable_rounded_total"));
+    if doc.contains_key("outstanding_amount") && !simple_credit_sale(&doc, disable_rounded_total) {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
     }
 
     let mut updated_items: Vec<Map<String, Value>> = items_val
@@ -219,11 +232,6 @@ pub fn recalculate_preview(
     }
 
     let grand_total = erpnext_round(total, currency_precision, rounding_method);
-    let disable_rounded_total = doc
-        .get("disable_rounded_total")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        != 0;
     let rounded_total = if disable_rounded_total {
         Decimal::ZERO
     } else {
@@ -239,6 +247,9 @@ pub fn recalculate_preview(
         "items".into(),
         Value::Array(updated_items.into_iter().map(Value::Object).collect()),
     );
+    if doc.contains_key("outstanding_amount") {
+        doc.insert("outstanding_amount".into(), dec_json(grand_total));
+    }
     doc.insert("total_qty".into(), dec_json(total_qty));
     doc.insert("total".into(), dec_json(grand_total));
     doc.insert("base_total".into(), dec_json(grand_total));
@@ -327,6 +338,34 @@ fn json_to_decimal(v: Option<&Value>) -> Option<Decimal> {
     }
 }
 
+fn simple_credit_sale(doc: &Map<String, Value>, disable_rounded_total: bool) -> bool {
+    disable_rounded_total
+        && !check_flag(doc.get("is_pos"))
+        && ![
+            "paid_amount",
+            "change_amount",
+            "write_off_amount",
+            "total_advance",
+        ]
+        .iter()
+        .any(|field| non_zero_decimal(doc.get(*field)))
+        && !doc
+            .get("advances")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+        && doc.get("party_account_currency") == doc.get("currency")
+        && (!non_empty_str(doc.get("company"))
+            || doc.get("company") != doc.get("represents_company"))
+}
+
+fn check_flag(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::String(s)) if s.trim().eq_ignore_ascii_case("true") => true,
+        _ => non_zero_decimal(value),
+    }
+}
+
 fn non_empty_str(v: Option<&Value>) -> bool {
     v.and_then(Value::as_str)
         .is_some_and(|s| !s.trim().is_empty())
@@ -384,6 +423,124 @@ mod tests {
         assert_eq!(
             erpnext_round("2.5".parse().unwrap(), 0, RoundingMethod::Commercial),
             Decimal::from(3)
+        );
+    }
+
+    #[test]
+    fn quantity_edit_cannot_leave_the_previous_customer_balance() {
+        let doc = json!({
+            "doctype": "Sales Invoice", "__islocal": 1, "disable_rounded_total": 1,
+            "customer": "Mira", "company": "Juniper", "currency": "USD",
+            "party_account_currency": "USD", "outstanding_amount": 7.25,
+            "items": [{"qty": 3, "rate": 7.25}], "ignore_pricing_rule": 1
+        });
+        let edit = |doc: &Value| {
+            recalculate_preview(
+                &auth_admin(),
+                doc,
+                Some(1),
+                "qty",
+                2,
+                3,
+                RoundingMethod::Commercial,
+            )
+            .unwrap()
+        };
+        let EngineOutcome::Handled(out) = edit(&doc) else {
+            panic!("simple credit sale")
+        };
+        assert_eq!(out["outstanding_amount"], 21.75);
+        for (key, value) in [
+            ("paid_amount", json!(5)),
+            ("disable_rounded_total", json!(false)),
+            ("advances", json!([{"allocated_amount": 2.00}])),
+            ("party_account_currency", json!("EUR")),
+        ] {
+            let mut changed = doc.clone();
+            changed[key] = value;
+            assert!(
+                matches!(edit(&changed), EngineOutcome::Fallback(_)),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn preview_respects_disabled_rounding_on_a_discounted_sale() {
+        for flag in [json!(true), json!(1), json!("1")] {
+            let doc = json!({
+                "doctype": "Sales Invoice", "__islocal": 1, "disable_rounded_total": flag,
+                "items": [{"qty": 3, "rate": 7.25, "price_list_rate": 10.0}]
+            });
+            let EngineOutcome::Handled(out) = recalculate_preview(
+                &auth_admin(),
+                &doc,
+                Some(1),
+                "rate",
+                2,
+                3,
+                RoundingMethod::Commercial,
+            )
+            .unwrap() else {
+                panic!("simple manual rate should be supported")
+            };
+            assert_eq!(out["items"][0]["discount_amount"], 2.75);
+            assert_eq!(out["grand_total"], 21.75);
+            assert_eq!(out["rounded_total"], 0.0, "{flag}");
+            assert_eq!(out["rounding_adjustment"], 0.0);
+        }
+    }
+
+    #[test]
+    fn return_flags_cannot_be_mistaken_for_an_ordinary_sale() {
+        for flag in [json!(true), json!(1), json!("1")] {
+            let doc = json!({
+                "doctype": "Sales Invoice", "__islocal": 1, "is_return": flag,
+                "items": [{"qty": -1, "rate": 7.25}]
+            });
+            let result = recalculate_preview(
+                &auth_admin(),
+                &doc,
+                None,
+                "items",
+                2,
+                3,
+                RoundingMethod::Commercial,
+            )
+            .unwrap();
+            assert!(
+                matches!(
+                    result,
+                    EngineOutcome::Fallback(FallbackReason::ReturnOrDebitNote)
+                ),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rate_edit_does_not_replace_a_margin_and_percentage_with_a_markup() {
+        let doc = json!({
+            "doctype": "Sales Invoice", "__islocal": 1,
+            "items": [{"qty": 3, "rate": 8.50, "price_list_rate": 8.0, "margin_type": "Percentage",
+                "margin_rate_or_amount": 25, "discount_percentage": 15, "discount_amount": 1.50}]
+        });
+        let result = recalculate_preview(
+            &auth_admin(),
+            &doc,
+            Some(1),
+            "rate",
+            2,
+            3,
+            RoundingMethod::Commercial,
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                result,
+                EngineOutcome::Fallback(FallbackReason::TaxesOrDiscountsPresent)
+            ),
+            "{result:?}"
         );
     }
 

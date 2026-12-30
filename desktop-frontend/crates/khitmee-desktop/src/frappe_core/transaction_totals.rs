@@ -1663,11 +1663,7 @@ fn round_based_on_smallest_currency_fraction(
 ) -> f64 {
     if let Some(fraction) = defaults.smallest_currency_fraction {
         let multiplier = 10_f64.powi(precision as i32);
-        let remainder = if precision != 0 {
-            ((value * multiplier) % (fraction * multiplier)) / multiplier
-        } else {
-            value % fraction
-        };
+        let remainder = (value * multiplier).rem_euclid(fraction * multiplier) / multiplier;
         let remainder = round_js(remainder, precision, defaults.rounding_method);
         if remainder > fraction / 2.0 {
             value + (fraction - remainder)
@@ -1948,6 +1944,38 @@ mod tests {
         assert_eq!(out["net_total"].as_f64(), Some(21.09));
         assert_eq!(out["grand_total"].as_f64(), Some(21.09));
         assert_eq!(out["rounded_total"].as_f64(), Some(21.09));
+    }
+
+    #[test]
+    fn cash_refunds_round_to_the_nearest_five_cents_like_sales() {
+        let defaults = SysDefaults {
+            smallest_currency_fraction_value: Some(0.05),
+            ..SysDefaults::default()
+        };
+        for cents in 1000..1100 {
+            for sign in [-1, 1] {
+                let doc = json!({
+                    "doctype": "Sales Invoice", "currency": "MMK", "conversion_rate": 1,
+                    "is_return": i32::from(sign < 0),
+                    "items": [{"qty": sign, "rate": f64::from(cents) / 100.0}]
+                });
+                let out = calculate_transaction_totals(&doc, &settings(&defaults)).unwrap();
+                let expected = sign * ((cents + 2) / 5) * 5;
+                for (field, amount) in [
+                    ("rounded_total", expected),
+                    ("base_rounded_total", expected),
+                    ("rounding_adjustment", expected - sign * cents),
+                    ("base_rounding_adjustment", expected - sign * cents),
+                ] {
+                    let actual = out[field].as_f64().unwrap();
+                    assert!(
+                        (actual * 100.0 - f64::from(amount)).abs() < 1e-7,
+                        "{field} for {} cents was {actual}, expected {amount} cents",
+                        sign * cents
+                    );
+                }
+            }
+        }
     }
 
     #[test]
