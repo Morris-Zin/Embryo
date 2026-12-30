@@ -12,6 +12,8 @@ pub mod state;
 pub(crate) mod slow_desk_test_support;
 pub(crate) mod transaction_defaults;
 pub(crate) mod transaction_totals;
+#[cfg(test)]
+mod fictional_shop;
 pub(crate) mod transaction_triggers;
 pub mod tree;
 
