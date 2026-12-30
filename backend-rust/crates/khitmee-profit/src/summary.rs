@@ -38,8 +38,7 @@ use crate::invoice_detail::{
 };
 use crate::rounding::{
     SUMMARY_STORAGE_SCALE, SiteProfitFlags, flt, flt_decimal, is_rounding_ambiguous,
-    max_safe_abs_sum, normalize_currency_zero, parse_site_profit_flags_checked,
-    resolve_site_now_fast,
+    max_safe_abs_sum, parse_site_profit_flags_checked, resolve_site_now_fast,
 };
 use crate::sql_batch::{
     raw_execute_conn, raw_fetch_all_conn, row_i64, row_naive_time, row_rs_tag, row_u64,
@@ -885,8 +884,6 @@ fn format_ordered_summary_groups(
         total_buying += buying_val;
     }
 
-    let total_base = normalize_currency_zero(total_base, currency_precision, rounding_method);
-    let total_buying = normalize_currency_zero(total_buying, currency_precision, rounding_method);
     let total_gross = flt(
         if total_buying < 0.0 {
             total_base + total_buying.abs()

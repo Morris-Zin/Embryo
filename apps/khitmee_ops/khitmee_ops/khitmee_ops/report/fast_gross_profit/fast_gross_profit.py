@@ -1245,16 +1245,12 @@ def flag_restricted_adjustment(row):
 
 
 def invoice_total_row(filters, total_base_amount, total_buying_amount):
-	currency_precision = cint(frappe.db.get_default("currency_precision")) or 3
-	if total_base_amount and not flt(total_base_amount, currency_precision):
-		total_base_amount = 0.0
-	if total_buying_amount and not flt(total_buying_amount, currency_precision):
-		total_buying_amount = 0.0
 	total_gross_profit = flt(
 		total_base_amount + abs(total_buying_amount)
 		if total_buying_amount < 0
 		else total_base_amount - total_buying_amount,
 	)
+	currency_precision = cint(frappe.db.get_default("currency_precision")) or 3
 	return frappe._dict(
 		{
 			"sales_invoice": "Total",
